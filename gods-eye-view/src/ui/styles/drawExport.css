@@ -1,0 +1,173 @@
+/* ── Zeichnung exportieren (DrawExportDialog.vue) ────────────────────────── */
+.draw-export {
+  position: fixed;
+  z-index: 410;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100vw - 24px));
+  max-height: min(80vh, 720px);
+  border: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+  border-radius: 10px;
+  background: var(--glass-bg, rgba(8, 16, 24, 0.96));
+  color: var(--text-primary, #e8f4f8);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.draw-export-head,
+.draw-export-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+}
+.draw-export-head {
+  border-bottom: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+}
+.draw-export-head strong {
+  flex: 1 1 auto;
+  font-size: 13px;
+}
+.draw-export-head > .material-symbols-outlined {
+  color: var(--accent, #00d4ff);
+}
+.draw-export-close {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.draw-export-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: 6px 12px 10px;
+}
+.draw-export fieldset {
+  margin: 6px 0;
+  padding: 0;
+  border: 0;
+}
+.draw-export legend,
+.draw-export-field > span,
+.draw-export-files > span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-secondary, #9fb6c2);
+}
+.draw-export-shape {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+.draw-export-shape .material-symbols-outlined {
+  font-size: 16px;
+  color: var(--accent, #00d4ff);
+}
+.draw-export-shape-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draw-export-shape small {
+  color: var(--text-secondary, #9fb6c2);
+}
+.draw-export-formats {
+  display: flex;
+  gap: 16px;
+}
+.draw-export-field {
+  display: block;
+  margin: 8px 0 0;
+}
+.draw-export select,
+.draw-export input[type='text'] {
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35);
+  color: inherit;
+  font: inherit;
+}
+.draw-export-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.draw-export-folder > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draw-export-folder > span.is-empty {
+  color: var(--text-secondary, #9fb6c2);
+}
+.draw-export-folder button,
+.draw-export-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.draw-export-folder button .material-symbols-outlined {
+  font-size: 16px;
+}
+.draw-export-note {
+  margin: 4px 0 0;
+  color: var(--text-secondary, #9fb6c2);
+}
+.draw-export-files {
+  margin-top: 8px;
+}
+.draw-export-files ul {
+  margin: 0;
+  padding: 0 0 0 16px;
+  font-variant-numeric: tabular-nums;
+}
+.draw-export-status {
+  margin: 8px 0 0;
+}
+.draw-export-status.is-ok {
+  color: #5dff9f;
+}
+.draw-export-status.is-warn {
+  color: #ffb547;
+}
+.draw-export-status.is-error {
+  color: #ff6b6b;
+}
+.draw-export-foot {
+  justify-content: flex-end;
+  border-top: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+}
+.draw-export-foot button.is-primary {
+  border-color: var(--accent, #00d4ff);
+  background: rgba(0, 212, 255, 0.18);
+}
+.draw-export-foot button:disabled,
+.draw-export-folder button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

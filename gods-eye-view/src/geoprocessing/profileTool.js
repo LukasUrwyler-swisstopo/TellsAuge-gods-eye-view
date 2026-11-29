@@ -1,0 +1,474 @@
+import * as Cesium from 'cesium';
+import { formatNumber, onLocaleChange, t, translateKnown } from '../i18n/index.js';
+import { openCog } from '../data/cogReader.js';
+import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
+import { fetchAssetInfo } from '../layers/swissSpecialFlights/itemInfo.js';
+import { useWorkspaceStore } from '../ui/stores/workspace.js';
+import { applicationPinia } from '../ui/vueRuntime.js';
+import { createFileSaver } from '../export/fileSaver.js';
+import { pointerOwner } from '../data/inputOwnership.js';
+import { pointerOwnerName } from '../data/pointerOwnerNames.js';
+import { assetsAlongLine, flightDate } from './assets.js';
+import { createRasterSampler } from './dsmDiff.js';
+import { showResultLine, startSketch } from './sketch.js';
+import {
+  TERRAIN_COLOR,
+  densify,
+  fetchTerrainProfile,
+  fetchTerrainYears,
+  lineLength,
+  profileCsv,
+  profileSvg,
+  profileTableRows,
+  sampleCount,
+  seriesStatistics,
+  seriesStyle,
+  sortSeries,
+  tableHeads,
+  vertexDistances,
+} from './profile.js';
+import { createProfilePdf } from './profilePdf.js';
+
+/**
+ * @file Werkzeug "Höhenprofil" (Ribbon ▸ Geoverarbeitung).
+ *
+ * Dialog: Name, Linie in der Karte zeichnen, Quellen wählen (Gelände
+ * swissALTI3D und die DSM-Raster aller Jahre entlang der Linie). Das
+ * fertige Profil öffnet ein eigenes Register "Höhenprofil - NAME" neben
+ * "Normal" und "Karte" (WorkspaceView.vue) mit Diagramm, Kennzahlen, PDF
+ * (direkt erzeugt, optional mit Kartenausschnitt; profilePdf.js) und CSV; die Linie bleibt mit A und B auf der Karte, bis
+ * das Register geschlossen wird.
+ * @module geoprocessing/profileTool
+ */
+
+/** Bis 6 Oberflächen je eine Farbe, 7–12 dieselben Farben gestrichelt. */
+const MAX_DSM = 12;
+const safeName = (name) => (name || 'Profil').replace(/[^\w.-]+/g, '_');
+
+export function initProfileTool({
+  viewer,
+  publish,
+  connect,
+  toast = () => {},
+  index = sharedSpecialFlightIndex(),
+  fetchImpl = (...args) => globalThis.fetch(...args),
+  saver = createFileSaver({ id: 'gev-profile' }),
+  workspace = useWorkspaceStore(applicationPinia()),
+}) {
+  let destroyed = false;
+  let state = null;
+  let sketch = null;
+  let controller = null;
+  let counter = 0;
+  const profiles = new Map();
+  const infos = new Map();
+
+  function presentProfile(profile) {
+    // Grafik und Tabelle einmal je Profil (und Sprache) erzeugen, nicht bei
+    // jedem Fortschritts-Update des Dialogs.
+    profile.view ||= {
+      svg: profileSvg(profile, { dark: true, width: 1200, height: 520 }),
+      heads: tableHeads(profile),
+      rows: profileTableRows(profile),
+    };
+    return {
+      id: profile.id,
+      name: profile.name,
+      length: profile.length,
+      ...profile.view,
+      a: profile.points[0],
+      b: profile.points.at(-1),
+      sourceNote: profile.sourceNote,
+      exportStatus: profile.exportStatus || '',
+      exportKind: profile.exportKind || 'info',
+      busy: Boolean(profile.busy),
+    };
+  }
+
+  function present() {
+    if (destroyed) return;
+    publish({
+      dialog: state
+        ? {
+            open: true,
+            stage: state.stage,
+            name: state.name,
+            terrain: state.terrain,
+            length: state.points ? lineLength(state.points) : null,
+            vertices: state.points?.length ?? 0,
+            choices: state.choices.map((choice) => ({
+              id: choice.id,
+              label: `${choice.date} · ${choice.groupLabel} · ${infos.get(choice.flightId)?.Area || choice.flightId}`,
+              // Deckt die Linie nur teilweise ab: Anteil (gerundet) oder null.
+              partial: choice.coverage === 1 ? null : Math.round((choice.coverage ?? 0) * 100),
+              checked: state.selected.has(choice.id),
+            })),
+            message: state.message,
+            messageKind: state.messageKind,
+            progress: state.progress,
+            canCompute:
+              state.stage === 'ready' && (state.terrain || state.selected.size > 0),
+          }
+        : null,
+      profiles: [...profiles.values()].map(presentProfile),
+    });
+  }
+
+  const setMessage = (message, kind = 'info') => {
+    state.message = message;
+    state.messageKind = kind;
+  };
+
+  function open() {
+    if (state) {
+      present();
+      return;
+    }
+    counter += 1;
+    state = {
+      stage: 'options',
+      name: `${t('Profile')} ${counter}`,
+      terrain: true,
+      points: null,
+      choices: [],
+      selected: new Set(),
+      message: t('Give the profile a name, then draw the line on the map.'),
+      messageKind: 'info',
+      progress: 0,
+    };
+    present();
+  }
+
+  function update(patch = {}) {
+    if (!state || state.stage === 'computing') return;
+    if (typeof patch.name === 'string') state.name = patch.name.slice(0, 80);
+    if (typeof patch.terrain === 'boolean') state.terrain = patch.terrain;
+    if (typeof patch.toggle === 'string') {
+      if (state.selected.has(patch.toggle)) state.selected.delete(patch.toggle);
+      else if (state.selected.size < MAX_DSM) state.selected.add(patch.toggle);
+      else setMessage(t('At most {count} DSM-Rasters per profile.', { count: MAX_DSM }), 'warn');
+    }
+    present();
+  }
+
+  async function lineDrawn(points) {
+    sketch = null;
+    if (!state) return;
+    if (points.some((point) => !point.swiss)) {
+      state.stage = 'options';
+      setMessage(t('The line must lie in Switzerland (LV95 / LN02).'), 'error');
+      present();
+      return;
+    }
+    state.points = points;
+    state.stage = 'ready';
+    setMessage(t('Line: {length} m with {count} vertices. Choose the sources.', {
+      length: formatNumber(Math.round(lineLength(points))),
+      count: points.length,
+    }));
+    present();
+    try {
+      await index.ensure();
+    } catch {
+      /* das Verzeichnis meldet seinen Fehler selbst */
+    }
+    if (!state?.points) return;
+    // Alle DSM-Raster aller Auftragstypen (GLAMOS, Rapid Mapping) und Jahre,
+    // die die Linie schneiden – auch die nur teilweise abdeckenden: ihre
+    // Kurve beginnt und endet in der Grafik dort, wo sie Daten haben.
+    const lineText = state.message;
+    setMessage(t('Looking for the DSM-Rasters along the line …'));
+    present();
+    const { full, partial } = await assetsAlongLine(index.entries(), points, ['dsmRaster'], { fetchImpl });
+    if (!state || state.points !== points) return;
+    state.choices = [...full, ...partial].sort(
+      (left, right) => right.time - left.time || left.id.localeCompare(right.id),
+    );
+    setMessage(lineText);
+    // Vorauswahl: die drei jüngsten.
+    state.selected = new Set(state.choices.slice(0, 3).map((choice) => choice.id));
+    for (const choice of state.choices) {
+      if (infos.has(choice.flightId)) continue;
+      infos.set(choice.flightId, null);
+      void fetchAssetInfo(choice.flightId, choice.href, { fetchImpl }).then((info) => {
+        infos.set(choice.flightId, info);
+        present();
+      });
+    }
+    present();
+  }
+
+  function drawLine() {
+    if (!state || state.stage === 'computing') return;
+    sketch?.cancel();
+    sketch = startSketch({
+      viewer,
+      owner: 'profile',
+      mode: 'line',
+      onDone: (points) => void lineDrawn(points),
+      onCancel: () => {
+        sketch = null;
+        if (!state) return;
+        state.stage = state.points ? 'ready' : 'options';
+        setMessage(t('Drawing cancelled.'));
+        present();
+      },
+    });
+    if (!sketch) {
+      toast(
+        t('{owner} is using the pointer — close it first.', {
+          owner: translateKnown(pointerOwnerName(pointerOwner())),
+        }),
+      );
+      return;
+    }
+    state.stage = 'drawing';
+    setMessage(t('Click the vertices on the map; double-click or Enter finishes, Esc cancels, Backspace removes the last one.'));
+    present();
+  }
+
+  async function compute() {
+    if (!state || state.stage !== 'ready') return;
+    const points = state.points;
+    const name = state.name.trim() || `${t('Profile')} ${counter}`;
+    state.stage = 'computing';
+    state.progress = 0;
+    setMessage(t('Calculating the profile …'));
+    present();
+    controller = new AbortController();
+    const { signal } = controller;
+    try {
+      const length = lineLength(points);
+      const count = sampleCount(length);
+      let samples = null;
+      const series = [];
+      // Stand von swissALTI3D entlang der Linie (STAC), parallel zum Profil.
+      const yearsPending = state.terrain
+        ? fetchTerrainYears(points, { fetchImpl, signal }).catch(() => null)
+        : Promise.resolve(null);
+      let terrainYears = null;
+      if (state.terrain) {
+        try {
+          const terrain = await fetchTerrainProfile(points, count, { fetchImpl, signal });
+          samples = terrain.samples;
+          terrainYears = await yearsPending;
+          const years = terrainYears
+            ? terrainYears.min === terrainYears.max
+              ? String(terrainYears.max)
+              : `${terrainYears.min}–${terrainYears.max}`
+            : '';
+          series.push({
+            id: 'terrain',
+            kind: 'terrain',
+            label: years ? t('Terrain swissALTI3D {year}', { year: years }) : t('Terrain swissALTI3D'),
+            color: TERRAIN_COLOR,
+            values: terrain.values,
+            // Einreihen nach dem jüngsten Stand entlang der Linie.
+            time: terrainYears ? Date.UTC(terrainYears.max, 0, 1) : null,
+          });
+        } catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          setMessage(t('The swisstopo profile service did not answer; the profile shows the DSM-Rasters only.'), 'warn');
+        }
+      }
+      samples ||= densify(points, count);
+      // Jüngste zuerst: Farben und Strichart folgen dieser Reihenfolge.
+      const chosen = state.choices
+        .filter((choice) => state.selected.has(choice.id))
+        .sort((a, b) => b.time - a.time);
+      for (const [i, choice] of chosen.entries()) {
+        const cog = await openCog(choice.href, { fetchImpl, signal });
+        const sampler = createRasterSampler(cog, 0, { fetchImpl, signal });
+        await sampler.prefetchAt(samples, (done, total) => {
+          state.progress = (i + done / Math.max(1, total)) / chosen.length;
+          present();
+        });
+        const area = infos.get(choice.flightId)?.Area;
+        series.push({
+          id: choice.id,
+          kind: 'dsm',
+          label: `DSM ${choice.date}${area ? ` · ${area}` : ''}`,
+          ...seriesStyle(i),
+          values: samples.map((sample) => sampler.sample(sample.east, sample.north)),
+          flightId: choice.flightId,
+          time: choice.time,
+          date: choice.date,
+        });
+      }
+      for (const entry of series) entry.stats = seriesStatistics(samples, entry.values);
+      if (!series.some((entry) => entry.stats))
+        throw new Error(t('No heights along this line.'));
+      const newest = chosen[0];
+      const id = `profile-${Date.now().toString(36)}`;
+      const flights = chosen.map((choice) => `${choice.flightId} (${flightDate(choice.time)})`);
+      const profile = {
+        id,
+        name,
+        created: Date.now(),
+        points,
+        samples,
+        series: sortSeries(series),
+        length: samples.at(-1)?.d ?? length,
+        vertexDistances: vertexDistances(points),
+        sourceNote: [
+          series.some((entry) => entry.kind === 'terrain')
+            ? t('Terrain: swissALTI3D © swisstopo (profile service api3.geo.admin.ch).')
+            : '',
+          terrainYears
+            ? t('swissALTI3D edition along the line: {years} (newest edition per 1-km tile, STAC ch.swisstopo.swissalti3d).', {
+                years: terrainYears.min === terrainYears.max ? terrainYears.max : `${terrainYears.min}–${terrainYears.max}`,
+              })
+            : '',
+          flights.length
+            ? t('Surfaces: DSM-Raster of the swisstopo special flights {flights}.', { flights: flights.join(', ') })
+            : '',
+          newest
+            ? t('Difference: height of the source minus the height of the newest DSM ({date}), at the samples both cover; positive = the source lies higher than on {date}.', { date: newest.date })
+            : '',
+          t('Position CH1903+ / LV95 (EPSG:2056), heights LN02 (EPSG:5728); distance horizontal along the line.'),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      };
+      profile.removeLine = showResultLine(viewer, points, { name });
+      profiles.set(id, profile);
+      workspace.open({
+        id,
+        kind: 'profile',
+        title: `${t('Elevation profile')} - ${name}`,
+        onClose: () => remove(id),
+      });
+      state = null;
+    } catch (error) {
+      if (!state) return;
+      state.stage = 'ready';
+      setMessage(
+        error?.name === 'AbortError'
+          ? t('Cancelled.')
+          : t('Profile failed: {detail}', { detail: error?.message || String(error) }),
+        error?.name === 'AbortError' ? 'info' : 'error',
+      );
+    } finally {
+      controller = null;
+      present();
+    }
+  }
+
+  function remove(id) {
+    const profile = profiles.get(id);
+    if (!profile) return;
+    profile.removeLine?.();
+    profiles.delete(id);
+    present();
+  }
+
+  const savedText = (outcome, name) =>
+    outcome.status === 'saved'
+      ? t('Saved {count} files in "{folder}".', { count: 1, folder: outcome.folder })
+      : outcome.status === 'downloaded'
+        ? t('Downloaded {name}.', { name })
+        : '';
+
+  function exportCsv(id) {
+    const profile = profiles.get(id);
+    if (!profile || profile.busy) return;
+    const files = [{ name: `${safeName(profile.name)}.csv`, bytes: new TextEncoder().encode(profileCsv(profile)), type: 'text/csv' }];
+    void saver
+      .writeFiles(files, { overwrite: true })
+      .then((outcome) => {
+        profile.exportStatus = savedText(outcome, files[0].name);
+        profile.exportKind = 'ok';
+      })
+      .catch((error) => {
+        profile.exportStatus = t('Export failed: {detail}', { detail: error?.message || String(error) });
+        profile.exportKind = 'error';
+      })
+      .finally(present);
+  }
+
+  /**
+   * PDF (A4 quer) direkt erzeugen und speichern; `map`: Kartenausschnitt mit
+   * der Profillinie unter bzw. neben der Grafik.
+   */
+  async function exportPdf(id, { map = true } = {}) {
+    const profile = profiles.get(id);
+    if (!profile || profile.busy) return;
+    // Den Ordnerdialog noch im Klick öffnen; das PDF braucht danach Zeit.
+    const folder = saver.canPickFolder ? saver.ensureFolder() : Promise.resolve(null);
+    profile.busy = true;
+    profile.exportStatus = t('Creating the PDF …');
+    profile.exportKind = 'info';
+    present();
+    try {
+      const dir = await folder;
+      if (saver.canPickFolder && !dir) {
+        profile.exportStatus = '';
+        return;
+      }
+      const { bytes, mapError } = await createProfilePdf(profile, { includeMap: map, fetchImpl });
+      const name = `${safeName(profile.name)}.pdf`;
+      const outcome = await saver.writeFiles([{ name, bytes, type: 'application/pdf' }], { overwrite: true });
+      profile.exportStatus = savedText(outcome, name);
+      profile.exportKind = mapError ? 'warn' : 'ok';
+      if (mapError) profile.exportStatus += ` ${t('Map not available ({detail}).', { detail: mapError })}`;
+    } catch (error) {
+      const cancelled = error?.name === 'AbortError';
+      profile.exportStatus = cancelled ? '' : t('Export failed: {detail}', { detail: error?.message || String(error) });
+      profile.exportKind = 'error';
+    } finally {
+      profile.busy = false;
+      present();
+    }
+  }
+
+  function flyTo(id) {
+    const profile = profiles.get(id);
+    if (!profile) return;
+    workspace.activate(null);
+    const sphere = Cesium.BoundingSphere.fromPoints(profile.points.map((point) => point.position));
+    viewer.camera.flyToBoundingSphere(sphere, {
+      duration: 1.5,
+      offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-45), sphere.radius * 3),
+    });
+  }
+
+  function close() {
+    sketch?.cancel();
+    sketch = null;
+    controller?.abort();
+    state = null;
+    present();
+  }
+
+  const disconnect = connect({
+    openProfileTool: open,
+    closeProfileTool: close,
+    setProfileTool: update,
+    drawProfileLine: drawLine,
+    computeProfile: () => void compute(),
+    cancelProfile: () => controller?.abort(),
+    exportProfileCsv: exportCsv,
+    exportProfilePdf: (id, options) => void exportPdf(id, options),
+    flyToProfile: flyTo,
+  });
+  const offLocale = onLocaleChange(() => {
+    for (const profile of profiles.values()) profile.view = null;
+    present();
+  });
+  present();
+
+  return {
+    open,
+    close,
+    getProfiles: () => [...profiles.values()],
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      close();
+      for (const id of [...profiles.keys()]) remove(id);
+      disconnect?.();
+      offLocale?.();
+      publish(null);
+    },
+  };
+}

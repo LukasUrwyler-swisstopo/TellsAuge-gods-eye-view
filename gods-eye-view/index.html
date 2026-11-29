@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tell’s Auge</title>
+  <!-- Raster fallbacks: Safari ignores an SVG apple-touch-icon and falls back to a
+       screenshot of the page, so an installed app needs a real PNG. Regenerate
+       these from the logo with `node scripts/generate-icons.mjs`. -->
+  <!-- Tell's Auge: Kopf des Telldenkmals (scripts/build-tell-logo.py) statt
+       des Augen-Logos, auch im Browser-Tab. -->
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#0a0a0f" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="Tell’s Auge" />
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600&family=Noto+Sans+Arabic:wght@400;500;600;700&family=Noto+Sans+Hebrew:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- Icon font subset to the glyphs this app renders. Keep `icon_names` in sync
+       with the sources: src/materialSymbolsSubset.test.mjs fails when a source
+       names a glyph this list is missing, because a missing glyph does not draw
+       a box — the ligature never forms and the element renders the literal word. -->
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,400,0,0&icon_names=adjust,arrow_drop_down,arrow_forward,arrow_left,arrow_right,bolt,bug_report,category,chevron_left,chevron_right,close,close_fullscreen,cloud_download,compare,content_copy,dark_mode,difference,directions,directions_boat,download,draw,east,eco,egg_alt,flare,flight,flip_to_front,folder_open,handyman,info,key,layers,layers_clear,light_mode,link,local_fire_department,location_on,map,monitoring,more_horiz,movie,my_location,navigation,normal,on,open_in_full,open_in_new,partly_cloudy_day,pause,pentagon,pest_control,pets,picture_as_pdf,pin_drop,play_arrow,print,public,question_mark,radar,radio,raven,right_panel_close,right_panel_open,rocket_launch,satellite_alt,search,set_meal,settings,show_chart,skip_next,skip_previous,straighten,streetview,swap_horiz,table,timeline,traffic,tune,umbrella,upload_file,videocam,view_in_ar,visibility,visibility_off,water_drop,zoom_in_map" rel="stylesheet" />
+</head>
+<body>
+  <div class="gev-view" data-gev-view="scene-chrome"></div>
+  <div class="gev-view" data-gev-view="cockpit"></div>
+  <div class="gev-view" data-gev-view="display-controls"></div>
+  <div class="gev-view" data-gev-view="command-dock"></div>
+  <div class="gev-view" data-gev-view="layer-panels"></div>
+  <div class="gev-view" data-gev-view="context"></div>
+  <div class="gev-view" data-gev-view="provider-settings"></div>
+  <!-- Intelligence HUD Overlay -->
+  <div class="gev-view" data-gev-view="intel-hud"></div>
+
+  <!-- Loading screen -->
+  <div id="loading-screen">
+    <!-- Telldenkmal Altdorf als ASCII-Art über den ganzen Bildschirm, der Titel
+         über dem Kopf (scripts/build-tell-logo.py setzt Art und Lage ein). -->
+    <div class="loader-stage" style="--cols:200;--rows:143;--title-x:58.0%;--title-y:9.2%">
+      <!-- tell-ascii:start --><pre class="loader-ascii" aria-hidden="true" translate="no">ddhdhZQwkkhd*#bqmdqbphZLqkhmOZbw0ZZmOCQQOLJOwwqwQOOOZUXUJCQZOQmOwQYQXzwmUQQLZQL0JLpJcLJUwOm0Qm0LJUXXQZOOQZqwwmLJ00QLQwOZ0Zdq0Zdhd0Qkbdppqmbh8phkhpOQbbkbpbpkbkpLZdhkkb8bdmpqddkpLZbaqOOppO0ZZmLLQ0QJQmwq
+dbkbhwmdbahbMhpQQkkqbpqqqbbw00dkdwZLCQJOZ0QqZwpZwq000YUCYOmq0OZOoCzUXULqJQ0qZqZQUmOJzUYzkqOZ0mwZJUCYLOQmpOqqZwOLZZLCQJOmpbkmQmdkqqqqkqdhmJqdMhkhhbqZkkbkdbdkdhdZpbhhbo*dmJphppbwqqpkpOQqkbqm0U0JQZOLmmmw
+dqqbdwwphahh*db0JdpdpwqqkhZmm0qpQ0ZmCC0qq0Q0wZqmqqO0QCLQL0Ob0wqLoqUUJOL0LLqdYZb0JOLOLUUQ*ZOp0pw0QLQJQ00wpZpZqO0QmqZCC0wOQmdOZwOpapqwqdpb0JddohhhadqwqbpqpbpqdbqwqbohhahdqUwbpdwwqdaqZwOZdOQOwQCLmqOQ0ZwO
+wqqmkmwk*hhoohpq0bdbqqpqpwOmO0qwOQQZL0wqbqOZpmQmpmmOZ0LLQCOdqqw0*dUQLmLqmOZXncQwQbLmQQJOMmZqqqqC0LQQZ0ZZqpQOpwOmdpwmCO0L0mpZ0wOmqpqpqddbmZdboohhoapZdqmdmqmdZdqmdoahaoopd0pbdpqpqpqZZmQwqZ0LO0LwwddZOqqO
+OQOwqmbdkhbpkoqpwqpbbmOqdZ0ZqmmmOZZZ00qOqdCUqpZwmm0QOQLQQQZwqZqZ%qYQOmJbqawLcUOapkQ0Z0JCBdwmwqmQQ0QL0OQmmwmZbLYwbOwOQZZZOZwZqw0OqpOZpbdpwqqkapbkhdbqmqZ00OQOZpZpddhkdpodqqqpdbqOZdw0OqqZwOOZZOQmmZkOY0b0
+00wqpqaaohkdQZkpwhhpppbpqwmpqwqdpZwZmqbqdqOZqkZmqZZOCLZC0Qb#ZZmmWhJLQOQp*hZCcU0d*a0O0QUmBpmZOk#QOL0OU0OZwwOddm0wdpdpwOqZqdpmqpwZqqbpppbaqwkqQmkkoaodqpwZQOQmwpwkaaakkOQdbwdadppddqqZqpwwddwmwOwdpdpmOwbq
+mqbdqqopkoodL0*pwobpppwOqkqqwqqbm0w0wdwbkpkmpqLQqbCqL0ZOZ0dh0mqZobYO0wLwhpZJXUQpdkCmOZJ0Mmww0qhOOZ0mJwQmk0LZdmdddhqpp0mOOddqqwqbdZZpqppodZ#wLZoaopabwpbdwwwddpwhkdoaa0LboOkaqpqqOmbdqwqqdq0ZZOdqphpbqwd0
+mwbppdhdbaWMwwqqmaqbhdOwhbqqwdpbdOZmpqmkppmhbwOQ0wCbLLQmmQmqqmZ0aqXUULUpqwQCCCLZwkLJCYYC*ZOZqqwOOw0QJpO0mQ0Zqaqqpbqwbmm0wkpdqqwphdOqhhwkdmpqZh%*hpkkpqdpmmmdppphbda#%dmqpZkdqakmObhqqqqddkmOmqdmdbpwphwZ
+mqppqdhkk#Mah*qOOdhhbwqZwqqqbkqdd0mqpqpbpqwq*dLU0qZqLQmqqJmwqOmCqdCJUUUQqm0XvcCwmmUJYUJZhJm0wwwLOdwOCmmmwUJmokmqqbbqpqw0mkwdkqqqqZwwphhkmOmh*k#MabhbqpppmmwpppqkkboM*b#bm0qhhhqqwmqqqpkpqkZOqqpqbdqqmahO
+qpdqbbbka#Wwd#dZOb#kkbwqqpmZbbqZqZZwmmqbdqbmab0JLmqoOZZpmOwq0LOLpdzJQUzLZQLCUJL00ZzYCLXQoCZQQmqZZqwZObbwQCCqaqqdqkpmmmw0pmqpkwZqqqwdkkooZOqo*ZoWahbdbqpdqwpdppbbbao8kmMhw0w#hkkpwqpwZqkpwwq0wmmmdkqkwbhm
+pqdddhdho#*qqohpdp#%kqkdpqppqdqwwQZmQpmZq0wqdqZLJCQppqmZmLmmm0QUqdcUJUX0ZLQ0UL0L0wYUUJzLoUQQZmwQOmmwpd0QUL0wdqqOZw0dZOmQZqmdpqpqppkpp#%ddpkokZa#oabkkpbqqpqpbphbko*#bZaabpphBoqdkpqqpqppmq00w0wp0qOZqppm
+dqbqddpkh#*ZpahaahhWabkpqppbohwZLQQOZZQOqQZqqwQLLCJZqL0Q0COmZLQUmmUYUYc0pQqpYOpOOpcXUYUCdUQC0wZQCOQ0OpCCCQLZqqwLwm0Om0OQQ0mdohppqqbbbM*hhahakOkMakdpbqbqpbqpdqkqbko#pmhahahh#*bkdqqppaapZQQQOOm00wZQqqqO
+qdpqdkqkaoaZmkaakohwhMakqdkkhbQ0mZZQOZwmwLZwpkwQOZZqwOwQQLOLQOZUOLzcYUxZOQqwJ0pZCpucJcXXwYOOOL0QCQZmZpmOZ0OkdqZQZwmZZLOmZZLqkhbhwbh**qd*kaahqOd*ohpbkqqdpqddqpkpdao*qOdaahhoqd#*hdqabakmLmZm0QmmmqQ0mqdb
+pqwqwdkokhpZmb**hkbdh**kZmqdqLQOQQ0OmqZQOOZOwpmO0CdohCQmO000wOLuOLzXYYrCbZQQULQOpwnvJcXXqcU0mZQO0mOJqoaQLOOpqmOOO0OqwZ0QLO0LZbqq0pa#odbbho*awOwkkaabqmqwpppwqmpbokhbmZqo*akbdbo#hqOqpd0L00L00Zqw0OOZOwqq
+mOZOmwkkhhwmbqoMhbkpbpbpC0qqCJLOO0wwOmOJQQCwbOqOLCCa*CCQOLQZwwQvOCcYYYcCd0JYzYYQwmcXUXXzmzYwwmOL00LJq80JLLqZqdQLOJQmZZqO0OQJJZpZCmkpbddkk*MpdqmbakkpmOOOZmOZOZmdkkapZppbMobkddbpk0Lmp0JC0O0ZqZZZLCOC0kwZ
+JLqqdh**okwqbwkM#*dmqpQJCLwQczJ00QZQOmLvYJUmwZQUULUqoLYCOQLmQOmQZXzcLQUCpJOJzXZJwOUJOcXc0QZO0O0LOQUUdaCCCYCZmqCUJvYZmQZ000LYvUw0JLJwqmqa#Mowppwba**obqpOUJJmppko**apwdqq*M*hmwpZJLJZZXcUQ0QOO0mOzcJUQqZO
+LOwkao*M*aqmapq*8oqOZZCzQq0XcUQOOCwwZQXxcJXLqmUcJLJLbCLCQ0wOOQLQkLUXYXcLoULQUCQYdpcXYcJYbmLQOOmZQCQYdZJCLXz0qOXJYnuLOwq0LmQLccCwmYU0m0mhMWbwapmb*##oohpZQC0mdhooM*odZbkwh8#bZOmQXJwmUcXQ0ZCOqw0CnuUUYmqQ
+Qmphoaa*Wadphbp*8awQqw0QLZwUU0qmdmmbqQYzJYYYCLzucJCC0JZYxCqqpLqmkOCmJUYm8wO0QQZO*aUJUOOCkqwO0bwZuumJOCCCXucJLUUXCYXLZbpOdqqmCXOwQLQZpOObMWkpadpk#Moaoadq0QOpboaaoW*bpbhqh8#d0ZqOQL0qQYLqwqpOddOCzUJXUUQU
+mqwZpkaoW*kqkhwaBaq0wqmQOJXZQQpwdpwppOOQ0CzYLCYqmUCC0UcCXJQLJ000omCJ0CXUM0YJkOYJ*wvU0LCQaqQZCJQLYUUvOCCULbJUQUXY0QO0wdqqbqqZCZCX00OqqOZbWWqbapdoM#ahdwZqmmwqZqbaaM#apdapd%#dOmqw0OQzQOCwwqbwqdmO0QQXXJLU
+OJCLqoa*Mohqk#pbWoqmmdqZZUYLqdqkdqmmmZZQmqCCLYvCmwOJQZccUCQL0LCCoOuUXCzC*JLmmmOXbpvCXUcYoZJL0LLQJXvLmUQwmOczJLJZqQ0mZwmwdddqb0UYQmmbqZwb8oqoopbo*MaokQLJQZCCLOhooW*apd*hq#MpwZpdZmLYJZkwkdpwmwOmQ0qQCLUc
+YcLpkaa*hhkmpWaq*#hkqpqqq0COmpakwwqmm0YuCcXQLJcOJp0UQ0YvuUUUYzUUhZJCUL0Co*dQXJqhMZL0JUCCaOYYzJXCcuzLOUCpQ0UXLQCvCccLZmqwwpobwmLLmpwqqbho#ddWaZdhh*ohhdZzzUcYwbah*ohhqm*#qkMahpqqwpZCQmqhowwwqmZCvYUvLQCz
+CQqbbbhhhahwda*dbhakqdqpdOQmpwZbqqLCUnjcvncJCY0CCdQzCZCnCQUXJUJXMqXY0wQQ**mUnz0kWmCmmJXC80YJUUzQLccZQXUqZUOUCCYnucxjzLCmqdqZpwOQpdwpppahhpaokmkaahakdbdOCCLmbbdkahaadwh*kdhaaqdqqdwQZqpOdppOCCcjucnuUCJU
+mwwmpkbkhb*hpbhhkkkbdqmwqZmp#mwpMmJvvnjnrxJ00XQUQ#pY000CCCuccUYX*mu0wUXX8*YJcUUm$0zY0wzYM0cUccnXLU0CmX0MqX0XL0QcjnrxvvY0*aqmaoZZwqwwpbkkkhhhpdokbkdbdmmwmOwwmqbbdhbaoppkhkbkbdqmmwZZZ*pmw*kCcunrjxjXQ0Uz
+wZqpqqdddkh*ddkhbkbpp0mqOpqwdOpqbpkm0LLuxXCXUcwQYahULQ0YvcvnuzUJkbUOCQ0ck*0JnXCwoJU0Q0JOo0UUzvzXzYZZOLqM0UqJYJUUuuzLULwwqwZOmpwpmZmQwqpbdhhddo#oahhbbkkpwwwqppdbhhha#okooaaakhqmbqpkqhqdbhkkpm0OJcnCULCO
+mmqqppdbbba*ddhhbkbddOmqmqqqhZpqaqqQCJYnrcLUCcZLYohUQQ0UcXuunzYUkpX0QJCca*CCvvCOUUC0QJLqdZmw0UqQUQpbp%@hqQJQZOJUQUUCCXrYUYuvzmbOq0UJLmdqqa*qwqo$$$$$$$8*bdh**o#8$$$$$$$$$$$$$$$$@B@BB@B@@B@B@$$$$acvLUqW
+Zwqwdkkkak*bpkahkkhbppwwqOZp*wZd*mUvurfvxxUQ0YQY0*wYQOQJLLvzXUUXWmu0wLYU8*JUvxJq0LzZUcJwOZm0LQ0LCJQdMBW#pQUQO0JYZJdUYXrzczJLUQOQQwqU0Zdqb*hqwqmo$$$WM*khoo*%8#oo%$$$$$$$$$$$$%88MWWWBB$@@$$@B$$$BZOqmLJU
+UJwkbbhahahmpo*pkoakqdwpbOLZwwqkwp00QcxucncJCUQ0JpLXCZJxYQUXUUJY*qUXQmQQo#qCurXdLXXO0QXqqZOZQwOOkOmmb%*opw0QvJmO0mdmYUYurzzC0ULczOJOmwZdaookpqdWabqdbhhoM8#abqbbM@B@$$$@$@B%W##abkaao#M##W*aaaa#kOkhp0Om
+UcJmkoa*ohkwdWkq##bbqpqwwQJ0wbakqmqwmZCcQUUQLJuLLdOJQOXcvUUJUzUJa0XLULQCokp0YnzdJUQ0UUXmQQO0OphapqqOmkhokqQUuuC0jOkqOLXz0XzYUCJczJwqbpdbbh8odmwwObbhhkoohdm0Omdh*MMMo##**#*oabqZO0OOZqZqqwOQZmZqwQOmmppw
+ZQQLqaa*Wohqk*qk8awZmdqOZUXLwqwbdpmmwZm0ZqJJLYz0qO0UQOvzJLOC0OLL*mcYYJvC*YYZp0chUJULQJJwOQZZo#hQQpkkaoqwpqqXYCYu}|bdmQXYLcxXzXXcnQaMoo*M#bkOOdqwk*#***pqZwphpqpbkwqZOwZw0mqwqqQQmmmqZpmqppm00wwdwmk0QOO0
+ZqqqbkaoWokqkhqo%aq0qqZQOJJZCQpZbqwbp0QLQYzYCLYOQYJLOYYLvUQ0CQZZoZLQOLYUWqCJwqm80ZULZJQZZCwpadm0Lwh#*8bCXQwUQkU-) bpdZQCLXxXYvcccLwMMak#aCL0qaW%8Moq00QmppkbwwZmwwZOmdkbdbaohhbkwqddpqmqkpwmZ00OqwawQL00
+QZph*oo#Mapqhdp*8awQwmQCLwwXYQwwqZmdwQXvUUYULQXncCCJZCmYuLdqbQwZhOCOXYXwW0QOLwh8ap00QQ0qOUmhbpdOLbhk*hLCqZmdqWf + xbdqCYUnxXvxxfJQq**pmmZ0pa%%W#hwZO0mpakpdpqqwdaadk*o**aa%#*bddpdddkbqpMkbdqpOmwpddm0OO
+L0qbko*Moawmhpq#8*pOZmCz0Z0YvYL00CmmZ0YrcJXLpwUzCLU0hCJLO0O0QQQQbJUcJUcJhU0CYQq*M#haZOOobOw*oo*bwwqq@owZQ({vb8x    Qp*qJztcJUvuzXQmkwOZ0Zp8@8WhZQOqbhoaohaokhhkooohkhh#*k#*h#obdakhhdphbhddahbbbaahohhwq
+JLqmpboaohwqdmhM*adwpp00JLqOcXJOO0m0OwQzCCUwwOOJULUdoLUC0QQwOZmCOXzzCQJQqCQUcnCMh#WW#amaodZMmwaqhaoh%bObc ]~_|Ou   }0Od%WYnYUcOqZwpqdwwo**W*bbab*#ooahaoo*okohboohkbkahdbako*kkhpdkakbdobhkkhpkkbakbaobw
+qmZOZwkkkhqZdd*#hbkdkdadQOwp0CQ00QmwZmZCQ0QZbZqZQCQ**JLOZQQZqmQnOLcXYXnJbOJYUUJ*ZJQh*abh*QJpmqkho#%Mbdh#Wj +__ YU   J/[/qpQ0zjLjpkZw#MWB@kboaWB8M*oahkho##aa*aqkkpbdkkbdbbkhbbkhdbdbddpdaabkahbddabbaa*k
+qpqqqkb*hhdZZb**hhbqhMokZwddpQLZQQ00mqm0m0mmwbmO0LdhbQ0Z0QOQmOQcOLczYYxQqOOOJ0J*mCQaZQOMqJ0pqmhhh*WMW8W*%O !+[1!)?  ?_}}icaq/fx)C*o%8B$$8h%@$$BW*ooakkho##oa*oahhkkkbbophahbkh*odhapwZdkdkhdpokkwqkbkoah
+pddqdbqba*oZwhhakoaph*akqdkkohOQZmZQOOmmqLOmpbmQ0O0ww0wQQLOQQ0ZJOQXzYUxOZQpwQJUWmOLbpmCkZCLhmkdoh*o#*aaaz+     1+       }/cd(?|1UB%@$$$$MW$BB%WW***W#**o#Moha*MMooaM#bdkbbpabqdaqh*akkbddkkbb#odpqkhkM*a
+dqbpdkphh#ompahhabaBhpbpqqpdhbwmLLQZOw00qLZpqmQLCCUZq00QOCZwmLLYwqYUUYzQqQwqUUU*qZZowLLawLzbbdkoakkoaqz(i       _       !nwZn/}[p$$BB$@%**M8W*#8Maaao**M*oa*ohh*a*#%#dpakkbppqphdkooaapppqbbdadqdppbkkqd
+qqbpdkdho##qq*kqqpMMkqbdpqqqpbqmp0ZmQpmwqZpwbpZLCLObppmmwQmmOQ0CpdvULJX0OQLLJwQb0LZkdZLaQYYdkwdwwwbqc}!                  !fzf}-(8BBBB%88bk*#**o#*hpbha**o***aohaaa*hkkwbdpwqqwkbdbdaddwqpbkbkdphkaddddoh
+qppqdbbbh#WqkMdO0b*bkbwmwpmZbdqmqZZqwZqkbqdmodQUQqqaQOZpw0mqOLZCqdUJLYXCm0QJzCLw0ZQdwOUhLLUbpQ00LOU[!!_+               ]f     _z#%%Wohaaqko#MMWWM##**aoa*ohhbkkdkhhqdhppqbppwqbdpbbkhdkdbdkhoaha*k8##**b
+mwdpqphkk*M*kawZZbbakwqwpqqqdkqkb0mwpppbpqmdopQJ0w0wLLmqqJZwpOmLpdJUYJUOqw0zXzXbQQQqqQUkOQC0nYJJU/~!+~]Xdn             Lp}    i_ r@okhadk*k*M#*W%M#ohaoaohhokkbpbhwqdppdahkkqkaadpkhbbbbddkkkhkkhhaoW8ad
+wqbpqdhpbaM*OZdqmawdhb0mhkwqwppdqOZOpqZkdpqbdZ0Q0pCbQLQmmOwqwmZ0oqzJJQUpqw0LCYzdYQO0k0CdZOJ(txnu{i!~+ i]J$r      _{1{rQmUz|       0oho*a*ooaMM#WMM*kkkdbkahhhkkbkkqdbwwqpdakppkabqdbdbhdpkhkbhbpdppa*akw
+ZqdpqqobhahpLQ*pwohpqqdZwbqqwqpkw0wOwbpbkqkZpdQQpdLmC0mQOQd*0ZqmohYOOwQwodZUzUQJYLZp*mZa0X{}()1[!+i     if[ i[}1ttfuXXzccjn|      tWohbp*o##MM#*MM*abpwookkbbkhdpbqwddpZZbkhbdpddqqkkqbpdqpqp#Makaabbabk
+0QZwqwahohkpOwbpwbkpdpqppmOqpmwpqmwOZmdwppLQqbmmwZZ0LCOC00doZOmm%kJCQ0LdaamLzQQZJCQpWkpMp)__i~i !~+(n]    _)f/ff{}(jvUU0QXwa{     zBoakp**W8WMWW#Mhhbpq#Whhkkdqdqqbbddpwmwkkhdqdqpqakqppqpqqpa*oho#aakkk
+OOZmpmpdkhbba*qpwppbdmOwpZ0OwmwmOOOZ00wZpdLJpq0wwm00ZQLQQL0mdmqZ8qYQOwCbqkwJXJCmXLL0ZdmBU++!  ! +_ |o8z}~_])//rXv/1|jcUmmCZW*+   !wao*M**WWW8%*oWokphkkhM**opdqppqbkkkdqmZkhabpkqpdhkppkhbpdka##*oo##Mhk
+qqqmbmwk*ahoakdqQbpbqpppbq0wZQwqOQQZCQwpdwZmpZ0mpmmOOQQL0LZdmqwQobCQJZQmO0wUczQOUJZ0wdqq-ii   !!-i  iL%qx]?[1((juntjnfnL0QLpwfi- jW*ah*M8%8%%B8WMokbkbhk***appqdbqqdbqppqpkpddbqqpqohbbkkbdpqphMMMoMaa#a
+dpqkbqwpkhhk#bbQJbdpdmwqbhwmZOpdOZmZCCLmwQLOmmpmwqO0QJCQJ0Od0mwQoZYXU0LOLCqhLUCwccL0mOmj!i   i~!!     Jm|?]+_1)((xcYjtnYQZXnrt  ]*%BW*o#8W888MMM#Moahaao*okokdbhbbbhkbhbababohaabkhbbhbhhbdpdka##M#*W**a
+dbhdhmZdbahd#ap00bkpddqwqbkq0QpbpwZLC0JOO0QqZwqmmq00OYUJUOZmOOZZhJXLzXQqUQQmQzJqncUJUq0+!!   !!     _1 ?_i+ -[{t1 _(i_|rzcf1tU{_cB#MMM#oW8%WM**Mo##aoaao#*k**kkookaahhk#hohh*#M*hkohh*hbhkkbho***MM%M###
+ddkdamLwhkhd*WkpwdmdboOQwkkmOwaZLOZqmJQQ0QJ0wwqmLQOOOUXYUUQZOQmQOQYJXXqOLQQL0JYbULUUCdr!i!          !n-  !  +[1(t~    {/xt1}1xurv$8W88W*WBMW%W*Woo#*h*oM*ohkaahhobaka8akkaoMMhoo*o*Wdb*###***##o*8oM8W8M
+bkahhdCwkkkd*#opqbmwk*q0QZppmdoqZ0Zmqb0LLC0mQOZCOQLOQLCLUYJZOwLUwLcnYJk0XC0QQUCqXQLQZ0?  !          i1}      _}?[/+    -jcx[_(1|]m*Cd%W*M#W8Wo*#o*WWh#hW*hohaaaaakaa###o#*k#M##*ao#W*o###MMooo***#oM%M%B
+ka*bkh0Zkhbk*o*kppqwd*#pQZmm0ZOwqm0CQw0LJQ0QOJOLQLC0OJUzXCUL0OJQkwYYUvq0ULULCzJqUQqqbc  !          }zc} i      ~)j)     /zz? i1/[/n{UBWWMMM#WWMM#M#***aM*#*kohaa#*oao***#M*MW###MMWWM#a*##*#oaaaoo#WW%88
+bbbqkoOmkbZhMao*hZZwph*#w0QZmOwmmqqqQQ0UUOLLmLmQZJOZmOUJYLLCJ0L0pdQCJXmCXQCJJY0h0wmkb{             !1]  +               +nz  +/(-c0xb8WMWM##%WMWW%M##*aa8#oa#**o8WM*ao##h*8M##MM8%WBW#WM*#%B#*#oa**#M8WW
+pbqpqadOhkmbahbohZqwpk**dhZQQOq0LCObd0LcXQZLZULO0ZbOQZ0UzCJJCqQQdqQJUYqYXcLmULm*hhbaw-            +    i__+-     }1_[    }LU-]|? i1{QBW#%88%88%8WWW8M*a*8WaW@8WW8#MW*#*M*#8Mo##M%%%%M8%8M*MM##88*o*a*WW%
+wqddpq#qbhpdmbk#aw0mwd*amhdCJQQCQqOkkmQYC00O0QLOqOm0CCCLUzYYZhdQdwCYYU0vvXcL0ZqpbbpkJ~            ]cf--{[}[cX +|tn0qL?    |on  !   !Z%%88W8BW%%8W88%M#o8W*#%@%@@%###o#o*#%M***#8%8%%MB%8W88WM#WMW#MMMM#8
+qmpdkdhhqabhwq*W*qww0wbppwwqZCJQOwZqwmmJQLCXz0LL0QLZZJUCJUcLCLO0mpCYxuOcncYCOqkbhbqav            r _nx1}}{)nQz|)xCqbqx)?  _Jo|~   X@$8B@WW8BB%BB%B88#8MWW#W%88@@WM#*M%MM8MM#o*MWW88%8%B@B@$BW%88@8%BWWMM
+bhobhadohokbpk#M*bqm0ZZkkpdppqOCZZZZZqmZ0OmQCOCCCQQLZQQQC0QO0CwO0bzLUzQXvJOqbdkhkppkf           ]j  !}-_]]{)1tnvzJQZL/(?  !(da|  +Q%%%8W8MBB8B$$@%BBMW8W%%8%88@$#MWMM8MW%#######M88@@88$BB$$88%@@@%%8WWM
+k*hkkhdho*obqa8#Maq00whwZqbbobdpwQmqqmZQCQQmqmQC0OOCQwmZOZm0mmwQ0wzLUC0UYOdpqqmwpbbh/           /|      !+-][[1jzUQOzu/?   +coa   x*%%8#WW%%B$$$$$%WWM%888#88W@$WMM%%B@W8WWM#*#MW%8%B8%@%8@@888B$@@@%8B8
+ba*kkkk#a**dqhW##ow0QmppOZqhhbkhdwwdbqZ0OJQwZ0UXCwqLQQ0Owwwm00LY0ZYLJUZCwdmwZmqqwqoa1           c}        i+-?}/uUUncQr_i   ~uhx  ?p8#W8WWM%@$@$$B8MWMW88MMW##8%M##W88$B$BWW**#M%8W%@8%BB88%BBB%$B%BB@$$
+dd*hbh*a*MMhdhoMM*bOQObdQJmdhabdpqwqhbZpZ00QOLXYUmmUL0L0ZZmJJJJXLpJQQJbwqqmm0wbdqwab[          }z!}X(      !i+[)nujnY0c ]+    ]|   C8**8MM8%%$$$$@W#**B8M%%WWWM%8#M8%8888W#*a*#%%WMM%88WM8%@@@@$$$$B@$$$
+kahddb*o#W8odkh*MMhO0Qqp0Q0ZwmmqdbwpwZZqO0mQCXJXCLZQJ0OUCCCYUCCUQdOwQLdZQZZOOddpZZwp]          xt  i-      !++]/vfrYXXz        j_  no#M#WWW8WB$BB%8**##8W%%WW88MMWMWBW%BWo#o**#8B8WWMMM##8%@$$@$$$$$$$$@
+**obkhaoW#8*aka*##bmZmbdqwwZZO0wmbpqZpOmqOwLUUYcCCOZC0QYYXzUULOOwkQZ0JpmQ0ZmwqwwmZpq?          c?          i--1f//rcvnv       ~v)  )**#8WW%8%8%@@B%WWMWBBBB888B%8888BB@BB#W##W%B%W8%@MW8M8%%B$$$$$$$@$@B
+oaadkkaa0oW*#aoa*#hob0phdwqmOwZmmZqdOO0OpLOQCzcLLCLO0ZUvYYUUULQZwdC0CCkmQZmmpqwZZwww[          z   ?_}1   !{__}|((fcxnc(!!+i  fu}  [kWWMW%%8%M%$$B%W*M$$@$BB8B%8$BBB@%@%%B8M*8%@@@8%@BW8W8%8%@$$$@$$@BB8
+kbkwkk#C [hWoahZLk*MaO0pkkwp0QOwm0mqZ0QmO0LZOXcQZ00LOwLXJQQCJ0ZOZmJQLUpZC0mmdqZmwdqq(         +j      /] (}v|]_1f)jxn1/ct|rr/|rQ( ~_q8M88%8B@8@$$@@W#%$BB@@8W%%%%%B888B@%8W%8B%B@@B%@@%%B%%8BBB@$$B%BBB8
+aahpqk%n  ]M%Bkn]QmbkqObkbbpqOZwO0w0wqQOZZQ0QzcQOOQQ0ZQLCLmOQZqQwwQZLQZmC0wqqqOqqmpof         }1    i)r)+vrXt[)f{frx1 (mn}1jt [Yk! ~U%W888BB$@@@$@BBW%BB$$8#*WWMWW%M8W%WB8#@%%8B@@B@$@B@%%B%@B$$$@BB88WW
+obahboB(   |@$0f 1vmdhZ0kbhapZZZQQOqpqwmwQ0Qb0cCCQO0ZLJZqOm0wqwqqqZmZQZqLZOOOZwqqmwou         /_   ii[x! tr[ ijj-)c/-inZz(f}}  ]Jd{ jMW#*%@%@@@B%@BWaMB%%%M##M8WMMMMWM88W%#8%8%B@@%%@$@BM%%%$%@$$$$@%B8#
+hhohh#M_    C$J~ !/cqXxZphkkawZZ0QJZmZ0OOOpZOQXXO0QQLCQwqZmqdbZqqkqpZC0mQOmbpqqZmwqhY         r!      ?   ~  |nr_1f_{|}mq)  _   iUa}?M8%88%8BB%8B8%#ho%BBW8%#o*W%%*#8@B@8%8MB%%@@BBB$B%W88%8@@$$B$B88%8W
+*a#ooMq     !#q   {jU)ivdpqhaqwOmLL00O0OOmwqQJLY0OOOQmqqOwdqqqkpakdpOJwmLOZqqpqO00wdL         x       }1   itn/xx/?[/ncpu ~X     !qQi*%MWWBW%B*M8##oh*88%B8B8MMaW%%B8%@B%@B8WM%@BB%@@B%8%8%%B$@B%%B%B8WB
+B#ho#Mc      jb   +(ccr0wbwobZZQZZJULLQL0mZOmmJJ0dZQC0mZZwpbpwph#ppmOLqw0OmmmOwO0Opdqi        j       !n?   -f/|n]]1|Uv} ?UpC     cQ-0%#*#%B%8MB@%WopkM**8%%88W**W%$BWB$BBB8WW@$@BBB@@@%%%%8%88@B8@B@B8B
+8Mka*#1    ! (Y    _X}(jUOmhp00JCLCCQJUQOQZZmZCQ0ZZQCQQQZwqqZqpbhwwmm0ZdwqqqmwOO0Owpp-       ij        X!    |/|[?1[fv!_jOvCmz[   )r}j#**WW8B%8%8W*adao*o*WW%W8%%88@@@$@BBBBB@$$$$BB@@BB@W%@8W8%8%%$$$%%
+%*kk*p+_+ !!!(/     {   11(czjnUJZZJYCCLCQQpZULQLLQQQ0OQOpwmqmmqhqOmZ0pkwZqqmwmmw00Zw}       _r       )j   ~!(Yc]_/?(O/vccLZCcc|   !)ud*oh*W88M#o##*aWoaao#8%B@$@$B@@$$@%8B@$$@%@@@%BB%B%8@@%WWMW%B@@$@%
+$8ob#c _            -_   ~+[jzXnUmmLLLUJCJmpOC0ULLLZZL0ZpdkkdpqbhpmqqQqpmZwdqZqpqwm0wt       ]t       [    }[)JJ|?xx+Qc)uUpokwUxXr[ _xdahooa#WWMW#**WBW**o#WB@$$$B@@B@@8B$$$$$$@B@@BB%B@%%BBBBM#W%%$@888
+@%*ab]         i]    )-   ~+~[nXYujrvXCQQJOp00QCQLQLJOZqbkhqppqpkmpqqwkpOZOddwpdpdqOpx       (?    !  i]   ~((Xj1-{YLxv(jvpooao0doo0j)z8o#M*aWMMMMW*%88WWM88@@@B@$$$@@@BBB$$$$$$$$B%BB@$$%%%%8WW88W8$%%B
+@%**C          _!    i~?       ~)/(1/YnfQQZqZQmLOZQ0Obpbhbdbkpqdbwkdwmhq0Zdbdbkkbqq0qY       r         ?   ~)jj}rt]fOUn_/nmbbUhMaOpbuvto*oMho%o*#*MMM%@%%8B$@8@$$$$$8%B@BB$$$@@$$B%@@%@BB%%W8M#MW#M%@$BB
+88*oqzzc)      -~                 -1[]XUvUYx0qqw0QOmqddbadpbdwqhoqhpqmpwZqkbh*hhhdZqdQ!     ]t              }x{ijjj)|fJx}(LpZrUq8j(hYXnQ%h*ooWM*WWMW%8@@B@B%8B$$$$@@B@BB$@$$$B%%BBB$B@@BMMW%WM*oM8%%B@%%
+#aoha##*#J                             1?{YCYOwpaqmwaddkkbdbpbh*abppqwpwdpooho*ahapdqq_     f?               (  _(]_i~ch}irntzYvqn jjCJja*aWW%%%%#B$%@@@%%%@B@$B$$$$$$$$$$$$$BB@@@@B@BBBMW#8Wo##%B%@@B%%
+%##aaaabpat              ?  !--]i          1f}uu0hhMM#hhhbqqqbk#obpqppkqdh*#aa*M#**qwh{     n                    ]{]  xL+!1j}]t{nn!?{nuZ0##%8BW888%@$$$B%WMW@$B@$$$$$$$@@$$B$@B@B$%B@%@@M*M%%MW#*W88%%%W
+oo#abhahdqkn             +   !i-_!~+~~!        i?}tOqOb#***ohdhM*kahobhkhaokhdM8W*kpqa|    iX                     |{  )c_!i++-]([)[])))pXaWMWW%@BB@$$$$BM#W@B@@$$$$$$$$B%$$@$$$@@W8@@@BW##WB%WMMM%W8WW%%
+ohhhoohkbqqq!                !~_i!!i+_]?i           }/tc0LzJq*WB%*ahhaohh*obhpo%8%oppkr    ])                     i(   j|_   !+   +_1_{Q)JWW%%B@B%$$$$$@BW%$$$@B@@@$%WBBB%@@$$%@@%%@$BWM*88B%%8MW8BB%8BB
+okha*#obhhpdwf1wUrQZUx_     !i!! !ii+__-_i~+?_+        +i    ?/Ook*ao8Mbbkh#%W*W88Mhh*U    [                        !   !?~   _  ii_(-+ui/o@88W8%@%%%B$$$@@@$$$8B%B@W8BB$$$%BBBB%$$@%B@8*BB@%8MM8B$B%BB$
+aho*oaahoohboMM*o**abkb0t+   i!  !iii+_-++i!+-??+i               ?)cmw#pqhW88oa*abdqbam    /                                      _+?|x1 ?mMM888B$@@@$$$@$$@@$$%%B8%8%@B@$$$B%BB%$B88%B%WBB8WM#MBBB8B@@B
+oaMM*oMaoahkkao*okkabqqdkkC]     !_+!!~+~++~ii+_+~_i !                )zqa#kdZwh#kdbZqQ    x                                        !+/_  C*%WWMBB%@@$$$$$$$$$@%BB@%B@@@@@$$@%BB%8M8B%%B%%M%B%B%B%888%88
+*#W8W##**hoohhaookbabqdkkhahmri   __i! !!ii~~~~++!!i!!i!                 i)nLh8$$$M#aam    j                                        ![?   zaWWM8%B$$$$$$$$$$@@B%%@@%@@B%BB$@8%8%M*W%%B$%B@%BB8%W%B888B88
+h*#*o*#*a*#kha****akhbqaho#*MMbz?  i!      !!ii+~!! !!                        ]rQc1|cYB]  !n                                         ?    -wWB8BB%$$$$@$$$$$$$$%%B%B@@$B@%B@8MM*##M%$B@@@@B%B888%8M%@BW%
+ho8Wa#%*ao*bh#o##oohahpo**##oaM8*J}!          !ii!                                    j1  _f                                               xp@B@B%@$$$$@@$@$@$$@B%8B$$$@@B%B%##***8B@@B%@@@@B88%%BBB@BW%
+MWB$M#B8#MMha*o#akhaakkkohhkdh*obdkwx+   i                                                ][                                               ivMB@@BB$$$$$@B$B@$@BB@%B@$$$@%%8%*a#*M8W%@B%%%BB%%8%WB@$@%%%
+8$$$$W@$%88#oao**haadwmpq0qbh*W#o##8$*z_                                                  [                                                 |d@BB@@@$$$$$@@$$$@$@$$$@$$$@%%88**ooWMWBBB88%%BWM888%@$$@BB
+8$$$$8B$@$@#qhdqdqdppwpkpdaM8%B88W#M8B$@qt!                                               )                                                  C@$B$$$$$@@$@@$$$$$@$$$$$$@%MWMM#*oh*#M8B%8B8W888WW%%@@$$$$
+8%B$$$@$$%M*hhbwmLw*W8BMW%%B8B@oha*hoM%$$$BJ]                                             1                                                  -M$@@$$$$$@$@@$$$$@@B$$@B@$8oo#W8**#a#W8%BBB%B%%W%B@@@$$@B@
+@W%$$$$$$WMW$$$*QcmW$$$%%8%%W##bmkoakaoMW@$$%m/                                          |]                                                   v$B@$$@$$$$$@B$$$$$@B@%8@WM*#*#888*a*88B@$BBBBB@$@BB@$$@B8
+$@8@$$$$$@MM$$%#QnQhMM%%W8oo*h*WW*o*ha*a*BadZpqCr~                                       t                                                     m$@$@$$$$$$B$$$@$$B8o##%#WWBWM888oa*#%@$$@$$@@@$@BB@$$@@@
+$@8$$$@@$B*W$$@8wJd*#oWMh*h*kqpaM*oaa*WkdqOZmkhdqmCj!                                   ?}                                                      *$@@B%@$B@@$$B$$$8MMM#%8WB@@8@@B8##8$@$@B$$@%$@@$@$$$@@@
+@8#W@Woahba**adqOOaopqhhdao8Wkb*MW#*aqwO0Op*Whdqmmbd0u?          ]1i                    /!                                                      j$B@@@$B@%@@$8BB%WM8MW8@%B@@B%8W#M8B$@$@$$@@@@$$@$@$$$$@
+##*%%WhM*h*adwqhkohadbaba**W%M*M8Mb0YYC0d*MobpbbwCQO0qpLc]      ]a8*z/cZ0u{+~i!!!!     )(                                                        k$B@@$B%@$B%W88W%*W#*8%@$$B$@8MWW8%B$$B@BB@B@$$@@@$$@B@
+M%B%8**WWW8B8BB8W*hhhddpaoWoh#akwCQJzOh##Momd*bwwZOmwdaoM#bz?   fUZxXdbMkM$kLn)_      1/_                                   /                    f$%@8%$%8BBMMM##M#M#*8%B$BB@@B%%%%$@$$@@$@@@B%@$$@$$@BB
+M#WM*##88W#%B%W*bmdkpqqh#W#pqOCQOqqpboM#obbpd*bqpbbbkhhaho##aQQx}rX(?|YLtp$$$$$#0|!  ]cf                                   nj                    ia8WB%8%8%%###o**8M8B8@$B%B@@$%8B%B@@@B$$B@@@B$B@@@$@B%
+8W%%%%%%BB#*hwZmZdbka#*okqm0C0mwdhkqdokqpqbpwdpmpppq*mZOmqZ0kaQ[_{xZ){jj{pB@B$$$$$x  tJ[                                 iccn]                    Z%*%%8W%BB%W#*ooaM@B8W%B%B@B@@@@@B@@$$$$@@@@@B@B$$@@@B
+h#8##WMW8MM#kqboW#MWadwQOwqkqwbqZ0wqqhkpphkbbhhb#ak*hdmmmwd8W(  i~]Yx-)/(ZwB$$$MLqn +rLf                    ~_]+!_   +  -vznnU)       i[1/jrf| -++k%*WMW88%$BM*WhoMW%%8%8BB%@$$$$B@B@@$$$$$B%%@@$8@@B%%%
+ahqh*ho**##@$$@@BW#odmqbaobappdqwwwbhooakha*WM#haoa**h#qU8@BB#t+i  +ii}|nb@@$8wx/L| !xCt                   _jJQuvL))1()/nruxcXLn    !!!!](jvxc/(-tqQ**kp*8MMM###*##MW88@$@@BB$$$@$$@@@$$@B%8WW@BB8%BB%%8
+o#o*M#*##*8WdwppdbdaakbbdddmOZwOZqqZOwwQ0Omk*dqmwOmmpqkYpB%88@BWh0Ur1}vX0B@@*U({1n|  (Cr                   !{uLzz0(({1txfjunXYzQQ/      i(rJcnj1uOf?(0pCcUwdk**o**#****#a8$$$$$$@$$$$@$$$$%88M88WW%$@%M8
+MWMMW88WobmZ0wddkaoapwZmwJJCvcXYQYzCmwwqqkkkkobmdhkhapd*$$$@B%88@@$@B@$8WB%qx{{{]|/  }z(                    ?fCUJm/))tjftxvvUUXUC0J]     {tuUQj)kr    ??  ]{/pqmwpdZJCcQbpda$$$$B@$@$@$$$$BB8W88MW%@B%%%
+B88*adoamd*oMM#***o*ahakbLcJvuvYYQJmW#WB%MWMMMMoo##88*o8@$$@$$$@@B%8B$$B%oUf)jX/?)n  (C_                    -|JLZwt(frfffnczUUYXUCUCr    ]jxn||wU            )nhk0unnXuu||()O8$@@@B$@$$$$$@B%**WWMM%8M8%
+%**dwpa#WB@@%#ahao*a*###oQJCJCUY0OC0W8%@BW8B@W#ok*#M#MMB@$@B$@@$$$$$$@%oQj(11rz/](U  -Z-              -]i   [(z0dwtjujjrxvXUJJUuXJUXU?   ?jt1)Ch              }L*r}]]-}~ttvQz0$@@@$$$$$$$@%B%MMMM##MMMMW
+mqqd#8B$$$@$$%WMWW%8WWoMMqqmmwLCwmJQ8W%%BWM8oJw*kao*#MB$$$@@@BBB$$BB%#dx1}}1)]-[?|z   jt           ~{||/f1+~[|xCkmnznfjxxXYQJCLvvXJUX|   !!+(Yb?               (8q+    _1[x*@*@$$$$$@$$$@@%B8M#*oo*#*#M%
+w**#@%@$$$$@$@@@@8WW***#MWawdZOmqqCZ8B8%MaqLf}zQkhk#WB@$$$$$$B@@@BWa0zt{1}{))i }?(x    (!       _1tucvuvunnrxuuJhqYUjtjnvUQQCUQQcuXCCj     ![U)                 x%+   [1}xZwOQLcU0M$@B$$$@%@W##oooa****M
+qbdhMM8*#WW%$W%@%W%BMWMM#WkpqZZddoZqB$*Qrt{}1!{|J#%@@@$$$@$$@@@BWaQrXn[))[{11] }?tf     !}1i!-{)(|trvczUcnvzUQCCkbQXfttjrxY0JvcYXrjjvx    ?|]?                  ipv ~-i ~/?ii -!  ?p$%$$B%B@W#*aa****ao#
+ZOmqaM*koobh%**##*MBM8%8WMka**MYnpoW@@#p0z/[?  _(qB$$$$$$$$@$BWqvtnuUc{xj11))}]}_cU!      ?(t1]}}{tjjvcXXzuxuYLOb*Ovt///||jXLUnjnr/fnzr-   zv~                   n#(  !i +ii_?}?i_ +W$@8%B@B#****##M#oaa
+hobdM8MaM@Wa@%BB#W8#oo**W%8MW8Y}txY0kmCm*#hhq(  !rh@$$$$$$@$$#O)}(urvx|xj|11)[{](Zwj/ZZj    ~1)1(//tjrnnuvvnxuUQw#muttt////nQqQjxcjrvUCJj  QQcU]                 1Cq   i]|/fj//{--i k$8%%%@W*#*WMoM#*ah*
+88MMB@%bM$aqW8B%hB$$%##o*##b*z-vCQLrcnt/nt?xwC}  _cO$$$$$$$bucj1{///nf)/t/1]}}(/C#q?[d#bO]?f{!_}_[)/rrrjrxnuucJQ0hhYvnrt|/txLZZUcLjfnXQ0Qt-oQ+fbJ-                [o(    nYcUuf|[[-_o@%@BB8M**#MW#*MMhho
+dbpko#Wb8$h*BB$Wp%@@%B8WWB*oc_tLb*hLUux0L/ -vvkt  1rZ$@$$W01)|1(|r/|jf((/|}?]|rj0*oj_qoadz}cYn~   i1}}})nxxXzXYL0maQQUurt/ffXLQJJUt(/xU00Uwqpp }*qZ0n?             zm     J0Lct){{]|%W88W%W%M*M#ooo*#%o*
+QLZdqhpOoB#w*##bm##M***ka8dUtjUwpX(}?!~{)xj ])Ua1 1{v$$8Lv|{({)||t(txt/}{/[]trfn0abz?qpmpCjJXYcj)1}{-!  1(1ttxvuzJwbZCzvrftfnJzjfnt}1fcJQLJLpWw 1Zo@$$oL(          _U/     mOu({11}0@W%88WMooakkbhaho*o*
+W*88M#hbW$BkWWBab@%%M%8#Bd1(Jdpmj+      ?{nr  (Cb+-?C$BXff{)()(/|/)[{uCYt)}/uvtc0bhX+qQUkQzZLYunf//tf11}1}-?-[}|fuXpZZJXx/((/r//vcnrfjnCOZp*aaBq !xd*M@$BOtt}       ]v      UJ(}{{)M%8%8%8#*oaakkkkba***
+BMW888*o@@oo@%@ad8B88%%$L_]nCdk0)      +ii1qu  )Cvi?vqd|/|)|))f/tt)  +(Y/-|fzctv0pdY_d0Qqwzqk0cvxjuzn|)/fjff//){)rxcCCUc/11{]]{|jfjnzJuYwa***MoBq! ckk*#M#00mYJn+    -       /x)1]X$%BB88#MW*k*kkkbha#o*
+BB@8#MMkB$#aW%@dqkhka%8z~_i-npbQn{]       +uo( !{m/ }YO)x(||1(//tt_    ([)tnvxfn0bwU_kLzmLXmdqOYvcY0Xx||/ffjffnnjuuxxXLcj1[[][{}(ffjrYjx0boM#W*#%k1jCooo*#dZ0OnJv)i            }{[a@@BBBW*8*hakhkkk*aoaa
+M8%%M##aM*##@8Wbwbkppor+}i  _[_]}(cQ_      -UC! /vJ}[0U(n(()(||/(/     11|fnunrn0wZYj8JXwCqdpmmUuULCOJr||j//ftfnucYvnvXvnn/(f_])/frjjcurLmh*WWM#*#hCCk*h**k*hqCX/)f(        n*J/|O@%@%@8##M#*bb#hh*o**o*
+8WMB%MW*M#W*8M*bOmOOQ(+{_         +/Q1      (/| [(j(tqujj|(|//f)()  i  {_?(nUXvzQOUum%mcQmdobdqLXYZ0ZQcr/n/)jxxjvvCYnvxrjCJxr]?tttffnYJfYpa*MMM###W*m*#*##*o*dpOv/|rr_  _]zM$$$$$$$%@$8*W#*M#bbahaMWM**W
+W#h##ooM%B*oa*awZOQc{?1+            [zJ1    !+(  _i]u0jur/|/(j/{{    ?c| ?(YQLLYdZvzp*dUQmphkopJLQ0wOmzcuvt/zcrrvnnnfrnnnv0cf}?{(ffjvUOXQkaa#M**MMWMka#*WW%aaakqdQnrnv| x$$$%MW%B@@88MM*o*#a**bhaM@8W$8M
+oa*#%B%WMW**o*dbkkY]}]               _]vJ~    ??  iivYxx///(/1_!    }XZ] ?fYL0mqdJ/JmaqQOqbbhhkmOmCQqq0YLYrtxnjrrjjjjruxurQc(]-?{/jjcUQOZa*#MW##M#MWMqho#M8M*Moq*hwJvzzu|c@$@8#%%B**#*W8#a#bbhpkh#BM#MWW
+h*aW%@$%#ohoo*a**Z1?-                   |Q1 + ![! ~}Unjf(([[i      ~fCU  ?cvXLqkwX[UOamLOddbkpmmwakObabqqmQcrnxnrxjfnunxzrUn1]-_}|txuUCqwbW##W#*MWWMW*pkp*8%*MWqhkokYtv|uxv8%%8Mo#*#**#*WW#*hkd**a###WBW
+kkp*88Mo#bpbhoahqf-i            +      _ +c+   {i !fXj({[i        _?/Q/  ]vUYYwdQu}L0bmmmqdbbq0QZbkpb*bphoadZYXcucnnvznncjnn1[]-[ttrvXCqhb*##oha#*##MM*hqb%8MMWqdwhWpzx/}cUJB%*#ahaao#%B8W*#*phMoMMo8%MW
+bbqh*ahhopqpphhn[_!           (*oOz|-   _!~  _ ]? ~xx-i           +]xUi  }xUYUmZQ)|QYqZddmmdbmC0mbdpkkdwdbhhhb0UvucJCccucj/f){}[[(xcJCOpawbobbko#M#WM*WhhmoMaa8kbqmakZXt?/YOq*bo*okb*a**M#ao*bbo*MM#M@8W
+bbddkhka*pmwboX ~~           L$$@@B8Mq/  ]!   !i]!?}              i/Uf   {tzXXdmQ?fCcqZZqZCQw0Uqkkkqbohbq*#o**bwCUYXmJXvuj(/1{[}?1rXL0mq*mZdddb*#*W#MkWMkhd#od*#haZwowZt+(xwLhaoakko**8oW**Moa**M#MM8B8W
+bahhaao*oqOwkh[            [h@8BB%WWqf[- {        [_              _vY+   [frXubdL_tUzqpwwQ0mOmwqkhkk*W%Maa##W*opZLQX0Oznrj((){}{1|jXLQQqbOZhbpZ**oW8WZ*%hh**#adaa#dLBhkY-]vZLLohakb*aoM*WM*ooa#oo#8#oWMM
+o*oooa**odwdbm            cBBMW%@BMC[-{(!j        fz              }Ux    {rtcUdpc_xC0dbpZCLmqOqkhh#W8M*o***#WWapZQ0YL0vXrj/)1}1(/nfcOZmqqppohkZdkkMW*Ua8Mh*W**ao*#WL*#hLf_npQcqaddoaqooo*aoo****#M*haoM%
+hokaohao*ophoJ          _d@MW8*#amY[?]{/(r     !?}fu        ~!    1J{    1jrXUkQ| uzmkdpQCCZpQOaa#8M*bkaka*MW8#wQQmLUmQ0vj/1[}}(tvjzmwhpwobkaohkaZwpmvh8%*o8*ooooM8bOBduf~ra0cYqhhabk#W*W*o*#*M#*a*ao*o8
+LUcczXYJQOZqor         /#%W%@kOpUCZ(?]}((r      +]}1        1!    )C+    {|nJUbU] juwdqpQ000ZJObbBkqdd**o**WM#MhQX0mCOOZXt(1[{}{jUJzOmkOb8ka*MWo*hddQzoWB8M%oa*qJoMMZo0j1 ropYxu*okpa*MM#**oaWWaabkbh*#h
+YccCXcXczxcXU_        JB@%BB%azC00aj-?]{tf       i?]        ?     }Ui    }(xYU0X[ 1cmmZkUvYQwQLpabUwqao*#%**8%#bZJJO0QbmYf(11)|/uC0zYXmZa%oobb*ahhahqQoW#W8##MMaOqo8*bUnx /*WJnfd#hbo#*oakaao#*kkahhbh*d
+YXYczXYYUXzQz          ]rOo%$O)xOnmj_-]1j(        !         -     -ui    }(cLQ0c] ]cOw0aLcXQZZZZQmQZqkh#*8WkkWadO0JOCCoZCf)1))(xcULcJcLmkBo*qmphohhhpdhoo%W*W%MMqJd#WaXjX {o@LrtOMhdoakhah***MMaa#*kkhoa
+unvnxxxxnYYUj              [U)]1j{0/+-}(/i                        +j!    1)XJJQn_ 1xJOJZJUJmOdqUrJZwhaa#ooWhw0ZCzXXCUU#dX/(11{tcYUzxZYCOd@**hka#MaoWpko#WB8*M%WWozZ#%azfY -b$p|jQMhdhkbbh*#WMM***oaha**h
+zcXYUzXCunnc]                [[}(}0}+?1(~      {-                 i(    !1{uvzzf~ {1cXcXzUUQwZUu|Qhh#abM*hhahqpQXccUXYWW0t)}})jUCJc/UCvmpB*aakooo#oB*p*88%8*#%M*MwX*BoU/Y!~m$ar/CMabbhakka*M*o**oMab*MMa
+nvnczXU0CXvc                 ]}[|/u+-}-!       )                  i-    +1{jjur]  i}UYxnvUUCqcc1tZq0dkZabZawhopZXnnrj0%MZf}]?1fYLLvfzXuZaWMo**km*MW@8p#WM88#*WMoa*cmBoU|Xi L$on(UMMkkahbha***aoa*MadaW*a
+xxzzruxuXYJ(                 )[{|j[+[!         }                  !     -11(/n/~  !(Z0j1|cxYCnx[tQw0LqQOLUmzLZQUrjf|xqdCz|[?_}jQXzujCjvma$%*#*pk%*M@oZWMW8@8#8W*kMQLBMY/z+ X$*j)co*W*bao****aaoooapd#WaM
+uzLCccvvuvu~                 ){}()+i           !    /(                  ]1)}1n|+  +j0qn](X|(ff(+]uOZUQzUcfU/uXnxt((rvuLzf|{}?]/XxnvfUjuUo$%M#hdM8a*@*QM#%%@BMWW#aahJ88z|u~-zWot(nbMWM**a#*kkaoh*akwb8*ao
+jjxcnvcJYX)                  {{](_                 rf1                  ?{{][|}i  1vQZj?|J)-?1}i_?/fxJtvv|Ur(11[)))rrrU0vt|1}1/nunxfn(jcb8BWadqh#w#@#CMMB8@$WMMohaMqM*v(( _zBb1fjQM*#*#o##bqapph*hbhohka
+njfttfxucn+                  ?]1?               (( ]|i                  +]]_}(-i !{xdJ}!(u)__?~ i-}1/ntrn(/(}[}1{)(tjucQUjt(?]rurc//n)juzwohqqwa#L8BaJ%8BMB$W#MahhM#%hv)? -J*J}x/Cah*ahoW#kqpZwd*hkhakwa
+vnnrftjxn(                   ?]~               ]/jvQU~                  !?__))+  i~cqY[~j{!!!!   ~?{[f1()}]][}}}{|trunuLcxx1++ttjct1r{tuzL0CQddahY8WdXB%$%%$BoM##oakkdu(! [O8t1jfUaa#obaokqdwqqpbhkdqpwb
+vvuvujrnn]                   ?                  {]jCkf                   ++_][!  iir0U|_f1  !    !]{]11{[?[]{}-]1//jnnnXzYc/_!|xj((((1|nXQYzU0w#OzW8bXB%@$$$$kh#8#qbZZr1  ?dp)/jjub*oakhkakdqwmwpq0OZmww
+ucUnnvzUu                                        11vqp                   ii?t1_ !  ?zCX[(?  !     -?_?|/|]}[{)11|/t/ttuLQLu|! (f/|)())(tnu))cUO*Jc*#qx*8BW$$$#*#W*CQLUt-  (dz(tjjxZ*khhabhhhddwqpmmOQ0wq
+zcczncYCn                                         ](jB/                  i 1u11     10r}1_  !+!i!i?}?]}{-?{}|/tfrxn1|xYOpQUji (t}t)1){)f/t}+|/0kzQkkUfmdhpbBBaohMhuuvzfi  zOt11f/r0pqkoqqqbhqpwkdqqmwZ0q
+XXjuuvY0j                                         ~)}q%                   ~u/[]    !}m1[{+ ~ii !i-]}{{1f(rf(fjxxvxt()cmpkQYj-~)/)//|()(t/|]+})LpxZbqfrXOmLLmQvCm8*Xucx|  !Yz))(/(j0qqqh*pwwom0pphkpqpwpp
+uuccrncCt                                     !    ?{Uon                   1??{     nY]1?! _+i~!+]1((trzccjxf|rx//r/fYwkMwUj}?{r/(t(1)((t}?~_]XQtQQU{n(jrjjYt]xm$Wpxc|(  }ct1(()(jLpOQbbqppqbdhhkdqpZwhp
+xnccncYJ1                                     ~i   !+uOC                   {~]?    !jc((?!i?+ _!?1{)(fncuxjzf|)|/rYzU0qbbwXj[]}(|(/t(|/j/??+{?xc/wUu1(1({)(c)-rq8#dxf/(  )1(111||rCZJJqbOdhqwdbdbbbqpwZZ
+uvxnvnXY[                                      }    + LQ[                  /~?     ?(x/1?  ~?iii][]1(tnzujru(1)/fc000w0hmOx(?{11)/ffunfnf[]-)1nxfOLx{/(1{1tx{]/OmQpX|f) _[}1{|tt1fYLUQdaaZdobhqdbqqkdqdd
+0CCLYCJY?                                       ?   ! 1Lv                  +_!    +?rt(?+!i?+_i__-?}(|rcrr|/{)/tnXLQ0mOamOu|1}|||fffnujxj{1|)|uvcJQf1r(}11/(}[|UCrQCj(} ![{?}(|j|vJmCQdbkaM8%%Wokkbpkkpq
+mLmO0wdZ?                                       _     -|Q                  ]-     +{f1}]+!i[__!~i_-{((|fft1(/trfrXCZ0Qqdw0vj(])/f|/|xnfxj}tj1XjYLXL/|j)1)rtf|{1YCjuCj{]  -[-}}/cuYLwQObwqM%8WWM#ohhkoaaq</pre><!-- tell-ascii:end -->
+      <div class="loader-content">
+        <h2 translate="no">TELL’S <span class="title-accent">AUGE</span></h2>
+        <p class="loader-status" data-i18n>Initializing photorealistic world...</p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

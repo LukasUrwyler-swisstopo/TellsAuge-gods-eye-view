@@ -1,0 +1,546 @@
+import { formatNumber, onLocaleChange, t } from '../i18n/index.js';
+import { openCog } from '../data/cogReader.js';
+import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
+import { fetchAssetInfo } from '../layers/swissSpecialFlights/itemInfo.js';
+import { openLayerGroup } from '../ui/layerPanel/groupState.js';
+import { createFileSaver } from '../export/fileSaver.js';
+import { worldFile } from '../export/geotiff.js';
+import { assetYearLabel, assetsCovering, viewExtent } from './assets.js';
+import {
+  DIFF_RESOLUTIONS,
+  MAX_DIFF_PIXELS,
+  alignedGrid,
+  autoResolution,
+  cogExtent,
+  computeDsmDiff,
+  intersectBbox,
+} from './dsmDiff.js';
+import { DSM_DIFF_LAYER_ID, dsmDiffTiff, formatVolume } from './dsmDiffLayer.js';
+
+/**
+ * @file Werkzeug "DSM-Differenz" (Ribbon ▸ Geoverarbeitung).
+ *
+ * Ein Dialog wählt DSM-1 und DSM-2 aus allen DSM-Rastern der
+ * Spezialbefliegungen (alle Jahre, GLAMOS und Rapid Mapping) mit Daten im
+ * Kartenausschnitt – unabhängig davon, welche Layer im Contents Pane an
+ * sind –, rechnet DSM-1 minus DSM-2 (geoprocessing/dsmDiff.js)
+ * und zeigt das Ergebnis als temporären Layer "DSM-DIFF". Export als COG
+ * oder als TIFF mit World-File (.tfw), beide LV95 (EPSG:2056).
+ * @module geoprocessing/dsmDiffTool
+ */
+
+const TEMP_GROUP_KEY = 'group:Temporary layers';
+const fileDate = (date) => date.replaceAll('-', '');
+
+export function initDsmDiffTool({
+  viewer,
+  dataManager,
+  publish,
+  connect,
+  index = sharedSpecialFlightIndex(),
+  fetchImpl = (...args) => globalThis.fetch(...args),
+  saver = createFileSaver({ id: 'gev-dsm-diff' }),
+}) {
+  let destroyed = false;
+  let state = null;
+  let controller = null;
+  let offMove = null;
+  let offIndex = null;
+  /** Verzeichnisstand der aktuellen Liste (neu einlesen → neue Liste). */
+  let listedFrom = null;
+  let assetsToken = 0;
+  const cogs = new Map();
+  /** Gelesene COG-Köpfe (href → cog), für die Grössenschätzung vor dem Rechnen. */
+  const heads = new Map();
+  const infos = new Map();
+
+  const layer = () => dataManager.layers.get(DSM_DIFF_LAYER_ID)?.module ?? null;
+  const getCog = (href) => {
+    if (!cogs.has(href))
+      cogs.set(
+        href,
+        openCog(href, { fetchImpl }).catch((error) => {
+          cogs.delete(href);
+          throw error;
+        }),
+      );
+    return cogs.get(href);
+  };
+  const assetById = (id) => state?.assets.find((asset) => asset.id === id) ?? null;
+  const labelOf = (asset) => assetYearLabel(asset, infos.get(asset.flightId)?.Area);
+  /** Asset-Beschreibung (Gebiet, Bezugssystem), einmal je Befliegung. */
+  const infoOf = (asset) => {
+    if (!infos.has(asset.flightId))
+      infos.set(
+        asset.flightId,
+        fetchAssetInfo(asset.flightId, asset.href, { fetchImpl }).then((info) => {
+          infos.set(asset.flightId, info);
+          present();
+          return info;
+        }),
+      );
+    return Promise.resolve(infos.get(asset.flightId));
+  };
+
+  /** Die Köpfe beider gewählten DSM lesen (im Hintergrund), dann neu zeigen. */
+  function loadHeads() {
+    for (const asset of [assetById(state?.aId), assetById(state?.bId)]) {
+      if (!asset || heads.has(asset.href)) continue;
+      void getCog(asset.href).then(
+        (cog) => {
+          heads.set(asset.href, cog);
+          present();
+        },
+        () => {},
+      );
+    }
+  }
+
+  /**
+   * Das Rechengebiet nach der aktuellen Wahl: Überlappung der beiden DSM
+   * (sobald ihre Köpfe da sind), mit "Nur Kartenausschnitt" geschnitten mit
+   * dem Ausschnitt. `native`: die gröbere der beiden Auflösungen.
+   */
+  function area() {
+    const a = assetById(state.aId);
+    const b = assetById(state.bId);
+    const cogA = a && heads.get(a.href);
+    const cogB = b && heads.get(b.href);
+    const view = state.clip ? state.extent?.lv95 ?? null : null;
+    if (cogA && cogB) {
+      let bbox = intersectBbox(cogExtent(cogA), cogExtent(cogB));
+      if (bbox && view) bbox = intersectBbox(bbox, view);
+      return { bbox, native: Math.max(cogA.pixelSize, cogB.pixelSize), known: true };
+    }
+    return { bbox: view, native: null, known: false };
+  }
+
+  /** Zellgrössen mit Rastergrösse; zu gross bzw. feiner als die Daten gesperrt. */
+  function resolutionChoices(info) {
+    const choices = DIFF_RESOLUTIONS.map((res) => {
+      const choice = { id: String(res), res, label: `${formatNumber(res)} m`, disabled: false, reason: null };
+      if (!info.bbox) return choice;
+      const grid = alignedGrid(info.bbox, res);
+      choice.cells = grid.width * grid.height;
+      choice.label += ` · ${formatNumber(grid.width)} × ${formatNumber(grid.height)}`;
+      if (info.native && res < info.native - 1e-9) {
+        choice.disabled = true;
+        choice.reason = 'fine';
+        choice.label += ` – ${t('finer than the data')}`;
+      } else if (choice.cells > MAX_DIFF_PIXELS) {
+        choice.disabled = true;
+        choice.reason = 'large';
+        choice.label += ` – ${t('too large')}`;
+      }
+      return choice;
+    });
+    const finest = info.bbox ? autoResolution(info.bbox, info.native ?? DIFF_RESOLUTIONS[0]) : null;
+    return [
+      {
+        id: 'auto',
+        res: finest,
+        label: finest
+          ? t('Automatic (finest possible: {res} m)', { res: formatNumber(finest) })
+          : t('Automatic (finest possible)'),
+        disabled: Boolean(info.bbox) && !finest,
+        reason: info.bbox && !finest ? 'large' : null,
+      },
+      ...choices,
+    ];
+  }
+
+  /** Warum die gewählte Zellgrösse nicht geht, und was hilft. */
+  function limitHint(choice, info) {
+    if (!choice?.disabled) return '';
+    if (choice.reason === 'fine')
+      return t('The DSMs have {native} m cells; a finer cell size adds nothing. Choose {native} m or larger.', {
+        native: formatNumber(info.native),
+      });
+    const res = choice.res ?? DIFF_RESOLUTIONS.at(-1);
+    const side = (Math.sqrt(MAX_DIFF_PIXELS) * res) / 1000;
+    return t('{res} m would need {cells} million cells here (at most {max} million). Zoom in to about {side} × {side} km or choose a larger cell size.', {
+      res: formatNumber(res),
+      cells: formatNumber((choice.cells ?? 0) / 1e6, { maximumFractionDigits: 0 }),
+      max: formatNumber(MAX_DIFF_PIXELS / 1e6),
+      side: formatNumber(side, { maximumFractionDigits: 1 }),
+    });
+  }
+
+  function present() {
+    if (destroyed) return;
+    if (!state) {
+      publish(null);
+      return;
+    }
+    const info = area();
+    const resolutions = resolutionChoices(info);
+    const chosen = resolutions.find((choice) => choice.id === state.resolution) ?? resolutions[0];
+    const km = (value) => formatNumber(value / 1000, { maximumFractionDigits: 1 });
+    const areaText = info.bbox
+      ? t('Area: {w} × {h} km ({source})', {
+          w: km(info.bbox[2] - info.bbox[0]),
+          h: km(info.bbox[3] - info.bbox[1]),
+          source: info.known
+            ? state.clip
+              ? t('overlap of the two DSMs within the map view')
+              : t('whole overlap of the two DSMs')
+            : t('map view'),
+        })
+      : info.known
+        ? t('The two DSMs do not overlap here')
+        : '';
+    publish({
+      open: true,
+      stage: state.stage,
+      loading: state.loading,
+      assets: state.assets.map((asset) => ({ id: asset.id, label: labelOf(asset) })),
+      aId: state.aId,
+      bId: state.bId,
+      resolution: state.resolution,
+      resolutions: resolutions.map(({ id, label, disabled }) => ({ id, label, disabled })),
+      areaText,
+      limitHint: limitHint(chosen, info),
+      clip: state.clip,
+      progress: state.progress,
+      message: state.message,
+      messageKind: state.messageKind,
+      summary: state.summary,
+      exportFormat: state.exportFormat,
+      exportName: state.exportName,
+      exportStatus: state.exportStatus,
+      exportStatusKind: state.exportStatusKind,
+      canPickFolder: saver.canPickFolder,
+      folder: saver.folderName(),
+      canCompute:
+        Boolean(state.aId && state.bId && state.aId !== state.bId) &&
+        state.stage !== 'busy' &&
+        !chosen?.disabled &&
+        !(info.known && !info.bbox),
+    });
+  }
+
+  const setMessage = (message, kind = 'info') => {
+    state.message = message;
+    state.messageKind = kind;
+  };
+
+  /**
+   * Die DSM-Raster (GLAMOS und Rapid Mapping) aller Jahre mit Daten im
+   * Kartenausschnitt (Footprint aus dem Verzeichnis). Eine gültige Wahl
+   * bleibt; sonst die jüngste minus die zweitjüngste Befliegung.
+   */
+  async function refreshAssets() {
+    if (!state) return;
+    const token = ++assetsToken;
+    const entries = index.entries();
+    listedFrom = entries;
+    state.loading = true;
+    present();
+    // Das Verzeichnis wird erst eingelesen: die Liste kommt mit ihm.
+    if (!entries.length && index.status?.().loading) return;
+    let assets = [];
+    try {
+      assets = await assetsCovering(entries, state.extent, ['dsmRaster'], { fetchImpl });
+    } catch (error) {
+      console.warn('[DSM-DIFF] asset list failed:', error);
+    }
+    if (!state || token !== assetsToken || state.stage === 'busy') return;
+    state.assets = assets;
+    state.loading = false;
+    const has = (id) => assets.some((asset) => asset.id === id);
+    if (!has(state.aId)) state.aId = assets[0]?.id ?? null;
+    if (!has(state.bId) || state.bId === state.aId)
+      state.bId = assets.find((asset) => asset.id !== state.aId)?.id ?? null;
+    if (state.stage !== 'result')
+      setMessage(
+        assets.length >= 2
+          ? ''
+          : assets.length
+            ? t('Only one DSM-Raster in this view. Zoom out or move the map to compare two flights.')
+            : t('No DSM-Raster in this view. Move the map to a special flight (Switzerland › swisstopo).'),
+        'warn',
+      );
+    loadInfos();
+    loadHeads();
+    present();
+  }
+
+  /**
+   * Beschreibungen nachladen: für die Beschriftung nur, wo das Verzeichnis
+   * kein Gebiet kennt (älterer Stand); für die gewählten DSM immer
+   * (Bezugssystem, Warnung beim Rechnen).
+   */
+  function loadInfos() {
+    for (const asset of state.assets)
+      if (!asset.area || asset.id === state.aId || asset.id === state.bId) void infoOf(asset);
+  }
+
+  async function open() {
+    if (state) {
+      present();
+      return;
+    }
+    state = {
+      stage: 'options',
+      loading: true,
+      assets: [],
+      aId: null,
+      bId: null,
+      resolution: 'auto',
+      clip: true,
+      progress: 0,
+      message: '',
+      messageKind: 'info',
+      summary: null,
+      exportFormat: 'cog',
+      exportName: '',
+      exportStatus: '',
+      exportStatusKind: 'info',
+      overwrite: false,
+    };
+    state.extent = viewExtent(viewer);
+    present();
+    // Der Kartenausschnitt und die Liste folgen der Kamera und dem
+    // Verzeichnis (erstes Einlesen, Erneuerung im Hintergrund), solange der
+    // Dialog offen ist – auch schon, während das Verzeichnis noch lädt.
+    offMove?.();
+    offMove = viewer.camera.moveEnd.addEventListener(() => {
+      if (!state || state.stage === 'busy') return;
+      state.extent = viewExtent(viewer) ?? state.extent;
+      void refreshAssets();
+      present();
+    });
+    offIndex?.();
+    offIndex =
+      index.subscribe?.(() => {
+        if (!state || state.stage === 'busy' || index.entries() === listedFrom) return;
+        void refreshAssets();
+      }) ?? null;
+    try {
+      await index.ensure();
+    } catch {
+      /* das Verzeichnis meldet seinen Fehler selbst */
+    }
+    if (!state) return;
+    state.extent = viewExtent(viewer) ?? state.extent;
+    await refreshAssets();
+  }
+
+  function update(patch = {}) {
+    if (!state || state.stage === 'busy') return;
+    if (typeof patch.aId === 'string') state.aId = patch.aId;
+    if (typeof patch.bId === 'string') state.bId = patch.bId;
+    if (typeof patch.resolution === 'string') state.resolution = patch.resolution;
+    if (typeof patch.clip === 'boolean') state.clip = patch.clip;
+    if (patch.exportFormat === 'cog' || patch.exportFormat === 'tiff') state.exportFormat = patch.exportFormat;
+    if (typeof patch.exportName === 'string') state.exportName = patch.exportName.slice(0, 120);
+    if ('aId' in patch || 'bId' in patch || 'resolution' in patch || 'clip' in patch) {
+      if (state.stage === 'result') state.stage = 'options';
+      setMessage('');
+    }
+    if ('aId' in patch || 'bId' in patch) loadHeads();
+    state.overwrite = false;
+    state.exportStatus = '';
+    present();
+  }
+
+  async function compute() {
+    if (!state || state.stage === 'busy') return;
+    const a = assetById(state.aId);
+    const b = assetById(state.bId);
+    if (!a || !b || a.id === b.id) return;
+    // Der aktuelle Ausschnitt (nicht der beim Öffnen des Dialogs).
+    state.extent = viewExtent(viewer) ?? state.extent;
+    state.stage = 'busy';
+    state.progress = 0;
+    setMessage(t('Reading the file headers …'));
+    present();
+    controller = new AbortController();
+    try {
+      const [cogA, cogB, infoA, infoB] = await Promise.all([getCog(a.href), getCog(b.href), infoOf(a), infoOf(b)]);
+      heads.set(a.href, cogA);
+      heads.set(b.href, cogB);
+      let bbox = intersectBbox(cogExtent(cogA), cogExtent(cogB));
+      if (bbox && state.clip && state.extent) bbox = intersectBbox(bbox, state.extent.lv95);
+      if (!bbox) throw new Error(t('The two DSMs do not overlap here'));
+      const native = Math.max(cogA.pixelSize, cogB.pixelSize);
+      const res =
+        state.resolution === 'auto'
+          ? autoResolution(bbox, native)
+          : Number(state.resolution);
+      if (!res) throw new Error(t('The area is too large. Zoom in or choose a larger cell size.'));
+      const grid = alignedGrid(bbox, res);
+      if (grid.width * grid.height > MAX_DIFF_PIXELS) {
+        // Die Kamera hat sich bewegt: den Dialog mit der Begründung zeigen.
+        state.stage = 'options';
+        setMessage(
+          limitHint(resolutionChoices({ bbox, native, known: true }).find((choice) => choice.id === String(res)), { bbox, native }),
+          'warn',
+        );
+        return;
+      }
+      const srsA = infoA?.SourceReferenceSystem;
+      const srsB = infoB?.SourceReferenceSystem;
+      const result = await computeDsmDiff({
+        cogA,
+        cogB,
+        bbox,
+        res,
+        fetchImpl,
+        signal: controller.signal,
+        onProgress: (share, phase) => {
+          state.progress = share;
+          setMessage(
+            phase === 'load'
+              ? t('Loading the DSM tiles … {percent} %', { percent: Math.round(share * 100) })
+              : t('Calculating DSM-1 minus DSM-2 … {percent} %', { percent: Math.round(share * 100) }),
+          );
+          present();
+        },
+      });
+      const describe = (asset, info) => ({
+        ...asset,
+        area: info?.Area || '',
+        srs: info?.SourceReferenceSystem || '',
+      });
+      layer()?.setResult({
+        grid: {
+          originX: result.originX,
+          originY: result.originY,
+          width: result.width,
+          height: result.height,
+          res: result.res,
+          values: result.values,
+        },
+        stats: result.stats,
+        a: describe(a, infoA),
+        b: describe(b, infoB),
+      });
+      await dataManager.setEnabled(DSM_DIFF_LAYER_ID, true, { origin: 'user' });
+      openLayerGroup(TEMP_GROUP_KEY);
+      const { stats } = result;
+      const metres = (value) =>
+        `${value > 0 ? '+' : ''}${formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`;
+      state.summary = [
+        { label: t('Cell size'), value: `${formatNumber(res)} m · ${formatNumber(result.width)} × ${formatNumber(result.height)}` },
+        { label: t('Area with data'), value: `${formatNumber(stats.area / 1e6, { maximumFractionDigits: 3 })} km²` },
+        { label: t('Mean Δh'), value: metres(stats.mean) },
+        { label: t('Standard deviation'), value: `${formatNumber(stats.std, { maximumFractionDigits: 2 })} m` },
+        { label: 'Min / Max', value: `${metres(stats.min)} / ${metres(stats.max)}` },
+        { label: t('Volume higher (DSM-1 > DSM-2)'), value: formatVolume(stats.volumeGain) },
+        { label: t('Volume lower (DSM-1 < DSM-2)'), value: formatVolume(stats.volumeLoss) },
+        { label: t('Net volume'), value: formatVolume(stats.volumeNet) },
+      ];
+      state.result = { a: describe(a, infoA), b: describe(b, infoB), res };
+      state.exportName = `DSM-DIFF_${fileDate(a.date)}_minus_${fileDate(b.date)}`;
+      state.stage = 'result';
+      setMessage(
+        srsA && srsB && srsA !== srsB
+          ? t('Note: the two DSMs name different reference systems ({a} / {b}).', { a: srsA, b: srsB })
+          : t('DSM-DIFF is listed under Temporary layers in Data Layers.'),
+        srsA && srsB && srsA !== srsB ? 'warn' : 'ok',
+      );
+    } catch (error) {
+      state.stage = 'options';
+      setMessage(
+        error?.name === 'AbortError'
+          ? t('Cancelled.')
+          : t('DSM difference failed: {detail}', { detail: error?.message || String(error) }),
+        error?.name === 'AbortError' ? 'info' : 'error',
+      );
+    } finally {
+      controller = null;
+      state && (state.progress = 0);
+      present();
+    }
+  }
+
+  /** Export (muss synchron aus dem Klick beginnen: Ordnerdialog). */
+  function exportResult() {
+    const current = layer()?.getResult?.();
+    if (!state || !current || state.stage === 'busy') return;
+    const base = (state.exportName || 'DSM-DIFF').replace(/[^\w.-]+/g, '_');
+    const folderPending = saver.canPickFolder ? saver.ensureFolder() : Promise.resolve(null);
+    state.exportStatus = t('Writing …');
+    state.exportStatusKind = 'info';
+    present();
+    void folderPending
+      .then(async () => {
+        const { grid } = current;
+        const bytes = await dsmDiffTiff(current, { cog: state.exportFormat === 'cog' });
+        const files = [{ name: `${base}.tif`, bytes, type: 'image/tiff' }];
+        if (state.exportFormat === 'tiff')
+          files.push({ name: `${base}.tfw`, bytes: worldFile(grid), type: 'text/plain' });
+        return saver.writeFiles(files, { overwrite: state.overwrite });
+      })
+      .then((outcome) => {
+        if (!state || !outcome) return;
+        if (outcome.status === 'exists') {
+          state.overwrite = true;
+          state.exportStatus = t('{files} already exist in "{folder}". Click Save again to overwrite.', {
+            files: outcome.names.join(', '),
+            folder: outcome.folder,
+          });
+          state.exportStatusKind = 'warn';
+        } else if (outcome.status === 'cancelled') {
+          state.exportStatus = '';
+        } else {
+          state.overwrite = false;
+          state.exportStatus =
+            outcome.status === 'saved'
+              ? t('Saved {count} files in "{folder}".', { count: outcome.names.length, folder: outcome.folder })
+              : t('Downloaded {name}.', { name: outcome.names.join(', ') });
+          state.exportStatusKind = 'ok';
+        }
+      })
+      .catch((error) => {
+        if (!state) return;
+        state.exportStatus = t('Export failed: {detail}', { detail: error?.message || String(error) });
+        state.exportStatusKind = 'error';
+      })
+      .finally(present);
+  }
+
+  function close() {
+    controller?.abort();
+    offMove?.();
+    offMove = null;
+    offIndex?.();
+    offIndex = null;
+    listedFrom = null;
+    state = null;
+    present();
+  }
+
+  const disconnect = connect({
+    openDsmDiff: () => void open(),
+    closeDsmDiff: close,
+    setDsmDiff: update,
+    computeDsmDiff: () => void compute(),
+    cancelDsmDiff: () => controller?.abort(),
+    exportDsmDiff: exportResult,
+    chooseDsmDiffFolder: () => {
+      void saver.pickFolder().then(present, () => {});
+    },
+  });
+  const offLocale = onLocaleChange(present);
+  publish(null);
+
+  return {
+    open,
+    close,
+    getState: () => state,
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      controller?.abort();
+      offMove?.();
+      offMove = null;
+      offIndex?.();
+      offIndex = null;
+      disconnect?.();
+      offLocale?.();
+      publish(null);
+    },
+  };
+}

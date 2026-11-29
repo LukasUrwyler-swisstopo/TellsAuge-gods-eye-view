@@ -1,0 +1,873 @@
+/* ── Geoverarbeitung: Dialoge, Swipe-Linie, Register (Höhenprofil, STAC-Monitor)
+   Farben aus dem ArcGIS-Pro-Layout (--agp-*), sonst die App-Tokens. */
+
+/* Dialoge neben dem Contents Pane, damit die Karte zum Zeichnen frei bleibt. */
+.draw-export.geo-tool {
+  top: calc(var(--agp-top, 120px) + var(--agp-tab-h, 0px) + 12px);
+  left: calc(var(--agp-left-w, 0px) + 16px);
+  transform: none;
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100vh - var(--agp-top, 120px) - var(--agp-tab-h, 0px) - var(--agp-status-h, 0px) - 40px);
+}
+.draw-export.geo-tool--side {
+  width: min(360px, calc(100vw - 24px));
+}
+.draw-export.geo-tool--wide {
+  width: min(640px, calc(100vw - 24px));
+}
+.geo-tool fieldset {
+  margin-top: 10px;
+}
+.geo-tool-check {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 0;
+  cursor: pointer;
+}
+.geo-tool-check small {
+  margin-inline-start: auto;
+  color: var(--agp-text-dim, var(--text-secondary, #9fb6c2));
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 45%;
+}
+.geo-tool-progress {
+  display: block;
+  height: 6px;
+  margin: 10px 0 2px;
+  border-radius: 3px;
+  background: var(--agp-field, rgba(0, 0, 0, 0.35));
+  overflow: hidden;
+}
+.geo-tool-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--agp-blue, var(--accent, #00d4ff));
+  transition: width 0.2s linear;
+}
+.geo-tool-mini-progress {
+  flex: 0 0 60px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--agp-field, rgba(0, 0, 0, 0.35));
+  overflow: hidden;
+}
+.geo-tool-mini-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--agp-blue, var(--accent, #00d4ff));
+}
+.geo-tool-summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 12px;
+  margin: 10px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.geo-tool-summary dt {
+  color: var(--agp-text-dim, var(--text-secondary, #9fb6c2));
+}
+.geo-tool-summary dd {
+  margin: 0;
+  text-align: end;
+}
+.geo-tool-summary--hints dt small {
+  display: block;
+  font-size: 10px;
+  line-height: 1.3;
+  opacity: 0.85;
+}
+.geo-tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.geo-tool-chips button {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--agp-line, var(--glass-border, rgba(123, 189, 211, 0.3)));
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.geo-tool-chips button.active {
+  border-color: var(--agp-blue, var(--accent, #00d4ff));
+  background: var(--agp-blue-fill, rgba(0, 212, 255, 0.18));
+}
+.geo-tool-tree {
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid var(--agp-line, var(--glass-border, rgba(123, 189, 211, 0.3)));
+  border-radius: 2px;
+  padding: 4px 8px;
+}
+.geo-tool-flight + .geo-tool-flight {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--agp-line, rgba(123, 189, 211, 0.2));
+}
+.geo-tool-flight > strong {
+  display: block;
+  font-weight: 600;
+}
+/* Temporäre Layer zuoberst im Export, abgesetzt von den Befliegungen. */
+/* Höhenprofil: DSM-Raster, das nur einen Teil der Linie abdeckt. */
+.geo-tool-partial {
+  margin-inline-start: 6px;
+  color: #ffb547;
+}
+.geo-tool-flight--temp > strong {
+  color: #6cc4ff;
+}
+.geo-tool-commands {
+  width: 100%;
+  box-sizing: border-box;
+  height: 150px;
+  margin-top: 10px;
+  padding: 6px;
+  border: 1px solid var(--agp-line, var(--glass-border, rgba(123, 189, 211, 0.3)));
+  border-radius: 2px;
+  background: var(--agp-field, rgba(0, 0, 0, 0.35));
+  color: inherit;
+  font: 11px/1.45 Consolas, 'Cascadia Mono', monospace;
+  white-space: pre;
+  resize: vertical;
+}
+.geo-tool-commands + .draw-export-folder {
+  margin-top: 6px;
+}
+
+/* Swipe: Trennlinie mit Griff (ui/imagerySplit.js), wie Recent Imagery. */
+#gev-swipe-line {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: var(--gev-swipe, 50%);
+  z-index: 130;
+  width: 2px;
+  margin-left: -1px;
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
+}
+#gev-swipe-line[hidden] {
+  display: none;
+}
+#gev-swipe-line span {
+  position: absolute;
+  top: calc(var(--agp-top, 0px) + var(--agp-tab-h, 0px) + 10px);
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: rgba(30, 30, 30, 0.85);
+  color: #fff;
+  font: 11px/1.4 var(--agp-font, system-ui, sans-serif);
+  white-space: nowrap;
+  pointer-events: none;
+}
+#gev-swipe-line span.before {
+  right: 8px;
+}
+#gev-swipe-line span.after {
+  left: 8px;
+}
+#gev-swipe-line .gev-swipe-handle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--agp-blue, #2f96e0);
+  color: #fff;
+  font: 700 14px/1 var(--agp-font, system-ui, sans-serif);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ew-resize;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+#gev-swipe-line .gev-swipe-handle:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+/* ── Register neben "Normal" (IntelHudView.vue): Texte hellblau und halbfett,
+   damit die Register gut erkennbar sind; der aktive etwas heller. ── */
+.hud-workspace-tab {
+  display: none;
+}
+@media (min-width: 721px) {
+  :root[data-ui-theme='arcgis']
+    body:not(.cockpit-mode, .mobile-shell, .ui-clean-view, .recording-mode)
+    #intel-hud {
+    .hud-mode {
+      pointer-events: auto;
+    }
+    .hud-readout > .hud-mode {
+      color: #9fdcff !important;
+      font-weight: 600 !important;
+    }
+    .hud-readout > .hud-mode.is-inactive {
+      border-top-color: transparent !important;
+      background: transparent !important;
+      color: #6cc4ff !important;
+      cursor: pointer;
+    }
+    .hud-readout > .hud-mode.is-inactive:hover,
+    .hud-readout > .hud-mode.is-inactive:focus-visible {
+      background: var(--agp-hover) !important;
+      color: #9fdcff !important;
+      outline: none;
+    }
+    .hud-workspace-tab {
+      display: flex;
+      flex: 0 1 auto;
+      align-items: stretch;
+      min-width: 0;
+      height: var(--agp-tab-h);
+      border-top: 2px solid transparent;
+      pointer-events: auto;
+    }
+    .hud-workspace-tab.active {
+      background: var(--agp-pane);
+      border-top-color: var(--agp-blue);
+    }
+    .hud-workspace-tab:not(.active):hover {
+      background: var(--agp-hover);
+    }
+    .hud-workspace-tab button {
+      margin: 0;
+      border: 0;
+      background: transparent;
+      color: #6cc4ff;
+      font: 600 12px/calc(var(--agp-tab-h) - 4px) var(--agp-font);
+      cursor: pointer;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    .hud-workspace-tab.active button,
+    .hud-workspace-tab:not(.active):hover button {
+      color: #9fdcff;
+    }
+    .hud-workspace-tab-open {
+      max-width: 240px;
+      padding: 0 4px 0 14px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hud-workspace-tab-close {
+      padding: 0 8px 0 4px;
+      font-size: 15px !important;
+      font-weight: 400 !important;
+      color: var(--agp-text-dim) !important;
+    }
+    .hud-workspace-tab-close:hover {
+      color: #fff !important;
+    }
+  }
+}
+
+/* ── Fläche eines aktiven Registers (WorkspaceView.vue) ── */
+#gev-workspace {
+  position: fixed;
+  z-index: 147;
+  top: calc(var(--agp-top, 0px) + var(--agp-tab-h, 0px));
+  left: var(--agp-left-w, 0px);
+  right: var(--agp-right-w, 0px);
+  bottom: var(--agp-status-h, 0px);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--agp-bg, #1e1e1e);
+  color: var(--agp-text, #e2e2e2);
+  border-top: 1px solid var(--agp-line, #474747);
+  font: 12px/1.4 var(--agp-font, 'Segoe UI', system-ui, sans-serif);
+}
+.gev-workspace-empty {
+  margin: 24px;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+:is(.gev-profile-actions, .stac-monitor) button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: #3a3a3a;
+  color: var(--agp-text, #e2e2e2);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+:is(.gev-profile-actions, .stac-monitor) button:hover:not(:disabled) {
+  border-color: #6e6e6e;
+}
+:is(.gev-profile-actions, .stac-monitor) button.is-primary {
+  border-color: var(--agp-blue, #2f96e0);
+  background: var(--agp-blue-fill, #1d4f7b);
+}
+:is(.gev-profile-actions, .stac-monitor) button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:is(.gev-profile-actions, .stac-monitor) button .material-symbols-outlined {
+  font-size: 16px;
+}
+
+/* Register "Einzelphoto - EBO/EBN" (StacPhotoView.vue): Kopf wie beim
+   Höhenprofil, darunter das Foto eingepasst oder in Originalgrösse. */
+.gev-photo-doc {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 22px 16px;
+}
+.gev-photo-doc .gev-profile-head p + p {
+  margin-top: 2px;
+}
+.gev-photo-doc .gev-profile-status {
+  margin: 0;
+}
+.gev-photo-frame {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  border: 1px solid var(--agp-line, #474747);
+  background: #161616;
+}
+.gev-photo-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.gev-photo-frame.is-actual {
+  place-items: start;
+}
+.gev-photo-frame.is-actual img {
+  max-width: none;
+  max-height: none;
+}
+
+/* Höhenprofil */
+.gev-profile-doc {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 22px 24px;
+}
+.gev-profile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.gev-profile-head h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.gev-profile-head p {
+  margin: 0;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-variant-numeric: tabular-nums;
+}
+.gev-profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gev-profile-status {
+  margin: 8px 0 0;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.gev-profile-status.is-ok {
+  color: #7fd18b;
+}
+.gev-profile-status.is-warn {
+  color: #ffb547;
+}
+.gev-profile-status.is-error {
+  color: #ff6b6b;
+}
+.gev-profile-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: 4px;
+  cursor: pointer;
+}
+.gev-profile-figure {
+  margin: 14px 0;
+  padding: 8px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: var(--agp-pane, #2b2b2b);
+}
+.gev-profile-figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 60vh;
+}
+.gev-profile-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.gev-profile-table :is(th, td) {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--agp-line, #474747);
+  text-align: end;
+  white-space: nowrap;
+}
+.gev-profile-table thead th {
+  color: var(--agp-text-dim, #a8a8a8);
+  font-weight: 600;
+}
+.gev-profile-table :is(thead th:first-child, tbody th) {
+  text-align: start;
+  font-weight: 400;
+}
+/* Strich wie die Kurve (gestrichelt ab der 7. Oberfläche). */
+.gev-profile-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 3px;
+  margin-inline-end: 8px;
+  border-radius: 1px;
+  vertical-align: middle;
+}
+.gev-profile-note {
+  margin: 12px 0 0;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+
+/* STAC-Monitor */
+.stac-monitor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px 14px 8px;
+  gap: 8px;
+}
+.stac-monitor-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.stac-monitor-title strong {
+  font-size: 14px;
+}
+.stac-monitor-title > span:not(.material-symbols-outlined) {
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.stac-monitor-title .material-symbols-outlined {
+  color: var(--agp-blue, #2f96e0);
+}
+.stac-monitor-bridge {
+  margin-inline-start: auto;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+}
+.stac-monitor-bridge.is-ok {
+  background: rgba(76, 175, 80, 0.18);
+  color: #7fd18b !important;
+}
+.stac-monitor-bridge.is-off {
+  background: rgba(255, 152, 0, 0.16);
+  color: #ffb547 !important;
+}
+.stac-monitor-section {
+  padding: 8px 10px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: var(--agp-pane, #2b2b2b);
+}
+.stac-monitor-section h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--agp-blue, #2f96e0);
+}
+.stac-monitor-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.stac-monitor-row + .stac-monitor-row,
+.stac-monitor-grid + .stac-monitor-row {
+  margin-top: 8px;
+}
+.stac-monitor-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.stac-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+.stac-monitor-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.stac-monitor-grid label.is-wide {
+  grid-column: span 2;
+}
+.stac-monitor-grid small,
+.stac-monitor-functions small {
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 10px;
+}
+.stac-monitor :is(input[type='text']) {
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: var(--agp-field, #1f1f1f);
+  color: inherit;
+  font: inherit;
+}
+.stac-monitor-functions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 2px 0;
+}
+.stac-monitor-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-inline-end: 18px;
+  border-inline-end: 1px solid var(--agp-line, #474747);
+}
+.stac-monitor-group:last-child {
+  border-inline-end: 0;
+}
+.stac-monitor-group > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stac-monitor-folder input {
+  width: 260px;
+}
+/* Orange: noch zu tun bzw. Handlungsbedarf; grün: erledigt, in Ordnung. */
+.stac-monitor button.is-todo {
+  border-color: #ffa733;
+  background: #b45f06;
+  color: #fff;
+}
+.stac-monitor button.is-done {
+  border-color: #5cb860;
+  background: #2e7d32;
+  color: #fff;
+}
+.stac-monitor button:is(.is-todo, .is-done):hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+.stac-monitor-job {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.stac-monitor-job .geo-tool-progress {
+  flex: 1 1 auto;
+  margin: 0;
+}
+.stac-monitor-message {
+  margin: 0;
+}
+.stac-monitor-message.is-ok {
+  color: #7fd18b;
+}
+.stac-monitor-message.is-warn {
+  color: #ffb547;
+}
+.stac-monitor-message.is-error {
+  color: #ff6b6b;
+}
+.stac-monitor-treebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stac-monitor-treebar > span {
+  margin-inline-start: auto;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.stac-monitor-tree {
+  flex: 1 1 auto;
+  min-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: var(--agp-field, #1f1f1f);
+  font-variant-numeric: tabular-nums;
+}
+/* Spalten: Area | Item / Asset | Typ | Grösse | Status | Geändert. Die
+   Breiten folgen der Fläche (fr), mit Mindestbreiten und klarem Abstand. */
+.stac-monitor-head,
+.stac-monitor-item,
+.stac-monitor-asset {
+  display: grid;
+  grid-template-columns:
+    minmax(110px, 1.1fr) minmax(300px, 4.2fr) minmax(96px, 0.8fr)
+    minmax(80px, 0.7fr) minmax(130px, 0.9fr) minmax(92px, 0.8fr);
+  align-items: center;
+  min-height: 24px;
+  padding: 0 12px;
+  column-gap: clamp(14px, 1.6vw, 28px);
+}
+.stac-monitor-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: 28px;
+  background: #333;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-weight: 600;
+  border-bottom: 1px solid var(--agp-line, #474747);
+}
+/* Je Item eine Gruppe (Item + Assets) mit Abstand zur nächsten. */
+.stac-monitor-block {
+  margin: 8px 6px 0;
+  border: 1px solid rgba(108, 196, 255, 0.16);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.stac-monitor-block:last-of-type {
+  margin-bottom: 8px;
+}
+.stac-monitor-item {
+  min-height: 28px;
+  background: rgba(47, 150, 224, 0.12);
+}
+.stac-monitor-item-id {
+  color: #6cc4ff;
+}
+.stac-monitor-asset {
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+.stac-monitor-asset .stac-monitor-name {
+  padding-inline-start: 26px;
+}
+.stac-monitor-asset.is-selected {
+  background: rgba(47, 150, 224, 0.2);
+}
+/* Nach der Prüfung (HEAD): Asset-Zeile grün bzw. rot; beim Item Status und
+   Anzahl (die Item-ID bleibt blau). */
+.stac-monitor-asset.is-ok > span,
+.stac-monitor-item.is-ok > span:not(.stac-monitor-name) {
+  color: #7fd18b;
+}
+.stac-monitor-asset:is(.is-err, .is-warn) > span,
+.stac-monitor-item.is-err > span:not(.stac-monitor-name) {
+  color: #ff6b6b;
+}
+.stac-monitor-asset.is-pending .stac-monitor-status,
+.stac-monitor-status.is-unchecked {
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.stac-monitor :is(.stac-monitor-item, .stac-monitor-asset) > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stac-monitor-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.stac-monitor-asset-key {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stac-monitor-name small {
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.stac-monitor-name small.is-dl-ok {
+  color: #7fd18b;
+}
+.stac-monitor-name small.is-dl-error {
+  color: #ff6b6b;
+}
+.stac-monitor button:is(.stac-monitor-check, .stac-monitor-twisty, .stac-monitor-link) {
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--agp-text, #e2e2e2);
+}
+.stac-monitor button.stac-monitor-check {
+  font-size: 14px;
+}
+.stac-monitor button.stac-monitor-link {
+  color: var(--agp-blue, #2f96e0);
+  font-size: 11px;
+}
+/* Hinweis neben "Zoom to Asset" (StacMonitorView.vue). */
+.stac-monitor-zoom-note {
+  align-self: center;
+  max-width: 280px;
+  margin-inline-start: 8px;
+  color: #ffb547;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.stac-monitor-empty {
+  margin: 16px;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.stac-monitor button.stac-monitor-more {
+  margin: 8px;
+}
+.stac-monitor-stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.stac-monitor-stats button {
+  margin-inline-start: auto;
+}
+.stac-monitor-log {
+  flex: 0 0 140px;
+  margin: 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: #151515;
+  font: 11px/1.45 Consolas, 'Cascadia Mono', monospace;
+  white-space: pre-wrap;
+}
+.stac-monitor-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.stac-monitor-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(900px, 100%);
+  height: min(80%, 720px);
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 4px;
+  background: var(--agp-pane, #2b2b2b);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+.stac-monitor-sheet > :is(header, footer) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+.stac-monitor-sheet > header {
+  background: #333;
+  border-bottom: 1px solid var(--agp-line, #474747);
+}
+.stac-monitor-sheet > header > span {
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.stac-monitor-sheet > header > .draw-export-close {
+  margin-inline-start: auto;
+}
+.stac-monitor-sheet > footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--agp-line, #474747);
+}
+.stac-monitor-sheet > footer > span {
+  margin-inline-end: auto;
+  color: #7fd18b;
+}
+.stac-monitor-sheet textarea {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  background: var(--agp-field, #1f1f1f);
+  color: inherit;
+  font: 11px/1.45 Consolas, 'Cascadia Mono', monospace;
+  white-space: pre;
+  resize: none;
+}
+
+/* Ladehinweis wie beim Laden der Layer (#global-loading-status im Layout
+   ArcGIS Pro): blau, gross, oben mittig über dem Register. */
+.stac-loading-hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 16px;
+  transform: translateX(-50%);
+  border: 1px solid var(--agp-blue, #2f96e0);
+  border-radius: 4px;
+  background: var(--agp-pane, #2b2b2b);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  color: var(--agp-blue, #2f96e0);
+  font: 600 14px/1.3 var(--agp-font, 'Segoe UI', system-ui, sans-serif);
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.stac-loading-detail {
+  font-weight: 400;
+  opacity: 0.9;
+}
+.stac-loading-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(47, 150, 224, 0.3);
+  border-top-color: var(--agp-blue, #2f96e0);
+  border-radius: 50%;
+  animation: stac-spin 0.8s linear infinite;
+}
+@keyframes stac-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stac-loading-spinner {
+    animation: none;
+  }
+}

@@ -1,0 +1,249 @@
+/* ── Abfrage-Werkzeuge: Koordinaten und Data-Info ──────────────────────────
+   Das Pop-up (ProbePopup.vue), der Mauszeiger während ein Werkzeug aktiv ist
+   und die Ribbon-Gruppe "Analyse", die nur das Layout ArcGIS Pro zeigt
+   (arcgis.css); in den anderen Layouts stehen die Werkzeuge im Bereich
+   "Werkzeuge". */
+
+#analysis-ribbon,
+#geo-ribbon,
+#create-ribbon,
+#data-ribbon,
+#share-ribbon {
+  display: none;
+}
+
+/* Ein Abfrage-Werkzeug ist aktiv: Fadenkreuz über der Karte. */
+body.gev-probing #cesiumContainer,
+body.gev-probing #cesiumContainer canvas {
+  cursor: crosshair !important;
+}
+
+.probe-popup {
+  position: fixed;
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  width: min(430px, calc(100vw - 24px));
+  max-height: min(70vh, 620px);
+  border: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+  border-radius: 10px;
+  background: var(--glass-bg, rgba(8, 16, 24, 0.94));
+  color: var(--text-primary, #e8f4f8);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.probe-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-bottom: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.probe-popup-head > .material-symbols-outlined {
+  font-size: 20px;
+  color: var(--accent, #00d4ff);
+}
+.probe-popup-titles {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.probe-popup-titles strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.probe-popup-titles span {
+  overflow: hidden;
+  color: var(--text-secondary, #9fb6c2);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.probe-popup-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.probe-popup-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.probe-popup-close .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.probe-popup-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: 4px 12px 10px;
+}
+.probe-popup-busy {
+  margin: 6px 0 0;
+  color: var(--text-secondary, #9fb6c2);
+}
+
+.probe-section {
+  padding: 8px 0;
+}
+/* Wert eines eingeschalteten Layers (z.B. DSM-DIFF) zuoberst, hervorgehoben. */
+.probe-section--accent {
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--accent, #6cc4ff);
+}
+.probe-section + .probe-section {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.probe-section h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.probe-item {
+  margin: 0 0 4px;
+  color: var(--accent, #00d4ff);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.probe-section dl {
+  display: grid;
+  /* Lange Bezeichnungen brechen um, statt die Werte zu verdrängen. */
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 0;
+}
+.probe-section dt {
+  color: var(--text-secondary, #9fb6c2);
+  overflow-wrap: anywhere;
+}
+/* Woher der Wert stammt, klein unter der Bezeichnung. */
+.probe-section dt small {
+  display: block;
+  font-size: 10px;
+  opacity: 0.8;
+}
+.probe-section dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.probe-section dd small {
+  color: var(--text-secondary, #9fb6c2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.probe-note {
+  margin: 4px 0 0;
+  color: var(--text-secondary, #9fb6c2);
+}
+.probe-list,
+.probe-links {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.probe-list li {
+  color: var(--text-secondary, #9fb6c2);
+}
+.probe-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.probe-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent, #00d4ff);
+  text-decoration: none;
+}
+.probe-links a:hover {
+  text-decoration: underline;
+}
+.probe-links .material-symbols-outlined {
+  font-size: 14px;
+}
+.probe-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+  cursor: pointer;
+}
+.probe-copy:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.probe-copy .material-symbols-outlined {
+  font-size: 14px;
+}
+
+/* Data-Info: breiter; die Werte bekommen den grösseren Teil der Zeile, damit
+   Quelle, Ausdehnung und Kommentar nicht in schmale Spalten umbrechen. */
+.probe-popup[data-probe-tool='data-info'] {
+  width: min(600px, calc(100vw - 24px));
+  max-height: min(78vh, 760px);
+}
+.probe-popup[data-probe-tool='data-info'] .probe-section dl {
+  grid-template-columns: minmax(120px, 0.7fr) minmax(0, 1.6fr);
+}
+
+/* Knopf eines Abschnitts ("Asset in den Vordergrund"); aktiv beim obersten
+   Asset, die übrigen holen ihres nach vorne. */
+.probe-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.probe-action:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.probe-action.is-active {
+  border-color: var(--accent, #00d4ff);
+  background: rgba(0, 212, 255, 0.16);
+  color: var(--accent, #00d4ff);
+  cursor: default;
+}
+.probe-action .material-symbols-outlined {
+  font-size: 16px;
+}

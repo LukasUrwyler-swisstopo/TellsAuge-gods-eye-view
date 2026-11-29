@@ -1,0 +1,65 @@
+<script setup>
+import { ref } from 'vue';
+import { formatNumber, t } from '../../../i18n/index.js';
+import { useDisplayStore } from '../../stores/display.js';
+
+// Register "Höhenprofil - NAME": Grafik, Kennwerte je Quelle und Export.
+// Das PDF (A4 quer) entsteht direkt im Browser (geoprocessing/profilePdf.js),
+// auf Wunsch mit einem Kartenausschnitt (Landeskarte) und der Profillinie.
+defineProps({ profile: { type: Object, required: true } });
+const display = useDisplayStore();
+const withMap = ref(true);
+
+// Farbmarke als kurzer Strich wie die Kurve, ab der 7. Oberfläche gestrichelt.
+const swatch = (row) => ({
+  background: row.dash ? `repeating-linear-gradient(90deg, ${row.color} 0 5px, transparent 5px 8px)` : row.color,
+});
+
+const coord = (point) =>
+  point ? `E ${formatNumber(Math.round(point.east))} / N ${formatNumber(Math.round(point.north))}` : '–';
+</script>
+
+<template>
+  <article class="gev-profile-doc ui-scroll" :aria-label="`${t('Elevation profile')} - ${profile.name}`">
+    <header class="gev-profile-head">
+      <div>
+        <h2>{{ t('Elevation profile') }} – {{ profile.name }}</h2>
+        <p translate="no">
+          {{ t('Length') }} {{ formatNumber(Math.round(profile.length)) }} m · A: {{ coord(profile.a) }} · B: {{ coord(profile.b) }} · CH1903+ / LV95 (EPSG:2056)
+        </p>
+      </div>
+      <div class="gev-profile-actions">
+        <label class="gev-profile-option" :title="t('Adds a map section (national map, LV95) with the profile line next to the chart.')">
+          <input v-model="withMap" type="checkbox" :disabled="profile.busy" />{{ t('Map with profile line') }}
+        </label>
+        <button type="button" class="is-primary" :disabled="profile.busy" :title="t('Creates the PDF (A4 landscape) directly, without the print dialog')" @click="display.act('exportProfilePdf', profile.id, { map: withMap })">
+          <span class="material-symbols-outlined" aria-hidden="true">picture_as_pdf</span>{{ t('Save as PDF') }}
+        </button>
+        <button type="button" :disabled="profile.busy" :title="t('Distances and heights per source, semicolon-separated')" @click="display.act('exportProfileCsv', profile.id)">
+          <span class="material-symbols-outlined" aria-hidden="true">table</span>CSV
+        </button>
+        <button type="button" @click="display.act('flyToProfile', profile.id)">
+          <span class="material-symbols-outlined" aria-hidden="true">map</span>{{ t('Show line on the map') }}
+        </button>
+      </div>
+    </header>
+    <p v-if="profile.exportStatus" class="gev-profile-status" :class="`is-${profile.exportKind}`" role="status">{{ profile.exportStatus }}</p>
+    <!-- eslint-disable-next-line vue/no-v-html -- SVG aus profile.js, alle Texte maskiert -->
+    <figure class="gev-profile-figure" v-html="profile.svg"></figure>
+    <table class="gev-profile-table">
+      <thead>
+        <tr>
+          <th scope="col">{{ t('Source') }}</th>
+          <th v-for="head in profile.heads" :key="head" scope="col">{{ head }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="row in profile.rows" :key="row.label">
+          <th scope="row"><span class="gev-profile-swatch" :style="swatch(row)"></span>{{ row.label }}</th>
+          <td v-for="(cell, index) in row.cells" :key="index" translate="no">{{ cell }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="gev-profile-note">{{ profile.sourceNote }}</p>
+  </article>
+</template>

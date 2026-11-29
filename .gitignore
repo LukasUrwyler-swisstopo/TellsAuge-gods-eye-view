@@ -1,0 +1,9 @@
+# Portables Node und npm-Cache: main/main.py lädt sie bei Bedarf selbst herunter
+runtime/
+# Laufzeit-Logs
+logs/
+# Verknüpfung mit absoluten Pfaden dieses Rechners; bat/Verknuepfung-erneuern.bat legt sie neu an
+*.lnk
+# Python
+__pycache__/
+*.pyc
