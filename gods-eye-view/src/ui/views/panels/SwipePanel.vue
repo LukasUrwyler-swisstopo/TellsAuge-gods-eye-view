@@ -5,14 +5,16 @@ import { useDisplayStore } from '../../stores/display.js';
 
 // Geoverarbeitung ▸ Swipe (geoprocessing/swipeTool.js): Bild links und
 // rechts der Trennlinie wählen.
+// `embedded`: im Bereich "Werkzeuge" (ToolCatalog.vue) statt als Pop-up.
+defineProps({ embedded: { type: Boolean, default: false } });
 const display = useDisplayStore();
 const { swipe: view } = storeToRefs(display);
 const act = (name, ...args) => display.act(name, ...args);
 </script>
 
 <template>
-  <Teleport to="body">
-    <section v-if="view?.open" class="draw-export geo-tool geo-tool--side" role="dialog" aria-labelledby="swipe-title" @keydown.esc.stop="act('closeSwipe')">
+  <Teleport to="body" :disabled="embedded">
+    <section v-if="view?.open" class="draw-export geo-tool geo-tool--side" :class="{ 'is-embedded': embedded }" role="dialog" aria-labelledby="swipe-title" @keydown.esc.stop="act('closeSwipe')">
       <header class="draw-export-head">
         <span class="material-symbols-outlined" aria-hidden="true">compare</span>
         <strong id="swipe-title">Swipe</strong>

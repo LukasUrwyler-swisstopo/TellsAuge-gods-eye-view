@@ -31,7 +31,7 @@ const map = computed(() =>
   <Teleport to="body">
     <section v-if="tab" id="gev-workspace" :data-kind="tab.kind" role="tabpanel" :aria-label="tab.title" @keydown.esc.self="workspace.activate(null)">
       <ProfileDocument v-if="profile" :profile="profile" />
-      <StacMonitorView v-else-if="tab.kind === 'stac-monitor'" />
+      <StacMonitorView v-else-if="tab.kind === 'stac-monitor'" :key="tab.id" :tab-id="tab.id" />
       <MapLayoutDocument v-else-if="map" :map="map" />
       <StacPhotoView v-else-if="tab.kind === 'stac-photo' && tab.photo" :key="tab.photo.href" :photo="tab.photo" :title="tab.title" />
       <p v-else class="gev-workspace-empty">{{ t('This tab has no content any more.') }}</p>

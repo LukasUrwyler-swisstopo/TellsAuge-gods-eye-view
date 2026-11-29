@@ -466,6 +466,23 @@ html:not([lang='en']):not(:lang(zh)):not(:lang(ja))
   box-shadow: 0 0 28px 18px rgba(10, 10, 15, 0.88);
   font-size: 16px;
   white-space: nowrap;
+  z-index: 2;
+}
+
+/* Intro (app/loaderIntro.js): Matrix-Regen und die sich aufschichtenden
+   Zeichen auf Canvas im selben Raster wie die ASCII-Art; die Art selbst
+   blendet erst danach ein. Der Titel bleibt darüber. */
+.loader-intro {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+#loading-screen .loader-ascii {
+  transition: opacity 0.45s ease;
+}
+#loading-screen.is-intro .loader-ascii {
+  opacity: 0;
 }
 
 @keyframes logo-pulse {

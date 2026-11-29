@@ -199,8 +199,10 @@
   outline-offset: 3px;
 }
 
-/* ── Register neben "Normal" (IntelHudView.vue): Texte hellblau und halbfett,
-   damit die Register gut erkennbar sind; der aktive etwas heller. ── */
+/* ── Register unter dem Ribbon (IntelHudView.vue): Map-Viewer 1, 2 … und die
+   Register der Werkzeuge. Texte hellblau und halbfett, damit sie gut
+   erkennbar sind; der aktive etwas heller. Die frühere Stil-Anzeige "Normal"
+   (.hud-mode) weicht den Map-Viewern. ── */
 .hud-workspace-tab {
   display: none;
 }
@@ -208,8 +210,8 @@
   :root[data-ui-theme='arcgis']
     body:not(.cockpit-mode, .mobile-shell, .ui-clean-view, .recording-mode)
     #intel-hud {
-    .hud-mode {
-      pointer-events: auto;
+    .hud-readout:has(> .hud-mode) {
+      display: none !important;
     }
     .hud-readout > .hud-mode {
       color: #9fdcff !important;
@@ -248,7 +250,7 @@
       border: 0;
       background: transparent;
       color: #6cc4ff;
-      font: 600 12px/calc(var(--agp-tab-h) - 4px) var(--agp-font);
+      font: 600 13px/calc(var(--agp-tab-h) - 4px) var(--agp-font);
       cursor: pointer;
       text-transform: none;
       letter-spacing: 0;
@@ -266,7 +268,7 @@
     }
     .hud-workspace-tab-close {
       padding: 0 8px 0 4px;
-      font-size: 15px !important;
+      font-size: 16px !important;
       font-weight: 400 !important;
       color: var(--agp-text-dim) !important;
     }
@@ -274,6 +276,64 @@
       color: #fff !important;
     }
   }
+}
+
+/* ── Ribbon-Gruppe "Register" (RegisterRibbon.vue), rechts neben "Suche":
+   wie die anderen Gruppen, die Beschriftung als eigenes Element. ── */
+#register-ribbon {
+  display: none;
+}
+:root[data-ui-theme='arcgis']
+  body:not(.cockpit-mode, .mobile-shell, .ui-clean-view, .recording-mode)
+  #command-dock
+  > #register-ribbon {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 100%;
+  padding: 0 12px 18px;
+  border-inline-end: 1px solid var(--agp-line);
+  .ribbon-group-label {
+    position: absolute;
+    inset: auto 0 0 0;
+    text-align: center;
+    font: 11px/16px var(--agp-font);
+    color: var(--agp-text-dim);
+    pointer-events: none;
+  }
+}
+
+/* ── Pane-Reiter unten links und rechts (Datenebenen, Werkzeuge …): gleicher
+   Stil wie die Register unter dem Ribbon, etwas grösser. ── */
+:root[data-ui-theme='arcgis']
+  body:not(.cockpit-mode, .mobile-shell, .ui-clean-view, .recording-mode)
+  :is(#left-panel-stack, #right-context-rail):has(.ui-rail__item--on)
+  .gev-panel-rail {
+  .ui-rail {
+    height: 32px !important;
+  }
+  .ui-rail__item {
+    color: #6cc4ff !important;
+  }
+  .ui-rail__item:hover:not(:disabled),
+  .ui-rail__item--on,
+  .ui-rail__item--on:hover:not(:disabled) {
+    color: #9fdcff !important;
+  }
+  .ui-rail__label {
+    font: 600 13px/1 var(--agp-font) !important;
+  }
+}
+/* Ohne offenes Pane: der senkrechte Streifen, ebenso hellblau. */
+:root[data-ui-theme='arcgis']
+  body:not(.cockpit-mode, .mobile-shell, .ui-clean-view, .recording-mode)
+  :is(#left-panel-stack, #right-context-rail):not(:has(.ui-rail__item--on))
+  .gev-panel-rail
+  .ui-rail__item {
+  color: #6cc4ff !important;
+  font-weight: 600 !important;
 }
 
 /* ── Fläche eines aktiven Registers (WorkspaceView.vue) ── */
@@ -965,5 +1025,402 @@
 @media (prefers-reduced-motion: reduce) {
   .stac-loading-spinner {
     animation: none;
+  }
+}
+
+/* ── Bereich "Werkzeuge" (ToolCatalog.vue): jedes Werkzeug klappt mit seinen
+   Einstellungen auf; Pfeil für die Listen (Profile, Register, Layer). ── */
+.tool-catalog-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tool-catalog-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.tool-catalog-row > .pp-toggle-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tool-catalog-expand {
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 3px;
+  background: #353535;
+  color: var(--agp-text, #e2e2e2);
+  cursor: pointer;
+}
+.tool-catalog-expand .material-symbols-outlined {
+  font-size: 18px;
+  transition: transform 0.15s ease;
+}
+.tool-catalog-expand[aria-expanded='true'] .material-symbols-outlined {
+  transform: rotate(90deg);
+}
+.tool-catalog-expand:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tool-catalog-panel {
+  margin: 0 0 6px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--agp-line, #474747);
+  border-top: 2px solid var(--agp-blue, #2f96e0);
+  border-radius: 0 0 3px 3px;
+  background: var(--agp-pane, #2b2b2b);
+}
+
+/* Eingebettete Dialoge (Koordinaten, Messen, Swipe, Karte erstellen): ohne
+   Schweben, Schatten und Kopf; die Zeile darüber ist der Kopf. */
+.draw-export.is-embedded {
+  position: static !important;
+  inset: auto !important;
+  z-index: auto;
+  transform: none !important;
+  width: auto !important;
+  max-height: none !important;
+  /* Kein zweiter Rahmen im Pane (das Layout ArcGIS Pro setzt ihn stärker). */
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.draw-export.is-embedded > .draw-export-head {
+  display: none;
+}
+.draw-export.is-embedded :is(.draw-export-body, .draw-export-foot) {
+  padding-inline: 0;
+  overflow: visible;
+}
+.draw-export.is-embedded .draw-export-body {
+  padding-top: 0;
+}
+/* Fusszeile im Pane: ohne die negativen Ränder des Pop-ups (Karte erstellen,
+   Koordinaten); die Knöpfe brechen um, statt über den Rand zu ragen. */
+.draw-export.is-embedded .draw-export-foot {
+  margin: 10px 0 0;
+  padding: 8px 0 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.draw-export.is-embedded .draw-export-foot button {
+  height: auto;
+  min-height: 28px;
+  white-space: normal;
+  text-align: center;
+}
+
+/* Inhalt der Werkzeug-Panes: Felder, Knöpfe, Hinweise. */
+.tool-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: 12px/1.4 var(--agp-font, 'Segoe UI', system-ui, sans-serif);
+  color: var(--agp-text, #e2e2e2);
+}
+.tool-pane fieldset {
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+}
+.tool-pane legend,
+.tool-pane .draw-export-field > span {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.tool-pane .draw-export-field {
+  margin: 2px 0 0;
+}
+.tool-pane :is(select, input[type='text']) {
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 3px;
+  background: var(--agp-field, #1f1f1f);
+  color: inherit;
+  font: inherit;
+}
+.tool-pane-note {
+  margin: 0;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 11px;
+}
+.tool-pane-note.is-empty {
+  font-style: italic;
+}
+.tool-pane .draw-export-status {
+  margin: 2px 0 0;
+}
+.tool-pane-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tool-pane-actions--end {
+  justify-content: flex-end;
+}
+.tool-pane button:not(.tool-pane-icon, .tool-pane-list-name) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 3px;
+  background: #353535;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tool-pane button:not(.tool-pane-icon, .tool-pane-list-name):hover:not(:disabled) {
+  background: var(--agp-hover, #3d3d3d);
+}
+.tool-pane button.is-primary {
+  border-color: var(--agp-blue, #2f96e0);
+  background: var(--agp-blue-fill, #1d4f7b);
+}
+/* Löschen (z.B. "Höhenlinie löschen"): orange. */
+.tool-pane button.is-danger:not(.tool-pane-icon) {
+  border-color: #ff8a1e;
+  background: #8a4a12;
+}
+.tool-pane button.is-danger:not(.tool-pane-icon):hover:not(:disabled) {
+  background: #a85a16;
+}
+.tool-pane button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tool-pane button .material-symbols-outlined {
+  font-size: 16px;
+}
+.tool-pane-range {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tool-pane-range > span {
+  display: flex;
+  justify-content: space-between;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.tool-pane-range output {
+  color: var(--agp-text, #e2e2e2);
+  font-variant-numeric: tabular-nums;
+}
+.tool-pane-range input[type='range'] {
+  width: 100%;
+  accent-color: var(--agp-blue, #2f96e0);
+}
+.tool-pane-range--inline {
+  padding: 0 4px 4px 32px;
+}
+
+/* Listen (Profile, STAC-Monitor-Register, temporäre Layer, Karten). */
+.tool-pane-list {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--agp-line, #474747);
+}
+.tool-pane-list h4 {
+  margin: 0 0 4px;
+  font: 600 12px/1.3 var(--agp-font, system-ui, sans-serif);
+  color: #6cc4ff;
+}
+.tool-pane-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tool-pane-list li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 3px;
+}
+.tool-pane-list li.tool-pane-list-layer {
+  flex-direction: column;
+  align-items: stretch;
+}
+.tool-pane-list-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tool-pane-list li.active {
+  background: var(--agp-blue-fill, #1d4f7b);
+}
+.tool-pane-list li.is-off .tool-pane-list-name {
+  opacity: 0.55;
+}
+.tool-pane-list-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 6px;
+  align-items: center;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tool-pane-list-name:not(:has(> .material-symbols-outlined)) {
+  grid-template-columns: 1fr;
+}
+.tool-pane-list-name > span:not(.material-symbols-outlined) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-pane-list-name > .material-symbols-outlined {
+  grid-row: span 2;
+  font-size: 16px;
+  color: #6cc4ff;
+}
+.tool-pane-list-name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 11px;
+}
+.tool-pane-list-name:hover {
+  background: var(--agp-hover, #3d3d3d);
+}
+.tool-pane-icon {
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--agp-text-dim, #a8a8a8);
+  cursor: pointer;
+}
+.tool-pane-icon .material-symbols-outlined {
+  font-size: 18px;
+}
+.tool-pane-icon:hover {
+  background: var(--agp-hover, #3d3d3d);
+  color: var(--agp-text, #e2e2e2);
+}
+.tool-pane-icon.is-danger:hover {
+  color: #ff8a1e;
+}
+
+/* Contents Pane: Unterzeilen eines Layers (DSM-DIFF), je mit Auge,
+   Transparenz-Regler, Kennzahlen und Papierkorb (RowSublayers.vue). */
+.data-row-sublayers {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0;
+}
+.data-row-sublayer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 3px;
+}
+.data-row-sublayer.is-off .data-row-sublayer-name {
+  opacity: 0.55;
+}
+.data-row-sublayer-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.data-row-sublayer-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+:is(.data-row-sublayer-eye, .data-row-sublayer-remove) {
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--agp-text-dim, #a8a8a8);
+  cursor: pointer;
+}
+:is(.data-row-sublayer-eye, .data-row-sublayer-remove) .material-symbols-outlined {
+  font-size: 17px;
+}
+:is(.data-row-sublayer-eye, .data-row-sublayer-remove):hover {
+  background: var(--agp-hover, #3d3d3d);
+  color: var(--agp-text, #e2e2e2);
+}
+.data-row-sublayer-remove:hover {
+  color: #ff8a1e;
+}
+
+/* ── Statusleiste (CursorReadout.vue): Mauszeiger in LV95 und WGS 84, daneben
+   die Ansicht in Kurzform. Die Satzform unter dem Ribbon entfällt. ── */
+:root[data-ui-theme='arcgis']
+  body:not(.cockpit-mode, .mobile-shell, .ui-clean-view, .recording-mode) {
+  #intel-hud .hud-map-summary,
+  /* ALT/SUN steht schon in der Kurzbeschreibung neben dem Mauszeiger. */
+  #intel-hud .hud-readout:has(> #hud-alt) {
+    display: none !important;
+  }
+  /* Rechtsbündig: links bleibt die Lage der Kamera, ohne Überlappung. */
+  #cursor-readout {
+    left: auto !important;
+    right: calc(var(--agp-right-w) + 12px) !important;
+    transform: none !important;
+    gap: 14px;
+  }
+  .cursor-readout-group + .cursor-readout-group {
+    padding-inline-start: 14px;
+    border-inline-start: 1px solid var(--agp-line);
+  }
+  .cursor-readout-pointer {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .cursor-readout-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .cursor-readout-view {
+    max-width: 34vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-inline-start: 14px;
+    border-inline-start: 1px solid var(--agp-line);
+    color: var(--agp-text-dim);
   }
 }

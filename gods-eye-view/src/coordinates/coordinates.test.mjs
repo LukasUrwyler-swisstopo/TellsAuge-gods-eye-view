@@ -82,3 +82,14 @@ test('Statusleiste: Kamera in WGS 84, in der Schweiz zusätzlich LV95 auf den Me
   assert.equal(austin[0].text, '30.27000° N 97.74000° W');
   assert.deepEqual(cameraPositionParts(Number.NaN, 46), []);
 });
+
+test('Cursor: in der Schweiz LV95 und WGS 84 nebeneinander, ausserhalb nur WGS 84', () => {
+  const bern = { lon: 7.438633, lat: 46.951083, height: 599 };
+  const swiss = cursorText(bern, { swiss: true });
+  assert.deepEqual(swiss.groups.map((group) => group.system), ['LV95 · EPSG:2056', 'WGS 84 · EPSG:4326']);
+  assert.equal(swiss.groups[0].parts.length, 3, 'with LN02 height on the swisstopo terrain');
+  const google = cursorText(bern, { swiss: false });
+  assert.deepEqual(google.groups.map((group) => group.system), ['LV95 · EPSG:2056', 'WGS 84 · EPSG:4326']);
+  assert.equal(google.groups[0].parts.length, 2, 'LV95 without LN02 on other basemaps');
+  assert.deepEqual(cursorText({ lon: -97.74, lat: 30.27, height: 150 }, { swiss: true }).groups.map((group) => group.system), ['WGS 84 · EPSG:4326']);
+});

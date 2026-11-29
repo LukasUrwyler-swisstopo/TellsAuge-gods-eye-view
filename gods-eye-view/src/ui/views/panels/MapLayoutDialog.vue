@@ -3,19 +3,27 @@ import { storeToRefs } from 'pinia';
 import { computed } from 'vue';
 import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
+import { useWorkspaceStore } from '../../stores/workspace.js';
+import { activateTool } from '../../toolExclusivity.js';
 
 // Werkzeug "Karte erstellen" (Ribbon ▸ Erstellen, print/mapLayout.js):
 // Titel, Papier, Ausrichtung und Massstab wählen. Die fertige Karte öffnet
 // sich als Register "Karte - TITEL" (MapLayoutDocument.vue).
+// `embedded`: im Bereich "Werkzeuge" (ToolCatalog.vue) statt als Pop-up.
+defineProps({ embedded: { type: Boolean, default: false } });
 const display = useDisplayStore();
 const { mapLayout } = storeToRefs(display);
 const view = computed(() => mapLayout.value?.dialog ?? null);
 const act = (name, ...args) => display.act(name, ...args);
+// Im Pane: die erstellten Karten (je ein Register) mit Ändern und Löschen.
+const workspace = useWorkspaceStore();
+const maps = computed(() => mapLayout.value?.maps ?? []);
+const start = () => activateTool('map-layout', () => act('openMapLayout'), { display, workspace });
 </script>
 
 <template>
-  <Teleport to="body">
-    <section v-if="view?.open" class="draw-export map-layout" role="dialog" aria-labelledby="map-layout-title" @keydown.esc.stop="act('closeMapLayout')">
+  <Teleport to="body" :disabled="embedded">
+    <section v-if="view?.open" class="draw-export map-layout" :class="{ 'is-embedded': embedded }" role="dialog" aria-labelledby="map-layout-title" @keydown.esc.stop="act('closeMapLayout')">
       <header class="draw-export-head">
         <span class="material-symbols-outlined" aria-hidden="true">map</span>
         <strong id="map-layout-title">{{ view.editing ? t('Change map') : t('Create map') }}</strong>
@@ -57,4 +65,30 @@ const act = (name, ...args) => display.act(name, ...args);
       </form>
     </section>
   </Teleport>
+  <template v-if="embedded">
+    <div v-if="!view?.open" class="tool-pane-actions">
+      <button type="button" class="is-primary" @click="start">
+        <span class="material-symbols-outlined" aria-hidden="true">map</span>{{ t('New map') }}
+      </button>
+    </div>
+    <section class="tool-pane-list" :aria-label="t('Created maps')">
+      <h4>{{ t('Created maps') }}</h4>
+      <p v-if="!maps.length" class="tool-pane-note is-empty">{{ t('None yet: each map opens as a tab above the map.') }}</p>
+      <ul v-else>
+        <li v-for="map in maps" :key="map.id" :class="{ active: workspace.active === map.id }">
+          <button type="button" class="tool-pane-list-name" :title="t('Show the tab')" @click="workspace.activate(map.id)">
+            <span class="material-symbols-outlined" aria-hidden="true">map</span>
+            <span>{{ map.label }}</span>
+            <small>{{ map.subtitle }}</small>
+          </button>
+          <button type="button" class="tool-pane-icon" :aria-label="t('Change {name}', { name: map.label })" :title="t('Change title, paper or scale; the map is taken again from the current view')" @click="act('openMapLayout', map.id)">
+            <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+          </button>
+          <button type="button" class="tool-pane-icon is-danger" :aria-label="t('Delete {name}', { name: map.label })" :title="t('Delete {name}', { name: map.label })" @click="workspace.close(map.id)">
+            <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+          </button>
+        </li>
+      </ul>
+    </section>
+  </template>
 </template>

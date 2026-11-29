@@ -78,11 +78,13 @@ export function temporaryExports(dataManager, extent) {
   const list = [];
   if (!extent?.wgs84) return list;
   for (const [id, entry] of dataManager?.layers || []) {
-    const getExport = entry?.module?.getExport;
-    if (typeof getExport !== 'function') continue;
+    const { getExport, getExports } = entry?.module ?? {};
+    if (typeof getExport !== 'function' && typeof getExports !== 'function') continue;
     try {
-      const item = getExport.call(entry.module);
-      if (item && bboxIntersects(item.bbox, extent.wgs84)) list.push(item);
+      // Mehrere Ergebnisse (z.B. DSM-DIFF): jedes als eigene Datei.
+      const items = typeof getExports === 'function' ? getExports.call(entry.module) : [getExport.call(entry.module)];
+      for (const item of items ?? [])
+        if (item && bboxIntersects(item.bbox, extent.wgs84)) list.push(item);
     } catch (error) {
       console.warn(`[Export:${id}] getExport failed:`, error);
     }

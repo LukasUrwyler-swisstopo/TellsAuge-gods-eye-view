@@ -5,14 +5,16 @@ import { useDisplayStore } from '../../stores/display.js';
 
 // Geoverarbeitung ▸ Messen (geoprocessing/measureTool.js): Strecke oder
 // Fläche; jeder Wert nennt sein Bezugssystem (EPSG).
+// `embedded`: im Bereich "Werkzeuge" (ToolCatalog.vue) statt als Pop-up.
+defineProps({ embedded: { type: Boolean, default: false } });
 const display = useDisplayStore();
 const { measure: view } = storeToRefs(display);
 const act = (name, ...args) => display.act(name, ...args);
 </script>
 
 <template>
-  <Teleport to="body">
-    <section v-if="view?.open" class="draw-export geo-tool geo-tool--side" role="dialog" aria-labelledby="measure-title" @keydown.esc.stop="act('closeMeasure')">
+  <Teleport to="body" :disabled="embedded">
+    <section v-if="view?.open" class="draw-export geo-tool geo-tool--side" :class="{ 'is-embedded': embedded }" role="dialog" aria-labelledby="measure-title" @keydown.esc.stop="act('closeMeasure')">
       <header class="draw-export-head">
         <span class="material-symbols-outlined" aria-hidden="true">straighten</span>
         <strong id="measure-title">{{ t('Measure') }}</strong>

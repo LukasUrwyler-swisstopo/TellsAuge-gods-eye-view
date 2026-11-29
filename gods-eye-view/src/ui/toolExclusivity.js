@@ -34,7 +34,10 @@ export const EXCLUSIVE_TOOLS = Object.freeze([
   { id: 'swipe', active: (d) => Boolean(d.swipe?.open), close: (d) => d.act('closeSwipe') },
   {
     id: STAC_MONITOR_TOOL,
-    active: (d, w) => w?.active === STAC_MONITOR_TOOL,
+    // STAC-Monitor 1, 2 …: irgendeines seiner Register ist vorne.
+    active: (d, w) =>
+      w?.active === STAC_MONITOR_TOOL ||
+      Boolean(w?.tabs?.find?.((tab) => tab.id === w?.active)?.kind === 'stac-monitor'),
     // Das Register bleibt offen; die Karte kommt nach vorne.
     close: (d, w) => w?.activate(null),
   },

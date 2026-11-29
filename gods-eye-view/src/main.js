@@ -1,6 +1,11 @@
 import { createStandaloneApplication } from './standalone/application.js';
 import { describeError } from './standalone/errors.js';
 import { t } from './i18n/index.js';
+import { playLoaderIntro } from './app/loaderIntro.js';
+
+// Ladeanzeige: Matrix-Regen, der sich zur Tell-ASCII-Art aufschichtet
+// (app/loaderIntro.js); sie bleibt, bis die Startansicht geladen ist.
+playLoaderIntro(document.getElementById('loading-screen'));
 
 // The Vite boundary exposes only undefined, null, or a validated URL.
 const photonSetting = import.meta.env.PHOTON_URL;

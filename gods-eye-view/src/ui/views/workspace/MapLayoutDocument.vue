@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
+import { revealToolPane } from '../../stores/toolPane.js';
 
 // Register "Karte - TITEL" (print/mapLayout.js): die fertige Kartenseite,
 // mit "Ändern" (Dialog für diese Karte) und Drucken bzw. als PDF speichern
@@ -41,7 +42,7 @@ function print() {
         <p>{{ map.subtitle }} · {{ t('In the print dialog choose "Save as PDF" for a PDF file.') }}</p>
       </div>
       <div class="gev-profile-actions">
-        <button type="button" :title="t('Change title, paper or scale; the map is taken again from the current view')" @click="display.act('openMapLayout', map.id)">
+        <button type="button" :title="t('Change title, paper or scale; the map is taken again from the current view')" @click="display.act('openMapLayout', map.id); revealToolPane('map-layout')">
           <span class="material-symbols-outlined" aria-hidden="true">tune</span>{{ t('Change') }}
         </button>
         <button type="button" class="is-primary" @click="print">

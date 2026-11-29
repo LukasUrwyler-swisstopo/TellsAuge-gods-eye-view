@@ -16,7 +16,8 @@ import { writeGeoTiff } from '../export/geotiff.js';
  * Grün = höher; je grösser |Δh|, desto dunkler (ColorBrewer "Reds" und
  * "Greens", 9 Klassen ohne die hellste; Brewer 2003, colorbrewer2.org).
  * Der Layer steht im Contents Pane erst, wenn es ein Ergebnis gibt; er
- * gilt nur für die Sitzung (nicht in Links oder im Speicher).
+ * gilt nur für die Sitzung (nicht in Links oder im Speicher). Mehrere
+ * Ergebnisse stehen nebeneinander, je mit Name, Auge und Transparenz.
  * @module geoprocessing/dsmDiffLayer
  */
 
@@ -136,41 +137,80 @@ export function diffLegend() {
   ];
 }
 
-/** Der Layer (ein Modul des Layer-Managers). */
+/** Vorgabe für die Deckkraft eines neuen Ergebnisses (Transparenz 15 %). */
+export const DEFAULT_DIFF_OPACITY = 0.85;
+const clampOpacity = (value) => Math.min(1, Math.max(0.05, value));
+
+/**
+ * Der Layer (ein Modul des Layer-Managers). Er hält beliebig viele
+ * Ergebnisse (je Name, sichtbar, Deckkraft); im Contents Pane stehen sie als
+ * Unterzeilen unter "DSM-DIFF" mit Auge, Transparenz-Regler und Papierkorb.
+ * Der Layer-Schalter blendet alle zusammen ein und aus.
+ */
 export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
   let viewer = null;
   let mapStack = null;
   let unsubscribeMap = null;
   let enabled = false;
-  let opacity = 0.85;
-  let result = null; // { grid, stats, a, b, range, created }
-  let owned = null;
+  let counter = 0;
+  /** @type {Array<{id:string,name:string,grid:object,stats:object,a:object,b:object,created:number,visible:boolean,opacity:number}>} */
+  let results = [];
+  /** Angezeigte Bildlayer je Ergebnis-Id. */
+  const owned = new Map();
   let hostInfo = { collection: null, kind: 'none' };
   let rowListener = null;
+  const listeners = new Set();
 
   const usable = (collection) => collection && !collection.isDestroyed?.();
+  const latest = () => results.at(-1) ?? null;
+  const byId = (id) => results.find((entry) => entry.id === id) ?? null;
+  const summaryOf = (entry) => `${entry.a.date} − ${entry.b.date} · ${formatNumber(entry.grid.res)} m`;
+
+  function changed() {
+    rowListener?.();
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn('[DSM-DIFF] listener failed:', error);
+      }
+    }
+  }
 
   /** Δh der Zelle unter einem LV95-Punkt (NaN = NoData), undefined ausserhalb. */
-  function valueAt(point) {
-    if (!result || !Number.isFinite(point?.east) || !Number.isFinite(point?.north)) return undefined;
-    const { grid } = result;
+  function valueAt(entry, point) {
+    if (!entry || !Number.isFinite(point?.east) || !Number.isFinite(point?.north)) return undefined;
+    const { grid } = entry;
     const col = Math.floor((point.east - grid.originX) / grid.res);
     const row = Math.floor((grid.originY - point.north) / grid.res);
     if (col < 0 || row < 0 || col >= grid.width || row >= grid.height) return undefined;
     return grid.values[row * grid.width + col];
   }
 
-  function detach() {
-    if (!owned) return;
-    const { collection, layer } = owned;
-    if (usable(collection) && collection.contains(layer)) collection.remove(layer, true);
-    owned = null;
+  /** Das oberste sichtbare Ergebnis mit Daten an der Stelle. */
+  function hitAt(point) {
+    if (!enabled) return null;
+    for (let i = results.length - 1; i >= 0; i -= 1) {
+      const entry = results[i];
+      if (!entry.visible) continue;
+      const value = valueAt(entry, point);
+      if (value !== undefined) return { entry, value };
+    }
+    return null;
   }
 
-  function provider(res) {
-    const { originX, originY, width, height, values } = res.grid;
+  function detach(id) {
+    const item = owned.get(id);
+    if (!item) return;
+    const { collection, layer } = item;
+    if (usable(collection) && collection.contains(layer)) collection.remove(layer, true);
+    owned.delete(id);
+  }
+
+  function provider(entry) {
+    const { originX, originY, width, height, values } = entry.grid;
     // Rechteck in WGS84 (umschliessend).
-    const [west, south, east, north] = gridBoundsWgs84(res.grid);
+    const [west, south, east, north] = gridBoundsWgs84(entry.grid);
     const empty = document.createElement('canvas');
     empty.width = TILE_SIZE;
     empty.height = TILE_SIZE;
@@ -209,8 +249,8 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
             const n =
               (northAt[i00] * (1 - fx) + northAt[i00 + 1] * fx) * (1 - fy) +
               (northAt[i01] * (1 - fx) + northAt[i01 + 1] * fx) * fy;
-            const col = Math.floor((e - originX) / res.grid.res);
-            const row = Math.floor((originY - n) / res.grid.res);
+            const col = Math.floor((e - originX) / entry.grid.res);
+            const row = Math.floor((originY - n) / entry.grid.res);
             if (col < 0 || row < 0 || col >= width || row >= height) continue;
             // NoData (NaN) und |Δh| < 1 m bleiben durchsichtig.
             const color = diffColor(values[row * width + col]);
@@ -239,25 +279,102 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
 
   function sync() {
     if (!viewer) return;
-    hostInfo =
-      enabled && result
-        ? host({ viewer, tileset: mapStack?.getImageryHostTileset?.() }) || {
-            collection: null,
-            kind: 'none',
-          }
-        : { collection: null, kind: 'none' };
-    const wanted = enabled && result && usable(hostInfo.collection);
-    if (owned && (!wanted || owned.collection !== hostInfo.collection || owned.result !== result))
-      detach();
-    if (wanted && !owned) {
-      const layer = new Cesium.ImageryLayer(provider(result));
-      layer.alpha = opacity;
-      // Über allen Schweizer Rasterebenen.
-      addRankedImageryLayer(hostInfo.collection, layer, SWISS_IMAGERY_RANK.survey + 0.5);
-      owned = { layer, collection: hostInfo.collection, result };
+    const any = enabled && results.some((entry) => entry.visible);
+    hostInfo = any
+      ? host({ viewer, tileset: mapStack?.getImageryHostTileset?.() }) || { collection: null, kind: 'none' }
+      : { collection: null, kind: 'none' };
+    const collection = usable(hostInfo.collection) ? hostInfo.collection : null;
+    // Was nicht mehr gezeigt wird (aus, gelöscht, anderer Host), weg.
+    for (const [id, item] of [...owned]) {
+      const entry = byId(id);
+      if (!enabled || !entry?.visible || !collection || item.collection !== collection || item.grid !== entry.grid) detach(id);
     }
+    if (collection && enabled)
+      results.forEach((entry, index) => {
+        if (!entry.visible) return;
+        const item = owned.get(entry.id);
+        if (item) {
+          item.layer.alpha = entry.opacity;
+          return;
+        }
+        const layer = new Cesium.ImageryLayer(provider(entry));
+        layer.alpha = entry.opacity;
+        // Über allen Schweizer Rasterebenen, das jüngste Ergebnis zuoberst.
+        addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.survey + 0.5 + index / 1000);
+        owned.set(entry.id, { layer, collection, grid: entry.grid });
+      });
     viewer.scene?.requestRender?.();
   }
+
+  /**
+   * Ein Ergebnis hinzufügen; gibt seine Id zurück.
+   * @param {{grid:object, stats:object, a:object, b:object}} next
+   * @param {{name?: string, opacity?: number, visible?: boolean}} [options]
+   */
+  function addResult(next, { name = '', opacity = DEFAULT_DIFF_OPACITY, visible = true } = {}) {
+    if (!next) return null;
+    counter += 1;
+    const id = `dsm-diff-${counter}`;
+    results = [
+      ...results,
+      {
+        ...next,
+        id,
+        name: String(name || `DSM-DIFF ${counter}`).slice(0, 120),
+        created: Date.now(),
+        visible: visible !== false,
+        opacity: clampOpacity(Number.isFinite(opacity) ? opacity : DEFAULT_DIFF_OPACITY),
+      },
+    ];
+    sync();
+    changed();
+    return id;
+  }
+
+  function removeResult(id) {
+    if (!byId(id)) return false;
+    detach(id);
+    results = results.filter((entry) => entry.id !== id);
+    sync();
+    changed();
+    return true;
+  }
+
+  /** Sichtbarkeit, Deckkraft oder Name eines Ergebnisses ändern. */
+  function updateResult(id, patch = {}) {
+    const entry = byId(id);
+    if (!entry) return false;
+    if (typeof patch.visible === 'boolean') entry.visible = patch.visible;
+    if (patch.opacity !== undefined && Number.isFinite(Number(patch.opacity))) entry.opacity = clampOpacity(Number(patch.opacity));
+    if (typeof patch.name === 'string' && patch.name.trim()) entry.name = patch.name.trim().slice(0, 120);
+    sync();
+    changed();
+    return true;
+  }
+
+  const exportOf = (entry) => {
+    // Eigener Name als Dateiname; der Standardname mit den beiden Daten.
+    const base = entry.name === 'DSM-DIFF' ? `DSM-DIFF_${entry.a.date}_${entry.b.date}` : entry.name;
+    const name = `${base}.tif`.replace(/[^\w.-]+/g, '_');
+    return {
+      id: `temp:${DSM_DIFF_LAYER_ID}:${entry.id}`,
+      title: entry.name,
+      label: summaryOf(entry),
+      file: name,
+      bbox: gridBoundsWgs84(entry.grid),
+      files: async () => [{ name, bytes: await dsmDiffTiff(entry, { cog: true }), type: 'image/tiff' }],
+    };
+  };
+
+  /** Für die Werkzeuge: die Ergebnisse ohne Raster. */
+  const describe = (entry) => ({
+    id: entry.id,
+    name: entry.name,
+    visible: entry.visible,
+    opacity: entry.opacity,
+    summary: summaryOf(entry),
+    bbox: gridBoundsWgs84(entry.grid),
+  });
 
   return {
     id: DSM_DIFF_LAYER_ID,
@@ -267,7 +384,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     updateInterval: 0,
     /** Im Contents Pane erst mit einem Ergebnis. */
     get showInTogglePanel() {
-      return Boolean(result);
+      return results.length > 0;
     },
     init(nextViewer) {
       viewer = nextViewer;
@@ -291,97 +408,129 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     update() {
       return true;
     },
+    addResult,
+    removeResult,
+    updateResult,
+    getResults: () => results.map(describe),
+    getResultById: (id) => byId(id),
+    /** Änderungen an den Ergebnissen (Werkzeug DSM-Differenz). */
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {};
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     /**
-     * Ein neues Ergebnis zeigen (ersetzt das vorherige).
-     * @param {{grid:object, stats:object, a:object, b:object}} next
+     * Ein Ergebnis zeigen und alle anderen verwerfen (frühere Schnittstelle,
+     * ein Ergebnis zur Zeit).
+     * @param {{grid:object, stats:object, a:object, b:object}|null} next
      */
     setResult(next) {
-      result = next ? { ...next, created: Date.now() } : null;
-      sync();
-      rowListener?.();
+      for (const id of [...owned.keys()]) detach(id);
+      results = [];
+      if (next) addResult(next, { name: 'DSM-DIFF' });
+      else {
+        sync();
+        changed();
+      }
     },
-    getResult: () => result,
-    /**
-     * Für "Exportieren": das Ergebnis als Datei (COG), auch wenn der Layer
-     * ausgeschaltet ist; null ohne Ergebnis.
-     */
+    /** Das jüngste Ergebnis (frühere Schnittstelle). */
+    getResult: () => latest(),
+    /** Für "Exportieren": das jüngste Ergebnis als Datei (COG), auch ausgeschaltet. */
     getExport() {
-      if (!result) return null;
-      const current = result;
-      const name = `DSM-DIFF_${current.a.date}_${current.b.date}.tif`.replace(/[^\w.-]+/g, '_');
-      return {
-        id: `temp:${DSM_DIFF_LAYER_ID}`,
-        title: 'DSM-DIFF',
-        label: `${current.a.date} − ${current.b.date} · ${formatNumber(current.grid.res)} m`,
-        file: name,
-        bbox: gridBoundsWgs84(current.grid),
-        files: async () => [{ name, bytes: await dsmDiffTiff(current, { cog: true }), type: 'image/tiff' }],
-      };
+      const entry = latest();
+      return entry ? exportOf(entry) : null;
     },
-    getParams: () => ({ opacity }),
+    /** Für "Exportieren": alle Ergebnisse als Dateien (COG). */
+    getExports: () => results.map(exportOf),
+    getParams: () => ({
+      opacity: latest()?.opacity ?? DEFAULT_DIFF_OPACITY,
+      results: Object.fromEntries(results.map((entry) => [entry.id, { visible: entry.visible, opacity: entry.opacity }])),
+    }),
     setParams(params = {}) {
-      if (params.opacity === undefined) return false;
-      const value = Number(params.opacity);
-      if (!Number.isFinite(value)) return false;
-      opacity = Math.min(1, Math.max(0.05, value));
-      if (owned) owned.layer.alpha = opacity;
-      viewer?.scene?.requestRender?.();
-      return true;
+      let applied = false;
+      if (params.results && typeof params.results === 'object')
+        for (const [id, patch] of Object.entries(params.results)) applied = updateResult(id, patch || {}) || applied;
+      if (params.opacity !== undefined && !params.results) {
+        const value = Number(params.opacity);
+        if (!Number.isFinite(value)) return applied;
+        for (const entry of results) entry.opacity = clampOpacity(value);
+        sync();
+        changed();
+        applied = true;
+      }
+      return applied;
     },
     setRowControlsListener(listener) {
       rowListener = typeof listener === 'function' ? listener : null;
     },
     getRowControls() {
-      if (!result) return null;
-      const { stats } = result;
-      const percent = Math.round(opacity * 100);
+      if (!results.length) return null;
+      // Jüngstes zuoberst, wie in der Karte.
+      const sublayers = [...results].reverse().map((entry) => {
+        const transparency = Math.round((1 - entry.opacity) * 100);
+        return {
+          id: entry.id,
+          name: entry.name,
+          title: summaryOf(entry),
+          visible: entry.visible,
+          visibleLabel: t('Show {name} on the map', { name: entry.name }),
+          removeLabel: t('Delete {name}', { name: entry.name }),
+          slider: {
+            id: `transparency:${entry.id}`,
+            label: t('Transparency'),
+            ariaLabel: `${entry.name} · ${t('Transparency')}`,
+            min: 0,
+            max: 95,
+            step: 5,
+            value: transparency,
+            valueText: `${transparency}%`,
+          },
+          info: t('Mean {mean} · net volume {volume} · {area} km²', {
+            mean: signed(entry.stats.mean),
+            volume: formatVolume(entry.stats.volumeNet),
+            area: formatNumber(entry.stats.area / 1e6, { maximumFractionDigits: 3 }),
+          }),
+          onToggle: () => updateResult(entry.id, { visible: !entry.visible }),
+          onTransparency: (value) => updateResult(entry.id, { opacity: 1 - Number(value) / 100 }),
+          onRemove: () => removeResult(entry.id),
+        };
+      });
       return {
-        slider: {
-          id: 'opacity',
-          label: t('Opacity'),
-          ariaLabel: `DSM-DIFF · ${t('Opacity')}`,
-          min: 5,
-          max: 100,
-          step: 5,
-          value: percent,
-          valueText: `${percent}%`,
-          params: (value) => ({ opacity: Number(value) / 100 }),
-        },
+        sublayers,
         legend: diffLegend(),
-        info: t('Mean {mean} · net volume {volume} · {area} km²', {
-          mean: signed(stats.mean),
-          volume: formatVolume(stats.volumeNet),
-          area: formatNumber(stats.area / 1e6, { maximumFractionDigits: 3 }),
-        }),
         infoTitle: t('Red: DSM-1 lower than DSM-2 · green: higher · below ±1 m transparent'),
       };
     },
     getStats() {
+      const entry = latest();
       return {
-        count: result ? result.stats.count : 0,
+        count: results.reduce((sum, item) => sum + item.stats.count, 0),
         lastUpdate: null,
         // Was gerechnet wurde, statt eines Anbieters.
-        source: result
-          ? `${result.a.date} − ${result.b.date} · ${formatNumber(result.grid.res)} m`
-          : 'DSM-DIFF',
+        source: !entry
+          ? 'DSM-DIFF'
+          : results.length === 1
+            ? summaryOf(entry)
+            : t('{count} results · newest {summary}', { count: results.length, summary: summaryOf(entry) }),
         sourceVerbatim: true,
-        error: enabled && result && hostInfo.kind === 'none' ? NO_IMAGERY_HOST : null,
+        error: enabled && results.some((item) => item.visible) && hostInfo.kind === 'none' ? NO_IMAGERY_HOST : null,
       };
     },
     /**
-     * Info-XYZ: Δh an der Stelle (LV95) als oberste Sektion des Pop-ups,
-     * solange der Layer eingeschaltet ist; ausserhalb des Rasters null.
+     * Info-XYZ: Δh an der Stelle (LV95) als oberste Sektion des Pop-ups, aus
+     * dem obersten sichtbaren Ergebnis; ausserhalb null.
      */
     probeSection(point) {
-      const value = enabled ? valueAt(point) : undefined;
-      if (value === undefined) return null;
+      const hit = hitAt(point);
+      if (!hit) return null;
+      const { entry, value } = hit;
       return {
-        title: 'DSM-DIFF',
+        title: entry.name || 'DSM-DIFF',
         accent: true,
         rows: [
           {
             label: 'Δh (DSM-1 − DSM-2)',
-            hint: `${result.a.date} − ${result.b.date}`,
+            hint: `${entry.a.date} − ${entry.b.date}`,
             value: value === value ? signed(value) : t('No data'),
             crs: 'EPSG:5728',
           },
@@ -389,34 +538,38 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
         copy: value === value ? value.toFixed(2) : '',
       };
     },
-    /** Data-Info: Δh an der Stelle und woraus es gerechnet wurde. */
+    /** Data-Info: Δh an der Stelle und woraus es gerechnet wurde, je sichtbarem Ergebnis. */
     async describeAt(point) {
-      if (!enabled || !result || !Number.isFinite(point?.east)) return [];
-      const { grid } = result;
-      const value = valueAt(point);
-      if (value === undefined) return [];
-      return [
-        {
+      if (!enabled || !Number.isFinite(point?.east)) return [];
+      const list = [];
+      for (let i = results.length - 1; i >= 0; i -= 1) {
+        const entry = results[i];
+        if (!entry.visible) continue;
+        const value = valueAt(entry, point);
+        if (value === undefined) continue;
+        list.push({
           rank: 0,
-          title: 'DSM-DIFF',
-          subtitle: `${result.a.flightId} − ${result.b.flightId}`,
+          title: entry.name || 'DSM-DIFF',
+          subtitle: `${entry.a.flightId} − ${entry.b.flightId}`,
           rows: [
             { label: 'Δh (DSM-1 − DSM-2)', value: value === value ? signed(value) : t('No data') },
-            { label: 'DSM-1', value: `${result.a.date} · ${result.a.groupLabel}` },
-            { label: 'DSM-2', value: `${result.b.date} · ${result.b.groupLabel}` },
-            { label: t('Cell size'), value: metres(grid.res, grid.res < 1 ? 1 : 0) },
+            { label: 'DSM-1', value: `${entry.a.date} · ${entry.a.groupLabel}` },
+            { label: 'DSM-2', value: `${entry.b.date} · ${entry.b.groupLabel}` },
+            { label: t('Cell size'), value: metres(entry.grid.res, entry.grid.res < 1 ? 1 : 0) },
             { label: t('Reference system'), value: 'CH1903+ / LV95 (EPSG:2056) · LN02 (EPSG:5728)' },
           ],
-        },
-      ];
+        });
+      }
+      return list;
     },
-    diagnostics: () => ({ enabled, hasResult: Boolean(result), owned: Boolean(owned) }),
+    diagnostics: () => ({ enabled, results: results.length, owned: owned.size }),
     destroy() {
       enabled = false;
-      detach();
+      for (const id of [...owned.keys()]) detach(id);
       unsubscribeMap?.();
       unsubscribeMap = null;
-      result = null;
+      results = [];
+      listeners.clear();
       viewer = null;
     },
   };

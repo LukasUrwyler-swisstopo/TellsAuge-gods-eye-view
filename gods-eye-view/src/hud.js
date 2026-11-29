@@ -392,6 +392,7 @@ export class IntelHUD {
       summaryLabel: t('SUMMARY'),
       summary: t('Awaiting telemetry...'),
       mapSummary: '',
+      mapSummaryShort: '',
       rec: t('REC'),
       recShown: null,
       timestamp: '2026-01-01 00:00:00Z',
@@ -586,6 +587,8 @@ export class IntelHUD {
     readouts.ona = `ONA: ${ona.toFixed(1)}°`;
     // Layout ArcGIS Pro: dieselbe Ansicht in kurzen Sätzen (Register "Karte").
     readouts.mapSummary = this._composeMapSummary({ latDeg, altM, altMslM, sunEl });
+    // Kurzform für die Statusleiste neben den Mauszeiger-Koordinaten.
+    readouts.mapSummaryShort = this._composeMapSummaryShort({ latDeg, altM, altMslM, sunEl });
     this._present(readouts);
 
     // `altM` stays the raw ellipsoidal camera height the sensor model reads
@@ -810,6 +813,57 @@ export class IntelHUD {
     if (!m || !camera) return '';
     try {
       return this._mapSummarySentences(m, camera);
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Die Ansicht so kurz wie nötig, für die Statusleiste: Ausschnitt,
+   * Kamerahöhe über Meer, Blickrichtung mit Neigung, Sonnenstand, z.B.
+   * "Ausschnitt 3.1 × 2.0 km · Kamera 2.4 km ü. M. · Blick NO 45° · Sonne 32°".
+   * @param {{latDeg: number, altM: number, altMslM: number, sunEl: number}} m
+   * @returns {string}
+   */
+  _composeMapSummaryShort(m) {
+    const camera = this.viewer?.camera;
+    if (!m || !camera) return '';
+    try {
+      const parts = [];
+      const window =
+        typeof camera.computeViewRectangle === 'function' ? this._viewWindowKm(m.latDeg) : null;
+      const km = (value) => (value < 10 ? value.toFixed(1) : String(Math.round(value)));
+      if (window && window.widthKm > 0)
+        parts.push(t('View {width} × {height} km', { width: km(window.widthKm), height: km(window.heightKm) }));
+      const alt = Number.isFinite(m.altMslM) ? m.altMslM : m.altM;
+      if (Number.isFinite(alt))
+        parts.push(
+          t('Camera {height} a.s.l.', {
+            height: alt >= 1000 ? `${(alt / 1000).toFixed(1)} km` : `${Math.round(alt)} m`,
+          }),
+        );
+      if (Number.isFinite(camera.heading) && Number.isFinite(camera.pitch)) {
+        const directions = [
+          t('N', { context: 'compass' }),
+          t('NE', { context: 'compass' }),
+          t('E', { context: 'compass' }),
+          t('SE', { context: 'compass' }),
+          t('S', { context: 'compass' }),
+          t('SW', { context: 'compass' }),
+          t('W', { context: 'compass' }),
+          t('NW', { context: 'compass' }),
+        ];
+        const heading = (Cesium.Math.toDegrees(camera.heading) + 360) % 360;
+        const direction = directions[Math.round(heading / 45) % 8];
+        const tilt = Math.round(90 + Cesium.Math.toDegrees(camera.pitch));
+        parts.push(
+          tilt <= 3
+            ? t('Vertical, {direction} up', { direction })
+            : t('Looking {direction} {tilt}°', { direction, tilt }),
+        );
+      }
+      if (Number.isFinite(m.sunEl)) parts.push(t('Sun {angle}°', { angle: Math.round(m.sunEl) }));
+      return parts.join(' · ');
     } catch {
       return '';
     }

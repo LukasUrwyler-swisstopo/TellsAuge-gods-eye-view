@@ -10,9 +10,16 @@ const source = readFileSync(
   .replace(/^import .*;\n/gm, '')
   .replace('export function', 'function');
 
-function fixture() {
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function fixture({ intro = null, waitForView = null } = {}) {
   const timers = new Map();
-  const listeners = new Map();
   const events = [];
   let restored;
   let nextTimer = 0;
@@ -29,7 +36,7 @@ function fixture() {
     },
     initFirstRunExperience() {
       events.push('welcome');
-      return { destroy: () => events.push('welcome:destroy') };
+      return { ready: Promise.resolve(), destroy: () => events.push('welcome:destroy') };
     },
     async initKeySetup() {
       return { destroy: () => events.push('settings:destroy') };
@@ -41,8 +48,6 @@ function fixture() {
     initializeSettings: context.initKeySetup,
     loadingScreen: {
       classList: { add: (value) => events.push(value) },
-      addEventListener: (type, listener) => listeners.set(type, listener),
-      removeEventListener: (type) => listeners.delete(type),
     },
     styleManager: {
       initialRestorePromise: new Promise((resolve) => {
@@ -51,10 +56,11 @@ function fixture() {
     },
     dataManager: {},
     signal: controller.signal,
+    intro,
+    waitForView,
   });
   return {
     events,
-    listeners,
     stop,
     restored,
     controller,
@@ -70,32 +76,57 @@ function fixture() {
   };
 }
 async function flush() {
-  for (let i = 0; i < 12; i++) await Promise.resolve();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
 }
 
-test('welcome waits for restoration, minimum delay, and the cover transition', async () => {
+test('the start view is applied behind the cover, which hides after restoration and the minimum delay', async () => {
   const f = fixture();
   f.fire(1000);
   await flush();
   assert.deepEqual(f.events, []);
   f.restored();
   await flush();
-  assert.deepEqual(f.events, ['hidden']);
-  f.listeners.get('transitionend')();
-  f.fire(900);
-  assert.deepEqual(f.events, ['hidden', 'welcome']);
+  assert.deepEqual(f.events, ['welcome', 'hidden']);
   await f.stop();
   assert.deepEqual(f.events.slice(-2), ['welcome:destroy', 'settings:destroy']);
   assert.equal(f.timers.size, 0);
 });
 
-test('reduced motion uses the bounded fallback after the cover hides', async () => {
-  const f = fixture();
+test('the cover stays until the intro has played and the start view has loaded', async () => {
+  const intro = deferred();
+  const view = deferred();
+  let asked = 0;
+  const f = fixture({
+    intro: intro.promise,
+    waitForView: () => {
+      asked += 1;
+      return view.promise;
+    },
+  });
   f.restored();
   f.fire(1000);
   await flush();
-  f.fire(900);
-  assert.deepEqual(f.events, ['hidden', 'welcome']);
+  assert.deepEqual(f.events, ['welcome'], 'the start view is set up behind the cover');
+  assert.equal(asked, 1, 'the view is watched once the start view has begun');
+  intro.resolve();
+  await flush();
+  assert.deepEqual(f.events, ['welcome'], 'the intro alone does not hide the cover');
+  view.resolve(true);
+  await flush();
+  assert.deepEqual(f.events, ['welcome', 'hidden']);
+  await f.stop();
+  assert.equal(f.timers.size, 0);
+});
+
+test('the cover hides after the maximum wait even if the view never loads', async () => {
+  const f = fixture({ waitForView: () => new Promise(() => {}) });
+  f.restored();
+  f.fire(1000);
+  await flush();
+  assert.deepEqual(f.events, ['welcome']);
+  f.fire(60000);
+  await flush();
+  assert.deepEqual(f.events, ['welcome', 'hidden']);
   await f.stop();
 });
 
@@ -106,21 +137,20 @@ test('shutdown while restore is pending never reveals late welcome UI', async ()
   f.restored();
   await flush();
   f.fire(1000);
-  f.fire(900);
   assert.deepEqual(f.events, ['settings:destroy']);
-  assert.equal(f.listeners.size, 0);
   assert.equal(f.timers.size, 0);
 });
 
-test('shutdown during the cover transition cancels the listener and fallback', async () => {
-  const f = fixture();
+test('shutdown while waiting for the start view never hides the cover late', async () => {
+  const view = deferred();
+  const f = fixture({ waitForView: () => view.promise });
   f.restored();
   f.fire(1000);
   await flush();
-  const transition = f.listeners.get('transitionend');
   f.controller.abort();
   await f.stop();
-  transition();
-  f.fire(900);
-  assert.deepEqual(f.events, ['hidden', 'settings:destroy']);
+  view.resolve(true);
+  await flush();
+  assert.deepEqual(f.events, ['welcome', 'welcome:destroy', 'settings:destroy']);
+  assert.equal(f.timers.size, 0);
 });

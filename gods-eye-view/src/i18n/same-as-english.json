@@ -257,7 +257,14 @@
     "Google Photorealistic 3D Tiles",
     "tool group|Geoprocessing",
     "tool group|Create",
-    "Swipe"
+    "Swipe",
+    "Map-Viewer {number}",
+    "STAC-Monitor {number}",
+    "compass|N",
+    "compass|S",
+    "compass|SW",
+    "compass|W",
+    "compass|NW"
   ],
   "es": [
     "1 min/s",

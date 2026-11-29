@@ -6,6 +6,7 @@ import RailChips from '../../rail/RailChips.vue';
 import RailRowList from '../../rail/RailRowList.vue';
 import RowSlider from '../../layerPanel/RowSlider.vue';
 import RowSwitch from '../../layerPanel/RowSwitch.vue';
+import RowSublayers from '../../layerPanel/RowSublayers.vue';
 import { useArcgisTheme } from '../../arcgisTheme.js';
 import { useLayerPanesStore } from '../../stores/layerPanes.js';
 
@@ -26,6 +27,7 @@ const hasSettings = (controls) =>
       (controls.chips?.length ||
         controls.segmented ||
         controls.slider ||
+        controls.sublayers?.length ||
         controls.legend?.length ||
         controls.info?.text ||
         controls.list?.items?.length),
@@ -58,6 +60,7 @@ const hasSettings = (controls) =>
             <RailChips :chips="layer.controls.chips" :on-select="(chip) => act('chip', layer.id, chip.id)" />
             <RowSwitch v-if="layer.controls.segmented" :segmented="layer.controls.segmented" :on-select="(optionId) => act('chip', layer.id, optionId)" />
             <RowSlider v-if="layer.controls.slider" :slider="layer.controls.slider" :on-input="(value) => act('slider', layer.id, layer.controls.slider.id, value)" />
+            <RowSublayers v-if="layer.controls.sublayers" :sublayers="layer.controls.sublayers" :on-action="(subId, action, value) => act('sublayer', layer.id, subId, action, value)" />
             <span v-for="(entry, index) in layer.controls.legend" :key="index" class="data-toggle-legend-item" :title="entry.blurb || undefined"
               ><span class="data-toggle-legend-swatch" :style="{ background: entry.color }"></span><span>{{ entry.text }}</span></span
             >

@@ -218,6 +218,155 @@ export function startSketch({
   return { finish, cancel, points: () => points.slice() };
 }
 
+/** Stützpunkte im Umkreis von so vielen Bildpunkten lassen sich greifen. */
+export const VERTEX_GRAB_PX = 12;
+
+/** Index des nächsten Punkts innerhalb `radius` Bildpunkten, sonst -1. */
+export function nearestVertex(windowPositions, screen, radius = VERTEX_GRAB_PX) {
+  let best = -1;
+  let bestDistance = radius;
+  windowPositions.forEach((win, index) => {
+    if (!win) return;
+    const distance = Math.hypot(win.x - screen.x, win.y - screen.y);
+    if (distance <= bestDistance) {
+      best = index;
+      bestDistance = distance;
+    }
+  });
+  return best;
+}
+
+/**
+ * Eine gezeichnete Linie bearbeiten: einen Stützpunkt mit gedrückter Maus
+ * an eine neue Stelle ziehen (die Kamera steht so lange still). Enter oder
+ * `finish()` übernimmt, Esc bzw. `cancel()` verwirft die Änderungen. Der
+ * Zeiger gehört solange dem Werkzeug (data/inputOwnership.js).
+ * @param {object} options
+ * @param {object} options.viewer
+ * @param {string} options.owner Name des Zeiger-Besitzers.
+ * @param {object[]} options.points Die Linie (Punkte aus sketchPoint).
+ * @param {string} [options.color] CSS-Farbe.
+ * @param {(points: object[]) => void} [options.onChange]
+ * @param {(points: object[]) => void} [options.onDone]
+ * @param {() => void} [options.onCancel]
+ * @returns {null|{finish: Function, cancel: Function, points: () => object[]}}
+ *   null, wenn ein anderes Werkzeug den Zeiger hat.
+ */
+export function editLine({
+  viewer,
+  owner,
+  points: initial,
+  color = '#4fc3f7',
+  onChange = () => {},
+  onDone = () => {},
+  onCancel = () => {},
+  documentRef = globalThis.document,
+}) {
+  const lease = claimPointer(owner);
+  if (!lease) return null;
+  const points = initial.map((point) => ({ ...point }));
+  let dragging = -1;
+  let ended = false;
+  const cssColor = Cesium.Color.fromCssColorString(color);
+  const line = viewer.entities.add({
+    polyline: {
+      positions: new Cesium.CallbackProperty(() => points.map((point) => point.position), false),
+      width: 3,
+      material: cssColor,
+      clampToGround: true,
+    },
+  });
+  const markers = viewer.scene.primitives.add(new Cesium.PointPrimitiveCollection());
+  const redraw = () => {
+    markers.removeAll();
+    points.forEach((point, index) =>
+      markers.add({
+        position: point.position,
+        pixelSize: index === dragging ? 14 : 11,
+        color: index === dragging ? Cesium.Color.WHITE : cssColor,
+        outlineColor: index === dragging ? cssColor : Cesium.Color.WHITE,
+        outlineWidth: 2,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      }),
+    );
+    viewer.scene.requestRender?.();
+  };
+  const canvas = viewer.scene.canvas;
+  const cameraInputs = viewer.scene.screenSpaceCameraController;
+  const vertexAt = (screen) =>
+    nearestVertex(
+      points.map((point) => Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, point.position)),
+      screen,
+    );
+
+  const handler = new Cesium.ScreenSpaceEventHandler(canvas);
+  handler.setInputAction((event) => {
+    const index = vertexAt(event.position);
+    if (index < 0) return;
+    dragging = index;
+    // Ziehen verschiebt den Punkt, nicht die Karte.
+    if (cameraInputs) cameraInputs.enableInputs = false;
+    redraw();
+  }, Cesium.ScreenSpaceEventType.LEFT_DOWN);
+  handler.setInputAction((event) => {
+    if (dragging < 0) {
+      if (canvas?.style) canvas.style.cursor = vertexAt(event.endPosition) >= 0 ? 'grab' : '';
+      return;
+    }
+    const hit = pickSurface(viewer, event.endPosition);
+    if (!hit) return;
+    points[dragging] = sketchPoint(hit);
+    redraw();
+    onChange(points.slice());
+  }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+  handler.setInputAction(() => {
+    if (dragging < 0) return;
+    dragging = -1;
+    if (cameraInputs) cameraInputs.enableInputs = true;
+    redraw();
+    onChange(points.slice());
+  }, Cesium.ScreenSpaceEventType.LEFT_UP);
+
+  const onKey = (event) => {
+    if (event.target?.closest?.('input, textarea, select')) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      finish();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    }
+  };
+  documentRef?.addEventListener('keydown', onKey, true);
+  redraw();
+
+  function teardown() {
+    if (ended) return;
+    ended = true;
+    handler.destroy();
+    if (cameraInputs) cameraInputs.enableInputs = true;
+    if (canvas?.style) canvas.style.cursor = '';
+    documentRef?.removeEventListener('keydown', onKey, true);
+    viewer.entities.remove(line);
+    viewer.scene.primitives.remove(markers);
+    releasePointer(lease);
+    viewer.scene.requestRender?.();
+  }
+  function finish() {
+    if (ended) return;
+    const done = points.slice();
+    teardown();
+    onDone(done);
+  }
+  function cancel() {
+    if (ended) return;
+    teardown();
+    onCancel();
+  }
+  return { finish, cancel, points: () => points.slice() };
+}
+
 /**
  * Eine fertige Linie mit Beschriftung der Enden (A, B) zeigen.
  * @returns {() => void} Entfernt sie wieder.

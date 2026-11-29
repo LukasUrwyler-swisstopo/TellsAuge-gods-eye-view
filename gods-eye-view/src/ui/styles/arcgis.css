@@ -23,7 +23,7 @@
   --agp-title-h: 0px;
   --agp-ribbon-h: 96px;
   --agp-top: calc(var(--agp-title-h) + var(--agp-ribbon-h));
-  --agp-tab-h: 28px;
+  --agp-tab-h: 32px; /* Register etwas höher, gut lesbar */
   --agp-status-h: 28px;
   --agp-strip-w: 30px;
   --agp-left-w: var(--agp-strip-w);

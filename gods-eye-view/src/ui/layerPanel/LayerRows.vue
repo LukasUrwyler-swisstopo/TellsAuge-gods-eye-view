@@ -2,6 +2,7 @@
 import RailChips from '../rail/RailChips.vue';
 import RailRowList from '../rail/RailRowList.vue';
 import RowSlider from './RowSlider.vue';
+import RowSublayers from './RowSublayers.vue';
 import RowSwitch from './RowSwitch.vue';
 import RowText from './RowText.vue';
 import { computed } from 'vue';
@@ -18,6 +19,8 @@ const props = defineProps({
   onChip: { type: Function, default: () => {} },
   onListItem: { type: Function, default: () => {} },
   onSlider: { type: Function, default: () => {} },
+  // Unterzeilen (DSM-DIFF): (layerId, subId, 'toggle'|'remove'|'slider', value).
+  onSublayer: { type: Function, default: () => {} },
   // Basemap-Auswahl zuunterst ("Hintergrund Modelle", maps/basemapControl.js): die
   // wählbaren Karten, darunter eigenständig der Schalter "Dark Canvas". Fehlt
   // sie, entfällt der Abschnitt.
@@ -134,6 +137,12 @@ const entries = computed(() => {
             :slider="item.controls.slider"
             :on-input="
               (value) => onSlider(item.id, item.controls.slider.id, value)
+            "
+          /><RowSublayers
+            v-if="item.controls.sublayers"
+            :sublayers="item.controls.sublayers"
+            :on-action="
+              (subId, action, value) => onSublayer(item.id, subId, action, value)
             "
           /><span
             v-for="(entry, index) in item.controls.legend"

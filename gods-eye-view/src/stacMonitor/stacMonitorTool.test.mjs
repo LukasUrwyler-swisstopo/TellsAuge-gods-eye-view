@@ -294,3 +294,64 @@ test('Zoom to Asset mit zwei Fotos: zwei Register; mit zwei Rastern: Hinweis neb
     tool.destroy();
   }
 });
+
+test('Mehrere STAC-Monitore: nummeriert, je eigene Auswahl, alle schliessen; Nummern wieder ab 1', async () => {
+  const items = [{ id: 'kry-a', display: 'kry-a', assets: [{ key: 'kry-a-0.tif', ext: '.tif', status: '–', kind: 'none' }] }];
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/api/status')) return reply(200, { ok: true, itemsLoaded: true });
+    if (url.includes('/api/log')) return reply(200, { lines: [], seq: 0 });
+    if (url.endsWith('/api/items')) return reply(200, { items, itemCount: 1, assetCount: 1, collectionCount: 1 });
+    return reply(404, {});
+  };
+  // Register wie ui/stores/workspace.js: schliessen ruft onClose.
+  const tabs = new Map();
+  const workspace = {
+    active: null,
+    open(tab) {
+      tabs.set(tab.id, tab);
+      this.active = tab.id;
+    },
+    activate(id) {
+      this.active = id;
+    },
+    close(id) {
+      const tab = tabs.get(id);
+      tabs.delete(id);
+      if (this.active === id) this.active = null;
+      tab?.onClose?.();
+    },
+  };
+  let view = null;
+  let actions = null;
+  const tool = initStacMonitor({
+    viewer: {},
+    publish: (next) => (view = next),
+    connect: (next) => ((actions = next), () => {}),
+    fetchImpl,
+    saver: {},
+    workspace,
+    index: { ensure: async () => {}, entries: () => [] },
+    clock: {},
+  });
+  try {
+    await tool.open();
+    actions.newStacMonitor();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.deepEqual(view.monitors.map((monitor) => monitor.title), ['STAC-Monitor 1', 'STAC-Monitor 2']);
+    assert.deepEqual([...tabs.keys()], ['stac-monitor', 'stac-monitor-2']);
+    // Auswahl nur im genannten Register.
+    actions.stacSelect('stac-monitor-2', { asset: 'kry-a::kry-a-0.tif' });
+    assert.equal(view.instances['stac-monitor-2'].selectedCount, 1);
+    assert.equal(view.instances['stac-monitor'].selectedCount, 0);
+    // Ein Register schliessen, dann ein neues: die freie Nummer 1.
+    actions.closeStacMonitor('stac-monitor');
+    assert.deepEqual(view.monitors.map((monitor) => monitor.title), ['STAC-Monitor 2']);
+    actions.newStacMonitor();
+    assert.deepEqual(view.monitors.map((monitor) => monitor.title).sort(), ['STAC-Monitor 1', 'STAC-Monitor 2']);
+    actions.closeAllStacMonitors();
+    assert.equal(view, null);
+    assert.equal(tabs.size, 0);
+  } finally {
+    tool.destroy();
+  }
+});

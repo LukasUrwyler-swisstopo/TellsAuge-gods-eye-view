@@ -6,6 +6,7 @@ import { useCockpitStore } from '../stores/cockpit.js';
 import { cockpitEntryFace } from '../cockpitPresentation.js';
 import { t } from '../../i18n/index.js';
 import { useWorkspaceStore } from '../stores/workspace.js';
+import { useDisplayStore } from '../stores/display.js';
 
 // The readouts, visibility, layout variant and colors IntelHUD publishes.
 const { hud } = storeToRefs(useHudStore());
@@ -21,10 +22,25 @@ const { presence: cockpit } = storeToRefs(useCockpitStore());
 // The entry names the subject it would ride (cockpitEntryFace).
 const entry = computed(() => cockpitEntryFace(cockpit.value?.entryKind));
 // Layout ArcGIS Pro: Register (Höhenprofil - NAME, STAC-Monitor, Karte -
-// TITEL) rechts von "Normal"; "Normal" zeigt wieder die Karte
+// TITEL) rechts der Map-Viewer; ein Map-Viewer zeigt wieder die Karte
 // (ui/stores/workspace.js). Karten entstehen über Ribbon ▸ Karte erstellen.
 const workspace = useWorkspaceStore();
 const { tabs: workspaceTabs, active: workspaceActive } = storeToRefs(workspace);
+// Register "Map-Viewer 1, 2 …" (app/mapViewers.js) links der anderen: je
+// eine Kartenansicht mit eigener Kamera und Layer-Auswahl. Bis der Verwalter
+// sich meldet, steht "Map-Viewer 1".
+const display = useDisplayStore();
+const { mapViewers } = storeToRefs(display);
+const mapTabs = computed(
+  () =>
+    mapViewers.value?.viewers ?? [
+      { id: 'map-viewer-1', title: t('Map-Viewer {number}', { number: 1 }), active: true, closable: false },
+    ],
+);
+function openMapViewer(tab) {
+  workspace.activate(null);
+  if (!tab.active) display.act('activateMapViewer', tab.id);
+}
 </script>
 
 <template>
@@ -36,6 +52,10 @@ const { tabs: workspaceTabs, active: workspaceActive } = storeToRefs(workspace);
         <div class="hud-readout"><div class="hud-classification">{{ view.classification }}</div></div>
         <div class="hud-readout"><div class="hud-system">{{ view.system }}</div></div>
         <div class="hud-readout"><div class="hud-mode" id="hud-mode" :class="{ 'is-inactive': workspaceActive }" :role="workspaceActive ? 'button' : undefined" :tabindex="workspaceActive ? 0 : undefined" @click="workspace.activate(null)" @keydown.enter="workspace.activate(null)">{{ view.mode }}</div></div>
+        <div v-for="tab in mapTabs" :key="tab.id" class="hud-workspace-tab hud-map-viewer-tab" :class="{ active: !workspaceActive && tab.active }">
+          <button type="button" class="hud-workspace-tab-open" :aria-pressed="String(!workspaceActive && tab.active)" :title="tab.title" @click="openMapViewer(tab)">{{ tab.title }}</button>
+          <button v-if="tab.closable" type="button" class="hud-workspace-tab-close" :aria-label="t('Close tab {name}', { name: tab.title })" :title="t('Close tab')" @click="display.act('closeMapViewer', tab.id)">×</button>
+        </div>
         <div v-for="tab in workspaceTabs" :key="tab.id" class="hud-workspace-tab" :class="{ active: workspaceActive === tab.id }">
           <button type="button" class="hud-workspace-tab-open" :aria-pressed="String(workspaceActive === tab.id)" :title="tab.title" @click="workspace.activate(tab.id)">{{ tab.title }}</button>
           <button type="button" class="hud-workspace-tab-close" :aria-label="t('Close tab {name}', { name: tab.title })" :title="t('Close tab')" @click="workspace.close(tab.id)">×</button>
@@ -63,7 +83,7 @@ const { tabs: workspaceTabs, active: workspaceActive } = storeToRefs(workspace);
         <div v-if="view.position" id="hud-position" class="hud-readout hud-position" :title="view.position.title"
           ><span class="hud-position-label">{{ view.position.label }}</span
           ><span v-for="part in view.position.parts" :key="part.system" class="hud-position-group"
-            ><span class="hud-position-system" translate="no">{{ part.system }}</span
+            ><span class="hud-position-system" translate="no" :title="part.system">{{ part.system.split(' · ')[0] }}</span
             ><span translate="no">{{ part.text }}</span></span
           ></div
         >

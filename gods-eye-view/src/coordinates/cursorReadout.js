@@ -4,11 +4,9 @@ import { ellipsoidalToLn02, inSwissPerimeter, wgs84ToLv95 } from '../data/lv95.j
 /**
  * @file Koordinaten des Mauszeigers für die Statusleiste (Layout ArcGIS Pro).
  *
- * Zwei Modi, automatisch gewählt:
- * - WGS 84 (EPSG:4326): Breite/Länge des Punkts unter dem Zeiger – im Globus
- *   und überall, wo nicht die Basemap "swisstopo 3D" in der Schweiz gilt.
- * - LV95 (CH1903+, EPSG:2056) mit Höhe LN02: wenn "swisstopo 3D" gewählt ist
- *   und der Zeiger in der Schweiz liegt. Das swisstopo-Gelände
+ * In der Schweiz LV95 (CH1903+, EPSG:2056) und WGS 84 (EPSG:4326)
+ * nebeneinander, sonst WGS 84. Die Höhe LN02 steht bei LV95, wenn
+ * "swisstopo 3D" gewählt ist. Das swisstopo-Gelände
  *   (ch.swisstopo.terrain.3d, aus swissALTI3D) liefert LN02-Höhen; die App
  *   hebt seine Kacheln um den Zuschlag LN02 → WGS84 an (maps/swissTerrain.js).
  *   Hier wird umgekehrt gerechnet (`ellipsoidalToLn02`, REFRAME-Raster), die
@@ -57,28 +55,32 @@ export function cameraPositionParts(lon, lat, height = 0) {
 }
 
 /**
- * Die Anzeige für einen Punkt.
+ * Die Anzeige für einen Punkt: in der Schweiz LV95 (mit LN02-Höhe, wenn
+ * `swiss`, d.h. swisstopo-Gelände) und WGS 84, sonst nur WGS 84.
  * @param {{lon: number, lat: number, height: number|null}} point WGS84,
  *   Höhe ellipsoidisch.
- * @param {{swiss: boolean}} mode `swiss`: LV95 + LN02 zeigen.
- * @returns {{system: string, parts: string[]}}
+ * @param {{swiss: boolean}} mode `swiss`: Höhe LN02 aus dem swisstopo-Gelände.
+ * @returns {{system: string, parts: string[], groups: {system: string, parts: string[]}[]}}
+ *   `groups`: alle Systeme; `system`/`parts`: das vorrangige (LV95 mit
+ *   swisstopo in der Schweiz, sonst WGS 84).
  */
 export function cursorText(point, { swiss }) {
-  if (swiss) {
-    const [east, north] = wgs84ToLv95(point.lon, point.lat, point.height ?? 0);
-    if (inSwissPerimeter(east, north)) {
-      const parts = [`E ${swissNumber(east)}`, `N ${swissNumber(north)}`];
-      if (Number.isFinite(point.height)) {
-        const ln02 = ellipsoidalToLn02(east, north, point.height);
-        if (Number.isFinite(ln02)) parts.push(`H ${swissNumber(ln02)} m LN02`);
-      }
-      return { system: 'LV95 · EPSG:2056', parts };
+  const groups = [];
+  const [east, north] = wgs84ToLv95(point.lon, point.lat, point.height ?? 0);
+  if (inSwissPerimeter(east, north)) {
+    const parts = [`E ${swissNumber(east)}`, `N ${swissNumber(north)}`];
+    if (swiss && Number.isFinite(point.height)) {
+      const ln02 = ellipsoidalToLn02(east, north, point.height);
+      if (Number.isFinite(ln02)) parts.push(`H ${swissNumber(ln02)} m LN02`);
     }
+    groups.push({ system: 'LV95 · EPSG:2056', parts });
   }
-  return {
+  groups.push({
     system: 'WGS 84 · EPSG:4326',
     parts: [hemisphereDegrees(point.lat, 'N', 'S'), hemisphereDegrees(point.lon, 'E', 'W')],
-  };
+  });
+  const primary = swiss && groups.length > 1 ? groups[0] : groups.at(-1);
+  return { system: primary.system, parts: primary.parts, groups };
 }
 
 /**

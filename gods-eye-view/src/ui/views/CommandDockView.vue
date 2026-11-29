@@ -13,23 +13,19 @@ import { useVoiceStore } from '../stores/voice.js';
 import PhoneTabBar from './panels/PhoneTabBar.vue';
 import VoiceControl from './panels/VoiceControl.vue';
 import AnalysisRibbon from './panels/AnalysisRibbon.vue';
+import RegisterRibbon from './panels/RegisterRibbon.vue';
 import ShareRibbon from './panels/ShareRibbon.vue';
 import ProbePopup from './panels/ProbePopup.vue';
 import DrawExportDialog from './panels/DrawExportDialog.vue';
-import CoordinateEntryDialog from './panels/CoordinateEntryDialog.vue';
 import CursorReadout from './panels/CursorReadout.vue';
-import MapLayoutDialog from './panels/MapLayoutDialog.vue';
 import GeoprocessingRibbon from './panels/GeoprocessingRibbon.vue';
 import CreateRibbon from './panels/CreateRibbon.vue';
 import DataRibbon from './panels/DataRibbon.vue';
-import DsmDiffDialog from './panels/DsmDiffDialog.vue';
-import ProfileDialog from './panels/ProfileDialog.vue';
-import MeasurePanel from './panels/MeasurePanel.vue';
 import AssetExportDialog from './panels/AssetExportDialog.vue';
-import SwipePanel from './panels/SwipePanel.vue';
 import WorkspaceView from './workspace/WorkspaceView.vue';
 import { useWorkspaceStore } from '../stores/workspace.js';
 import { activateTool } from '../toolExclusivity.js';
+import { revealToolPane } from '../stores/toolPane.js';
 
 // Das Register "Visuelle Presets" (Stile, Ansichten, Kartenquelle) entfällt:
 // Tell’s Auge zeigt nur den Stil "Normal", die Basemap wählt das Contents
@@ -38,10 +34,15 @@ const display = useDisplayStore();
 const { coordinateEntry } = storeToRefs(display);
 // Suche ▸ Koordinaten: wie jedes Werkzeug wählt es die anderen ab.
 const workspace = useWorkspaceStore();
-const toggleCoordinateEntry = () =>
-  coordinateEntry.value?.open
-    ? display.act('toggleCoordinateEntry')
-    : activateTool('coordinate-entry', () => display.act('toggleCoordinateEntry'), { display, workspace });
+// Die Eingabe steht im Bereich "Werkzeuge" (ToolCatalog.vue), der aufgeht.
+const toggleCoordinateEntry = () => {
+  if (coordinateEntry.value?.open) {
+    display.act('toggleCoordinateEntry');
+    return;
+  }
+  activateTool('coordinate-entry', () => display.act('toggleCoordinateEntry'), { display, workspace });
+  revealToolPane('coordinate-entry');
+};
 // LocationControls publishes the location tray; pills call the controls,
 // and the search field keeps their listeners.
 const { view: loc, controls: locationControls } = storeToRefs(useLocationStore());
@@ -116,6 +117,7 @@ const { reticles } = storeToRefs(usePointerReticleStore());
     </div>
   </div>
   </template>
+  <RegisterRibbon />
   <AnalysisRibbon />
   <GeoprocessingRibbon />
   <CreateRibbon />
@@ -123,14 +125,8 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   <ShareRibbon />
   <ProbePopup />
   <DrawExportDialog />
-  <CoordinateEntryDialog />
   <CursorReadout />
-  <MapLayoutDialog />
-  <DsmDiffDialog />
-  <ProfileDialog />
-  <MeasurePanel />
   <AssetExportDialog />
-  <SwipePanel />
   <WorkspaceView />
   <PhoneTabBar />
   <Teleport to="body">

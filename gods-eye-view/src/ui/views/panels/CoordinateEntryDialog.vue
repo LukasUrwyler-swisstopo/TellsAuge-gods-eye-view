@@ -5,14 +5,16 @@ import { useDisplayStore } from '../../stores/display.js';
 
 // Abfrage ▸ Koordinaten (coordinates/coordinateEntry.js): Bezugssystem
 // wählen, Werte eingeben, hinfliegen. Fehler stehen direkt unter den Feldern.
+// `embedded`: im Bereich "Werkzeuge" (ToolCatalog.vue) statt als Pop-up.
+defineProps({ embedded: { type: Boolean, default: false } });
 const display = useDisplayStore();
 const { coordinateEntry: view } = storeToRefs(display);
 const act = (name, ...args) => display.act(name, ...args);
 </script>
 
 <template>
-  <Teleport to="body">
-    <section v-if="view?.open" class="draw-export coordinate-entry" role="dialog" aria-labelledby="coordinate-entry-title" @keydown.esc.stop="act('closeCoordinateEntry')">
+  <Teleport to="body" :disabled="embedded">
+    <section v-if="view?.open" class="draw-export coordinate-entry" :class="{ 'is-embedded': embedded }" role="dialog" aria-labelledby="coordinate-entry-title" @keydown.esc.stop="act('closeCoordinateEntry')">
       <header class="draw-export-head">
         <span class="material-symbols-outlined" aria-hidden="true">pin_drop</span>
         <strong id="coordinate-entry-title">{{ t('Enter coordinates') }}</strong>

@@ -19,6 +19,11 @@ import { initMeasureTool } from '../geoprocessing/measureTool.js';
 import { initAssetExport } from '../geoprocessing/assetExport.js';
 import { initSwipeTool } from '../geoprocessing/swipeTool.js';
 import { initStacMonitor } from '../stacMonitor/stacMonitorTool.js';
+import { initMapViewers } from './mapViewers.js';
+import { loaderIntroFinished } from './loaderIntro.js';
+import { waitForStartView } from './startViewReady.js';
+import { formatNumber, t } from '../i18n/index.js';
+import { useWorkspaceStore } from '../ui/stores/workspace.js';
 import { useDisplayStore } from '../ui/stores/display.js';
 import { applicationPinia } from '../ui/vueRuntime.js';
 import { initImageryBoxTool } from '../ui/imageryBoxTool.js';
@@ -206,6 +211,17 @@ export function createApplicationTools({
   defer(() => {
     for (const tool of geoTools) tool?.destroy?.();
   });
+  // Ribbon ▸ Register ▸ Map-Viewer hinzufügen: weitere Kartenregister mit
+  // eigener Kamera und Layer-Auswahl (app/mapViewers.js).
+  const workspaceStore = useWorkspaceStore(applicationPinia());
+  const mapViewers = initMapViewers({
+    viewer,
+    dataManager,
+    publish: geoPublisher('mapViewers'),
+    connect: connectDisplay,
+    onActivate: () => workspaceStore.activate(null),
+  });
+  defer(() => mapViewers?.destroy());
   // UTILITIES ▸ Import: the person's own GeoJSON/KML/KMZ/GPX files, each its
   // own data source. They live for the page session, so the application
   // lifetime removes them and the drop listeners on the viewer container.
@@ -255,8 +271,31 @@ export function createApplicationTools({
       imageryBoxTool?.destroy();
     });
   }
-  if (startChrome)
-    defer(startChrome({ loadingScreen, styleManager, dataManager, signal }));
+  if (startChrome) {
+    // Ladeanzeige (Tell-ASCII-Art) bis das Intro durch und die Startansicht
+    // geladen ist: Google 3D am Bundeshaus, ohne grobes Zwischenmodell.
+    const loaderStatus = loadingScreen?.querySelector?.('.loader-status');
+    const source = tileset ? 'Google 3D' : t('Terrain');
+    defer(
+      startChrome({
+        loadingScreen,
+        styleManager,
+        dataManager,
+        signal,
+        intro: loaderIntroFinished(),
+        waitForView: () =>
+          waitForStartView({
+            viewer,
+            tileset,
+            signal,
+            onProgress: (pending) => {
+              if (loaderStatus && pending > 0)
+                loaderStatus.textContent = t('{source}: {count} tiles to go', { source, count: formatNumber(pending) });
+            },
+          }),
+      }),
+    );
+  }
   // Idle render governor: flips the scene into requestRenderMode whenever
   // nothing animates per frame. Installed AFTER every module above has had
   // its chance to register pre-install holds. (perf wave 2)

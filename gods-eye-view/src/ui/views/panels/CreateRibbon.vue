@@ -2,10 +2,10 @@
 import { storeToRefs } from 'pinia';
 import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
-import { usePanelChromeStore } from '../../stores/panelChrome.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import { activateTool } from '../../toolExclusivity.js';
 import { useRibbonTools } from '../../ribbonTools.js';
+import { revealToolPane } from '../../stores/toolPane.js';
 
 // Ribbon-Gruppe "Create" (Layout ArcGIS Pro): Zeichnen und Karte erstellen.
 // Zeichnen ist dasselbe Werkzeug wie im Bereich "Werkzeuge", der für die
@@ -14,7 +14,6 @@ import { useRibbonTools } from '../../ribbonTools.js';
 const display = useDisplayStore();
 const { create: tools } = useRibbonTools();
 const { draw } = storeToRefs(display);
-const chrome = usePanelChromeStore();
 const workspace = useWorkspaceStore();
 
 function toggleDraw() {
@@ -26,8 +25,8 @@ function toggleDraw() {
   activateTool(
     'draw',
     () => {
-      if (chrome.panels['utilities-panel']?.collapsed !== false) chrome.act('toggle', 'utilities-panel');
       display.act('toggleDraw');
+      revealToolPane('draw');
     },
     { display, workspace },
   );

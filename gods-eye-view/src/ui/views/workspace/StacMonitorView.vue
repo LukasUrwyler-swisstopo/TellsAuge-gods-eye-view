@@ -5,12 +5,15 @@ import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 import { assetTypeLabel, itemCheckKind, selectionState } from '../../../stacMonitor/stacMonitorTool.js';
 
-// Register "STAC-Monitor" (stacMonitor/stacMonitorTool.js), aufgebaut wie
+// Register "STAC-Monitor N" (stacMonitor/stacMonitorTool.js), aufgebaut wie
 // das Tkinter-GUI: 1 Verbindung, 2 Filter, STAC-Funktionen, Item/Asset-Baum,
-// Statistik und Log. Die Arbeit macht die lokale Python-Brücke.
+// Statistik und Log. Die Arbeit macht die lokale Python-Brücke. Jedes
+// Register hat seinen eigenen Monitor; die Aktionen nennen seine Id.
+const props = defineProps({ tabId: { type: String, required: true } });
 const display = useDisplayStore();
-const { stacMonitor: view } = storeToRefs(display);
-const act = (name, ...args) => display.act(name, ...args);
+const { stacMonitor } = storeToRefs(display);
+const view = computed(() => stacMonitor.value?.instances?.[props.tabId] ?? null);
+const act = (name, ...args) => display.act(name, props.tabId, ...args);
 
 const glyph = { none: '☐', some: '◩', all: '☑' };
 const itemGlyph = (item) => glyph[selectionState(item, view.value.selected)];

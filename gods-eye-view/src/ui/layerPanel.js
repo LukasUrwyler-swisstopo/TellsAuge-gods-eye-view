@@ -567,6 +567,8 @@ export class LayerPanel {
             this._selectListItem(layerId, itemId, generation),
           onSlider: (layerId, sliderId, value) =>
             this._moveSlider(layerId, sliderId, value, generation),
+          onSublayer: (layerId, subId, action, value) =>
+            this._sublayerAction(layerId, subId, action, value, generation),
         }),
         id === null ? this._toggleContainer : this._groupContainers.get(id),
       );
@@ -614,6 +616,8 @@ export class LayerPanel {
           this._moveSlider(layerId, sliderId, value, generation),
         listItem: (layerId, itemId) =>
           this._selectListItem(layerId, itemId, generation),
+        sublayer: (layerId, subId, action, value) =>
+          this._sublayerAction(layerId, subId, action, value, generation),
       },
     });
   }
@@ -669,6 +673,8 @@ export class LayerPanel {
     const infoText = controls?.info ? String(controls.info) : '';
     const segmented = controls?.segmented || null;
     const slider = controls?.slider || null;
+    // Mehrere Ergebnisse eines Layers (DSM-DIFF): je eine Unterzeile.
+    const sublayers = controls?.sublayers?.length ? controls.sublayers : null;
     // The info line, once shown, stays in place and hides when empty.
     if (infoText) row.info = true;
     return {
@@ -677,7 +683,8 @@ export class LayerPanel {
         legend.length === 0 &&
         !infoText &&
         !segmented &&
-        !slider,
+        !slider &&
+        !sublayers,
       chips,
       segmented,
       slider,
@@ -686,6 +693,7 @@ export class LayerPanel {
         ? { text: infoText, title: controls?.infoTitle || '' }
         : null,
       list: controls?.list || null,
+      sublayers,
     };
   }
 
@@ -743,6 +751,21 @@ export class LayerPanel {
     )
       return;
     this.setLayerParams(id, slider.params(value), { origin: 'user' });
+  }
+
+  // Unterzeile (sublayers): Auge, Regler oder Papierkorb, über den aktuellen
+  // Stand des Layers, nie über eine veraltete Zeile.
+  _sublayerAction(id, subId, action, value, generation = this._generation) {
+    if (this._destroyed || this._generation !== generation || !this.isEnabled(id)) return;
+    const sub = this._rowControlsFor(id)?.sublayers?.find((entry) => entry.id === subId);
+    if (!sub) return;
+    try {
+      if (action === 'toggle') sub.onToggle?.();
+      else if (action === 'remove') sub.onRemove?.();
+      else if (action === 'slider') sub.onTransparency?.(value);
+    } catch (error) {
+      console.warn(`[Data] ${id} sublayer ${action} error:`, error);
+    }
   }
 
   _selectListItem(id, itemId, generation = this._generation) {

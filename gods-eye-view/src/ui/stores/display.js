@@ -63,9 +63,11 @@ export const useDisplayStore = defineStore('gev-display', () => {
   const assetExport = shallowRef(null);
   const swipe = shallowRef(null);
   const stacMonitor = shallowRef(null);
+  /** Register Map-Viewer 1, 2 … (app/mapViewers.js). */
+  const mapViewers = shallowRef(null);
   /** @param {string} slot @param {object|null} next */
   function publishGeo(slot, next) {
-    const target = { dsmDiff, profileTool, measure, assetExport, swipe, stacMonitor }[slot];
+    const target = { dsmDiff, profileTool, measure, assetExport, swipe, stacMonitor, mapViewers }[slot];
     if (target) target.value = next && markRaw(next);
   }
 
@@ -179,6 +181,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
     assetExport,
     swipe,
     stacMonitor,
+    mapViewers,
     publishGeo,
     coordinateEntry,
     publishCoordinateEntry,

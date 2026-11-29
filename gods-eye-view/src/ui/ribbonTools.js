@@ -5,6 +5,7 @@ import { useDisplayStore } from './stores/display.js';
 import { useGlobeActionsStore } from './stores/globeActions.js';
 import { useWorkspaceStore } from './stores/workspace.js';
 import { activateTool } from './toolExclusivity.js';
+import { revealToolPane } from './stores/toolPane.js';
 
 /**
  * @file Die Werkzeuge des Ribbons (Layout ArcGIS Pro) an einer Stelle: die
@@ -13,6 +14,14 @@ import { activateTool } from './toolExclusivity.js';
  * Ein neues Werkzeug wählt die anderen ab (toolExclusivity.js).
  * @module ui/ribbonTools
  */
+
+/**
+ * Werkzeuge mit Einstellungen im Bereich "Werkzeuge": Wählt man sie im
+ * Ribbon, öffnet sich das Pane und das Werkzeug klappt dort auf.
+ */
+export const PANE_TOOLS = Object.freeze(
+  new Set(['coordinate-entry', 'measure', 'swipe', 'stac-monitor', 'profile', 'dsm-diff', 'map-layout', 'draw']),
+);
 
 /** Reihenfolge der Gruppen wie im Ribbon. */
 export const TOOL_GROUPS = Object.freeze(['search', 'analysis', 'geoprocessing', 'create', 'data', 'share']);
@@ -28,13 +37,20 @@ export function useRibbonTools() {
   const workspace = useWorkspaceStore();
   const globe = useGlobeActionsStore();
   const { probe, dsmDiff, profileTool, measure, swipe, assetExport, coordinateEntry, mapLayout } = storeToRefs(display);
-  const { active } = storeToRefs(workspace);
+  const { active, tabs } = storeToRefs(workspace);
+  // Ein STAC-Monitor-Register ist vorne (STAC-Monitor 1, 2 …).
+  const stacActive = computed(() => tabs.value.find((tab) => tab.id === active.value)?.kind === 'stac-monitor');
   const context = { display, workspace };
   // Aktiv: der Knopf schaltet es aus; sonst die anderen abwählen und öffnen.
-  const toggle = (id, isOpen, openAction, closeAction = openAction, arg) =>
-    isOpen
-      ? display.act(closeAction, arg)
-      : activateTool(id, () => display.act(openAction, arg), context);
+  // Mit Einstellungen: das Pane "Werkzeuge" öffnet sich beim Wählen.
+  const toggle = (id, isOpen, openAction, closeAction = openAction, arg) => {
+    if (isOpen) {
+      display.act(closeAction, arg);
+      return;
+    }
+    activateTool(id, () => display.act(openAction, arg), context);
+    if (PANE_TOOLS.has(id)) revealToolPane(id);
+  };
 
   const search = computed(() => [
     {
@@ -90,9 +106,9 @@ export function useRibbonTools() {
       icon: 'monitoring',
       label: t('STAC-Monitor'),
       title: t('Monitor the STAC collection ch.swisstopo.spezialbefliegungen (PROD)'),
-      pressed: active.value === 'stac-monitor',
+      pressed: stacActive.value,
       // Aktiv: zurück zur Karte (openStacMonitor schaltet um).
-      run: () => toggle('stac-monitor', active.value === 'stac-monitor', 'openStacMonitor'),
+      run: () => toggle('stac-monitor', stacActive.value, 'openStacMonitor'),
     },
     {
       id: 'profile',

@@ -10,7 +10,7 @@ import { pointerOwner } from '../data/inputOwnership.js';
 import { pointerOwnerName } from '../data/pointerOwnerNames.js';
 import { assetsAlongLine, flightDate } from './assets.js';
 import { createRasterSampler } from './dsmDiff.js';
-import { showResultLine, startSketch } from './sketch.js';
+import { editLine, showResultLine, startSketch } from './sketch.js';
 import {
   TERRAIN_COLOR,
   densify,
@@ -32,8 +32,11 @@ import { createProfilePdf, overviewMap } from './profilePdf.js';
 /**
  * @file Werkzeug "Höhenprofil" (Ribbon ▸ Geoverarbeitung).
  *
- * Dialog: Name, Linie in der Karte zeichnen, Quellen wählen (Gelände
- * swissALTI3D und die DSM-Raster aller Jahre entlang der Linie). Das
+ * Bereich "Werkzeuge" (ProfilePanel.vue): Name, Linie in der Karte zeichnen
+ * und bearbeiten (Stützpunkte ziehen), Quellen wählen (Gelände swissALTI3D
+ * und die DSM-Raster aller Jahre entlang der Linie). Das Werkzeug bleibt nach
+ * dem Erstellen offen, für das nächste Profil; "Höhenlinie löschen" nimmt
+ * die Linien aus der Karte, die Liste darunter zeigt die Profile. Das
  * fertige Profil öffnet ein eigenes Register "Höhenprofil - NAME" neben
  * "Normal" und "Karte" (WorkspaceView.vue) mit Diagramm, Übersichtskarte
  * (LK25) neben den Kennzahlen, PDF
@@ -44,6 +47,8 @@ import { createProfilePdf, overviewMap } from './profilePdf.js';
 
 /** Bis 6 Oberflächen je eine Farbe, 7–12 dieselben Farben gestrichelt. */
 const MAX_DSM = 12;
+/** Entwurf (noch nicht gerechnet oder bearbeitet): hellblau statt orange. */
+const DRAFT_COLOR = '#4fc3f7';
 const safeName = (name) => (name || 'Profil').replace(/[^\w.-]+/g, '_');
 
 export function initProfileTool({
@@ -59,6 +64,9 @@ export function initProfileTool({
   let destroyed = false;
   let state = null;
   let sketch = null;
+  let edit = null;
+  /** Entfernt die angezeigte Entwurfslinie. */
+  let removeDraft = null;
   let controller = null;
   let counter = 0;
   const profiles = new Map();
@@ -81,6 +89,8 @@ export function initProfileTool({
       a: profile.points[0],
       b: profile.points.at(-1),
       sourceNote: profile.sourceNote,
+      // Linie in der Karte sichtbar (Bereich "Werkzeuge": Auge).
+      lineVisible: Boolean(profile.removeLine),
       exportStatus: profile.exportStatus || '',
       exportKind: profile.exportKind || 'info',
       busy: Boolean(profile.busy),
@@ -98,6 +108,10 @@ export function initProfileTool({
             terrain: state.terrain,
             length: state.points ? lineLength(state.points) : null,
             vertices: state.points?.length ?? 0,
+            editing: state.stage === 'editing',
+            drawing: state.stage === 'drawing',
+            // Entwurf: gezeichnet oder bearbeitet, aber noch nicht gerechnet.
+            draft: Boolean(state.points && state.fresh),
             choices: state.choices.map((choice) => ({
               id: choice.id,
               label: `${choice.date} · ${choice.groupLabel} · ${infos.get(choice.flightId)?.Area || choice.flightId}`,
@@ -121,15 +135,38 @@ export function initProfileTool({
     state.messageKind = kind;
   };
 
+  function hideDraft() {
+    removeDraft?.();
+    removeDraft = null;
+  }
+
+  /** Entwurfslinie zeigen, solange sie nicht gerechnet ist. */
+  function showDraft() {
+    hideDraft();
+    if (!state?.points || !state.fresh || state.stage === 'editing' || state.stage === 'drawing') return;
+    removeDraft = showResultLine(viewer, state.points, { color: DRAFT_COLOR, name: state.name });
+  }
+
+  /** Laufendes Zeichnen oder Bearbeiten beenden, ohne Folgen. */
+  function stopPointer() {
+    const running = sketch;
+    sketch = null;
+    running?.cancel();
+    const editing = edit;
+    edit = null;
+    editing?.cancel();
+  }
+
   function open() {
     if (state) {
       present();
       return;
     }
-    counter += 1;
     state = {
       stage: 'options',
-      name: `${t('Profile')} ${counter}`,
+      // Nummer des nächsten Profils (gezählt wird beim Erstellen).
+      name: `${t('Profile')} ${counter + 1}`,
+      fresh: false,
       terrain: true,
       points: null,
       choices: [],
@@ -153,8 +190,9 @@ export function initProfileTool({
     present();
   }
 
-  async function lineDrawn(points) {
+  async function lineDrawn(points, { keepSelection = false } = {}) {
     sketch = null;
+    edit = null;
     if (!state) return;
     if (points.some((point) => !point.swiss)) {
       state.stage = 'options';
@@ -163,7 +201,9 @@ export function initProfileTool({
       return;
     }
     state.points = points;
+    state.fresh = true;
     state.stage = 'ready';
+    showDraft();
     setMessage(t('Line: {length} m with {count} vertices. Choose the sources.', {
       length: formatNumber(Math.round(lineLength(points))),
       count: points.length,
@@ -187,8 +227,10 @@ export function initProfileTool({
       (left, right) => right.time - left.time || left.id.localeCompare(right.id),
     );
     setMessage(lineText);
-    // Vorauswahl: die drei jüngsten.
-    state.selected = new Set(state.choices.slice(0, 3).map((choice) => choice.id));
+    // Vorauswahl: die drei jüngsten; nach dem Bearbeiten die bisherige Wahl,
+    // soweit diese DSM die Linie noch schneiden.
+    const kept = keepSelection ? state.choices.filter((choice) => state.selected.has(choice.id)) : [];
+    state.selected = new Set((kept.length ? kept : state.choices.slice(0, 3)).map((choice) => choice.id));
     for (const choice of state.choices) {
       if (infos.has(choice.flightId)) continue;
       infos.set(choice.flightId, null);
@@ -201,8 +243,10 @@ export function initProfileTool({
   }
 
   function drawLine() {
+    if (!state) open();
     if (!state || state.stage === 'computing') return;
-    sketch?.cancel();
+    stopPointer();
+    hideDraft();
     sketch = startSketch({
       viewer,
       owner: 'profile',
@@ -212,6 +256,7 @@ export function initProfileTool({
         sketch = null;
         if (!state) return;
         state.stage = state.points ? 'ready' : 'options';
+        showDraft();
         setMessage(t('Drawing cancelled.'));
         present();
       },
@@ -232,7 +277,7 @@ export function initProfileTool({
   async function compute() {
     if (!state || state.stage !== 'ready') return;
     const points = state.points;
-    const name = state.name.trim() || `${t('Profile')} ${counter}`;
+    const name = state.name.trim() || `${t('Profile')} ${counter + 1}`;
     state.stage = 'computing';
     state.progress = 0;
     setMessage(t('Calculating the profile …'));
@@ -340,10 +385,18 @@ export function initProfileTool({
         title: `${t('Elevation profile')} - ${name}`,
         onClose: () => remove(id),
       });
-      state = null;
+      // Offen bleiben für das nächste Profil: dieselbe Linie (gerechnet) zum
+      // Bearbeiten, oder eine neue zeichnen.
+      counter += 1;
+      state.stage = 'ready';
+      state.fresh = false;
+      state.name = `${t('Profile')} ${counter + 1}`;
+      hideDraft();
+      setMessage(t('Profile "{name}" created. Edit the line, draw a new one or remove the lines from the map.', { name }), 'ok');
     } catch (error) {
       if (!state) return;
       state.stage = 'ready';
+      showDraft();
       setMessage(
         error?.name === 'AbortError'
           ? t('Cancelled.')
@@ -361,6 +414,91 @@ export function initProfileTool({
     if (!profile) return;
     profile.removeLine?.();
     profiles.delete(id);
+    present();
+  }
+
+  /** Linie bearbeiten: Stützpunkte ziehen; danach die Quellen neu prüfen. */
+  function startEdit() {
+    if (!state?.points || state.stage === 'computing') return;
+    stopPointer();
+    hideDraft();
+    const before = state.points;
+    edit = editLine({
+      viewer,
+      owner: 'profile',
+      points: before,
+      color: DRAFT_COLOR,
+      onChange: (points) => {
+        if (!state) return;
+        state.points = points;
+        present();
+      },
+      onDone: (points) => {
+        edit = null;
+        if (!state) return;
+        state.fresh = true;
+        void lineDrawn(points, { keepSelection: true });
+      },
+      onCancel: () => {
+        edit = null;
+        if (!state) return;
+        state.points = before;
+        state.stage = 'ready';
+        showDraft();
+        setMessage(t('Editing cancelled.'));
+        present();
+      },
+    });
+    if (!edit) {
+      toast(
+        t('{owner} is using the pointer — close it first.', {
+          owner: translateKnown(pointerOwnerName(pointerOwner())),
+        }),
+      );
+      return;
+    }
+    state.stage = 'editing';
+    setMessage(t('Drag a vertex to move it. Enter or "Finish editing" applies the change, Esc cancels.'));
+    present();
+  }
+
+  function finishEdit() {
+    edit?.finish();
+  }
+
+  /**
+   * "Höhenlinie löschen": die Linien aus der Karte nehmen (Entwurf und die
+   * Linien der Profile); die Register bleiben, die Linie eines Profils lässt
+   * sich in der Liste wieder einblenden. Danach eine neue Linie zeichnen.
+   */
+  function clearLines() {
+    stopPointer();
+    hideDraft();
+    for (const profile of profiles.values()) {
+      profile.removeLine?.();
+      profile.removeLine = null;
+    }
+    if (state && state.stage !== 'computing') {
+      state.points = null;
+      state.fresh = false;
+      state.choices = [];
+      state.selected = new Set();
+      state.stage = 'options';
+      setMessage(t('Lines removed from the map. Draw a new line for the next profile.'));
+    }
+    present();
+  }
+
+  /** Linie eines Profils in der Karte zeigen oder ausblenden. */
+  function toggleProfileLine(id) {
+    const profile = profiles.get(id);
+    if (!profile) return;
+    if (profile.removeLine) {
+      profile.removeLine();
+      profile.removeLine = null;
+    } else {
+      profile.removeLine = showResultLine(viewer, profile.points, { name: profile.name });
+    }
     present();
   }
 
@@ -435,8 +573,8 @@ export function initProfileTool({
   }
 
   function close() {
-    sketch?.cancel();
-    sketch = null;
+    stopPointer();
+    hideDraft();
     controller?.abort();
     state = null;
     present();
@@ -447,6 +585,12 @@ export function initProfileTool({
     closeProfileTool: close,
     setProfileTool: update,
     drawProfileLine: drawLine,
+    editProfileLine: startEdit,
+    finishProfileEdit: finishEdit,
+    clearProfileLines: clearLines,
+    toggleProfileLine,
+    showProfile: (id) => workspace.activate(id),
+    removeProfile: (id) => workspace.close(id),
     computeProfile: () => void compute(),
     cancelProfile: () => controller?.abort(),
     exportProfileCsv: exportCsv,

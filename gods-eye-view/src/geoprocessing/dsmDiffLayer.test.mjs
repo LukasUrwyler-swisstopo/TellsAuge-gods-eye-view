@@ -134,3 +134,59 @@ test('Kacheln: Zellen unter ±1 m bleiben durchsichtig, ab 1 m farbig', async ()
     document.createElement = original;
   }
 });
+
+test('Mehrere DSM-DIFF-Ergebnisse: je Name, Auge, Transparenz und Papierkorb', () => {
+  const added = [];
+  const collection = {
+    get length() {
+      return added.length;
+    },
+    get: (i) => added[i],
+    add: (layer) => added.push(layer),
+    contains: (layer) => added.includes(layer),
+    remove: (layer) => added.splice(added.indexOf(layer), 1),
+    isDestroyed: () => false,
+  };
+  const layer = createDsmDiffLayer({ host: () => ({ collection, kind: 'globe' }) });
+  layer.init({ scene: { requestRender() {} }, imageryLayers: collection });
+  const result = (date) => ({
+    grid: { originX: 2600000, originY: 1200100, width: 10, height: 10, res: 1, values: new Float32Array(100).fill(3) },
+    stats: { count: 100, area: 100, mean: 3, std: 0, min: 3, max: 3, volumeGain: 300, volumeLoss: 0, volumeNet: 300, p98: 3 },
+    a: { date, flightId: `kry-${date}`, href: 'a.tif' },
+    b: { date: '2020-08-01', flightId: 'kry-b', href: 'b.tif' },
+  });
+  let changes = 0;
+  layer.subscribe(() => (changes += 1));
+  const first = layer.addResult(result('2024-08-01'), { name: 'Aletsch 2024', opacity: 0.5 });
+  const second = layer.addResult(result('2025-08-01'), { name: 'Aletsch 2025' });
+  layer.enable();
+  assert.equal(added.length, 2, 'one imagery layer per result');
+  assert.equal(added[0].alpha, 0.5);
+  assert.deepEqual(layer.getResults().map((entry) => entry.name), ['Aletsch 2024', 'Aletsch 2025']);
+
+  // Contents Pane: Unterzeilen, das jüngste zuoberst, Transparenz in %.
+  const controls = layer.getRowControls();
+  assert.deepEqual(controls.sublayers.map((sub) => sub.name), ['Aletsch 2025', 'Aletsch 2024']);
+  assert.equal(controls.sublayers[1].slider.value, 50);
+  assert.equal(controls.legend.length, 17);
+  controls.sublayers[1].onTransparency(80);
+  assert.ok(Math.abs(added[0].alpha - 0.2) < 1e-9, 'transparency 80 % = opacity 0.2');
+  controls.sublayers[0].onToggle();
+  assert.equal(added.length, 1, 'hidden result leaves the globe');
+  assert.equal(layer.getResults()[1].visible, false);
+
+  // Parameter (Map-Viewer): je Ergebnis sichtbar und Deckkraft.
+  const params = layer.getParams();
+  assert.equal(params.results[second].visible, false);
+  layer.setParams({ results: { [second]: { visible: true, opacity: 0.9 } } });
+  assert.equal(added.length, 2);
+
+  // Papierkorb und Export je Ergebnis.
+  assert.equal(layer.getExports().length, 2);
+  assert.equal(layer.getExports()[0].file, 'Aletsch_2024.tif');
+  layer.removeResult(first);
+  assert.deepEqual(layer.getResults().map((entry) => entry.name), ['Aletsch 2025']);
+  assert.equal(added.length, 1);
+  assert.ok(changes >= 5, 'the tool hears every change');
+  layer.destroy();
+});
