@@ -21,7 +21,7 @@ Abbildung 1: "Silvretta" DOPmosaik RGBN 8BIT, STAC-Asset (COGTIFF)
 Abbildung 2: Höhenprofil bei "Silvretta" 2026 & 2016 (sowie swissALTI3D)
 
 
----
+
 
 ## Inhalt
 
