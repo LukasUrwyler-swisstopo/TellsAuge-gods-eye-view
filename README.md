@@ -14,6 +14,7 @@ STAC-Katalog, im Browser, lokal unter Windows.**
 <img width="2542" height="1267" alt="image" src="https://github.com/user-attachments/assets/606613bc-8043-481f-9dc8-70fde0ecf0a1" />
 Abbildung 1: "Silvretta" DOPmosaik RGBN 8BIT, STAC-Asset (COGTIFF)
 
+---
 
 <img width="2536" height="1264" alt="image" src="https://github.com/user-attachments/assets/7ee09229-636f-45d6-ad83-ffefe1f14b97" />
 Abbildung 2: Höhenprofil bei "Silvretta" 2026 & 2016 (sowie swissALTI3D)
