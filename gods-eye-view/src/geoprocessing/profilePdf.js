@@ -63,6 +63,33 @@ export function wmsMapUrl(bbox, width, height, layer = PROFILE_MAP_LAYER) {
 const metresText = (value) =>
   value >= 1000 ? `${formatNumber(value / 1000)} km` : `${formatNumber(value)} m`;
 
+/** Übersichtskarte im Register: Landeskarte 1:25 000 in fester Darstellung. */
+export const PROFILE_OVERVIEW_LAYER = 'ch.swisstopo.pixelkarte-farbe-pk25.noscale';
+const round1 = (value) => Math.round(value * 10) / 10;
+
+/**
+ * Kleine Übersichtskarte neben der Tabelle: WMS-Bild der LK25 (`scale`-fache
+ * Pixeldichte für scharfe Darstellung) und die Linie in Bildpunkten der
+ * Anzeigegrösse `width` × `height`, damit ein SVG sie darüber zeichnet.
+ * Rand 25 % für etwas Umgebung, mindestens 500 m.
+ */
+export function overviewMap(points, { width = 320, height = 240, scale = 2, layer = PROFILE_OVERVIEW_LAYER } = {}) {
+  const bbox = mapExtent(points, width / height, { pad: 0.25, minSize: 500 });
+  const [e0, n0, e1, n1] = bbox;
+  const line = points.map((p) => [round1(((p.east - e0) / (e1 - e0)) * width), round1(((n1 - p.north) / (n1 - n0)) * height)]);
+  const metresPerPx = (e1 - e0) / width;
+  const scaleMetres = niceScaleLength(metresPerPx * width * 0.3);
+  return {
+    src: wmsMapUrl(bbox, width * scale, height * scale, layer),
+    width,
+    height,
+    line: line.map(([x, y]) => `${x},${y}`).join(' '),
+    a: line[0],
+    b: line.at(-1),
+    scaleBar: { px: round1(scaleMetres / metresPerPx), label: metresText(scaleMetres) },
+  };
+}
+
 /** Linie, Endpunkte, Massstab, Nordpfeil und Quelle auf das Kartenbild zeichnen. */
 export function drawMapOverlay(ctx, profile, bbox, width, height) {
   const [e0, n0, e1, n1] = bbox;

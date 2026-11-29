@@ -426,13 +426,103 @@
   height: auto;
   max-height: 60vh;
 }
+/* Übersichtskarte (LK25) links, Kennwerte rechts; passt die Tabelle nicht
+   einmal zusammengestaucht daneben (min-content), rutscht sie unter die
+   Karte, damit keine Werte abgeschnitten werden. */
+.gev-profile-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 16px;
+}
+.gev-profile-map {
+  position: relative;
+  flex: 0 0 auto;
+  width: min(320px, 100%);
+  margin: 0 0 18px; /* Platz für die Bildunterschrift */
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: #f2f2ee;
+}
+.gev-profile-map :is(img, svg) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.gev-profile-map svg {
+  overflow: hidden;
+  pointer-events: none;
+}
+.gev-profile-map polyline,
+.gev-profile-map-scale path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.gev-profile-map polyline.is-halo {
+  stroke: rgba(255, 255, 255, 0.9);
+  stroke-width: 5;
+}
+.gev-profile-map polyline.is-line {
+  stroke: #ff8a1e;
+  stroke-width: 2.6;
+}
+.gev-profile-map-end circle {
+  fill: #ff8a1e;
+  stroke: #fff;
+  stroke-width: 1.5;
+}
+.gev-profile-map text {
+  fill: #1f1f1f;
+  stroke: #fff;
+  stroke-width: 3;
+  paint-order: stroke;
+  font-size: 11px;
+}
+.gev-profile-map-end text {
+  font-weight: 700;
+}
+.gev-profile-map-scale path {
+  stroke: #1f1f1f;
+  stroke-width: 1.5;
+}
+.gev-profile-map-scale path.is-halo {
+  stroke: #fff;
+  stroke-width: 4;
+}
+.gev-profile-map-error {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 10px;
+  color: #606060;
+  font-size: 12px;
+}
+.gev-profile-map figcaption {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 3px;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.gev-profile-table-wrap {
+  flex: 1 1 520px;
+  min-width: min-content;
+}
+/* Kompakt: kleinere Schrift und Abstände; Köpfe und Quellen dürfen
+   umbrechen, die Werte nie. */
 .gev-profile-table {
   width: 100%;
   border-collapse: collapse;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .gev-profile-table :is(th, td) {
-  padding: 5px 8px;
+  padding: 3px 6px;
   border-bottom: 1px solid var(--agp-line, #474747);
   text-align: end;
   white-space: nowrap;
@@ -440,17 +530,23 @@
 .gev-profile-table thead th {
   color: var(--agp-text-dim, #a8a8a8);
   font-weight: 600;
+  white-space: normal;
+  vertical-align: bottom;
 }
 .gev-profile-table :is(thead th:first-child, tbody th) {
   text-align: start;
   font-weight: 400;
 }
+.gev-profile-table tbody th {
+  min-width: 12em;
+  white-space: normal;
+}
 /* Strich wie die Kurve (gestrichelt ab der 7. Oberfläche). */
 .gev-profile-swatch {
   display: inline-block;
-  width: 18px;
+  width: 16px;
   height: 3px;
-  margin-inline-end: 8px;
+  margin-inline-end: 6px;
   border-radius: 1px;
   vertical-align: middle;
 }

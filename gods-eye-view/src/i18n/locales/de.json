@@ -3700,6 +3700,8 @@
   "National map © swisstopo · CH1903+ / LV95 (EPSG:2056)": "Landeskarte © swisstopo · CH1903+ / LV95 (EPSG:2056)",
   "Adds a map section (national map, LV95) with the profile line next to the chart.": "Fügt dem PDF neben der Grafik einen Kartenausschnitt (Landeskarte, LV95) mit der Profillinie bei.",
   "Map with profile line": "Kartenausschnitt mit Profillinie",
+  "Overview map with the profile line": "Übersichtskarte mit der Profillinie",
+  "National map 1:25,000 © swisstopo": "Landeskarte 1:25 000 © swisstopo",
   "Creates the PDF (A4 landscape) directly, without the print dialog": "Erstellt das PDF (A4 quer) direkt, ohne Druckdialog",
   "Create": "Create",
   "stac|Area": "Area",

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { approximateWidth, createPdfDocument, winAnsiBytes } from '../export/pdfWriter.js';
-import { createProfilePdf, drawMapOverlay, mapExtent, niceScaleLength, wmsMapUrl } from './profilePdf.js';
+import { createProfilePdf, drawMapOverlay, mapExtent, niceScaleLength, overviewMap, wmsMapUrl } from './profilePdf.js';
 import { seriesStatistics } from './profile.js';
 import { formatNumber, setLocale } from '../i18n/index.js';
 
@@ -71,6 +71,34 @@ test('Kartenausschnitt: Seitenverhältnis, Rand und Mindestgrösse', () => {
   assert.equal(url.searchParams.get('BBOX'), '2600000.00,1199000.00,2601000.00,1200000.00');
   assert.equal(url.searchParams.get('WIDTH'), '522');
   assert.equal(url.searchParams.get('LAYERS'), 'ch.swisstopo.pixelkarte-farbe');
+});
+
+test('Übersichtskarte im Register: LK25, Linie in Anzeigepixeln, Massstab', () => {
+  const points = [
+    { east: 2600000, north: 1200000 },
+    { east: 2601000, north: 1200000 },
+    { east: 2601000, north: 1200500 },
+  ];
+  const map = overviewMap(points, { width: 320, height: 240, scale: 2 });
+  const url = new URL(map.src);
+  assert.equal(url.searchParams.get('LAYERS'), 'ch.swisstopo.pixelkarte-farbe-pk25.noscale');
+  assert.equal(url.searchParams.get('CRS'), 'EPSG:2056');
+  assert.equal(url.searchParams.get('WIDTH'), '640');
+  assert.equal(url.searchParams.get('HEIGHT'), '480');
+  // Linie mittig: 1000 m × 500 m + 25 % Rand → 1500 m × 1125 m (4:3),
+  // E 2'599'750–2'601'250, N 1'199'687.5–1'200'812.5.
+  const bbox = url.searchParams.get('BBOX').split(',').map(Number);
+  assert.deepEqual(bbox, [2599750, 1199687.5, 2601250, 1200812.5]);
+  const line = map.line.split(' ').map((pair) => pair.split(',').map(Number));
+  assert.equal(line.length, 3);
+  assert.deepEqual(map.a, line[0]);
+  assert.deepEqual(map.b, line[2]);
+  assert.deepEqual(line[0], [53.3, 173.3]);
+  assert.deepEqual(line[1], [266.7, 173.3]);
+  for (const [x, y] of line) assert.ok(x > 0 && x < 320 && y > 0 && y < 240);
+  // 1500 m auf 320 px: 30 % = 450 m → Balken 200 m.
+  assert.equal(map.scaleBar.label, '200 m');
+  assert.equal(map.scaleBar.px, 42.7);
 });
 
 function sampleProfile() {

@@ -27,7 +27,7 @@ import {
   tableHeads,
   vertexDistances,
 } from './profile.js';
-import { createProfilePdf } from './profilePdf.js';
+import { createProfilePdf, overviewMap } from './profilePdf.js';
 
 /**
  * @file Werkzeug "Höhenprofil" (Ribbon ▸ Geoverarbeitung).
@@ -35,7 +35,8 @@ import { createProfilePdf } from './profilePdf.js';
  * Dialog: Name, Linie in der Karte zeichnen, Quellen wählen (Gelände
  * swissALTI3D und die DSM-Raster aller Jahre entlang der Linie). Das
  * fertige Profil öffnet ein eigenes Register "Höhenprofil - NAME" neben
- * "Normal" und "Karte" (WorkspaceView.vue) mit Diagramm, Kennzahlen, PDF
+ * "Normal" und "Karte" (WorkspaceView.vue) mit Diagramm, Übersichtskarte
+ * (LK25) neben den Kennzahlen, PDF
  * (direkt erzeugt, optional mit Kartenausschnitt; profilePdf.js) und CSV; die Linie bleibt mit A und B auf der Karte, bis
  * das Register geschlossen wird.
  * @module geoprocessing/profileTool
@@ -64,12 +65,13 @@ export function initProfileTool({
   const infos = new Map();
 
   function presentProfile(profile) {
-    // Grafik und Tabelle einmal je Profil (und Sprache) erzeugen, nicht bei
-    // jedem Fortschritts-Update des Dialogs.
+    // Grafik, Tabelle und Übersichtskarte (LK25) einmal je Profil (und
+    // Sprache) erzeugen, nicht bei jedem Fortschritts-Update des Dialogs.
     profile.view ||= {
       svg: profileSvg(profile, { dark: true, width: 1200, height: 520 }),
       heads: tableHeads(profile),
       rows: profileTableRows(profile),
+      overview: overviewMap(profile.points),
     };
     return {
       id: profile.id,
