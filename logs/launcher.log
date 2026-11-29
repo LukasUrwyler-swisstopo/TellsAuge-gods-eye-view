@@ -1,0 +1,230 @@
+19:36:01 [INFO] Installiere portables Node.js 24.22.2 nach C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime
+19:36:01 [INFO] Download https://nodejs.org/dist/v24.22.2/node-v24.22.2-win-x64.zip
+19:36:04 [INFO] Download https://nodejs.org/dist/v24.22.2/SHASUMS256.txt
+19:36:04 [INFO] SHA-256 OK
+19:36:37 [INFO] Installiere portables Node.js 24.22.2 nach C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime
+19:36:37 [INFO] Download https://nodejs.org/dist/v24.22.2/node-v24.22.2-win-x64.zip
+19:36:39 [INFO] Download https://nodejs.org/dist/v24.22.2/SHASUMS256.txt
+19:36:40 [INFO] SHA-256 OK
+19:36:41 [INFO] Node.js 24.22.2 bereit
+19:36:41 [INFO] Installiere Abhängigkeiten (npm ci) – das dauert beim ersten Mal einige Minuten …
+19:36:41 [INFO] > C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime\node-v24.22.2-win-x64\node.exe C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime\node-v24.22.2-win-x64\node_modules\npm\bin\npm-cli.js ci
+19:37:04 [INFO] > C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime\node-v24.22.2-win-x64\node.exe scripts/setup-doctor.mjs
+19:37:21 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+19:37:23 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+19:37:52 [INFO] Port 4173 belegt – versuche nächsten
+19:37:52 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+19:37:53 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+19:44:06 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+19:44:07 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+23:36:31 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+23:36:34 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+00:15:53 [INFO] Port 4173 belegt – versuche nächsten
+00:15:53 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+00:15:54 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+00:21:24 [INFO] Port 4173 belegt – versuche nächsten
+00:21:24 [INFO] Port 4174 belegt – versuche nächsten
+00:21:24 [INFO] Starte God's Eye View auf http://127.0.0.1:4175/
+00:21:25 [INFO] Bereit: http://127.0.0.1:4175/  (Beenden mit Ctrl+C)
+00:22:53 [INFO] Port 4173 belegt – versuche nächsten
+00:22:53 [INFO] Port 4174 belegt – versuche nächsten
+00:22:53 [INFO] Starte God's Eye View auf http://127.0.0.1:4175/
+00:22:55 [INFO] Bereit: http://127.0.0.1:4175/  (Beenden mit Ctrl+C)
+01:10:33 [INFO] Port 4173 belegt – versuche nächsten
+01:10:33 [INFO] Port 4174 belegt – versuche nächsten
+01:10:33 [INFO] Starte God's Eye View auf http://127.0.0.1:4175/
+01:10:34 [INFO] Bereit: http://127.0.0.1:4175/  (Beenden mit Ctrl+C)
+07:37:41 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+07:37:44 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+08:41:25 [INFO] Port 4173 belegt – versuche nächsten
+08:41:25 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+08:41:27 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+15:28:44 [INFO] Port 4173 belegt – versuche nächsten
+15:28:44 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+15:28:45 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+15:39:40 [INFO] Port 4173 belegt – versuche nächsten
+15:39:40 [INFO] Port 4174 belegt – versuche nächsten
+15:39:40 [INFO] Starte God's Eye View auf http://127.0.0.1:4175/
+15:39:41 [INFO] Bereit: http://127.0.0.1:4175/  (Beenden mit Ctrl+C)
+17:52:31 [INFO] Starte God's Eye View auf http://127.0.0.1:4190/
+17:52:32 [INFO] Bereit: http://127.0.0.1:4190/  (Beenden mit Ctrl+C)
+18:55:19 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+18:55:20 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+19:19:04 [INFO] Port 4173 belegt – versuche nächsten
+19:19:04 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+19:19:05 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+21:44:47 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+21:44:49 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+21:46:15 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+21:46:16 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+21:49:00 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+21:49:01 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+23:04:33 [INFO] Starte God's Eye View auf http://127.0.0.1:4190/
+23:04:35 [INFO] Bereit: http://127.0.0.1:4190/  (Beenden mit Ctrl+C)
+23:17:10 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+23:17:11 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+23:28:21 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+23:28:22 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+23:44:17 [INFO] Starte God's Eye View auf http://127.0.0.1:4190/
+23:44:19 [INFO] Bereit: http://127.0.0.1:4190/  (Beenden mit Ctrl+C)
+23:58:48 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+23:58:50 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+23:59:34 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+23:59:36 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+08:03:31 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+08:03:32 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+08:04:29 [INFO] Port 4173 belegt – versuche nächsten
+08:04:29 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+08:04:30 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+08:09:41 [INFO] Starte God's Eye View auf http://127.0.0.1:4190/
+08:09:43 [INFO] Bereit: http://127.0.0.1:4190/  (Beenden mit Ctrl+C)
+08:41:04 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+08:41:06 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+09:09:28 [INFO] Starte God's Eye View auf http://127.0.0.1:4190/
+09:09:30 [INFO] Bereit: http://127.0.0.1:4190/  (Beenden mit Ctrl+C)
+12:10:22 [INFO] Port 4173 belegt – versuche nächsten
+12:10:22 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+12:10:24 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+21:35:46 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+21:35:48 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+10:22:25 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+10:22:26 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+15:37:58 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+15:38:01 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+11:49:24 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+11:49:26 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+13:16:40 [INFO] Port 4173 belegt – versuche nächsten
+13:16:40 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+13:16:41 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+13:55:39 [INFO] Port 4173 belegt – versuche nächsten
+13:55:39 [INFO] Port 4174 belegt – versuche nächsten
+13:55:39 [INFO] Starte God's Eye View auf http://127.0.0.1:4175/
+13:55:40 [INFO] Bereit: http://127.0.0.1:4175/  (Beenden mit Ctrl+C)
+14:28:26 [INFO] Port 4173 belegt – versuche nächsten
+14:28:26 [INFO] Port 4174 belegt – versuche nächsten
+14:28:26 [INFO] Port 4175 belegt – versuche nächsten
+14:28:26 [INFO] Starte God's Eye View auf http://127.0.0.1:4176/
+14:28:27 [INFO] Bereit: http://127.0.0.1:4176/  (Beenden mit Ctrl+C)
+14:50:02 [INFO] Port 4173 belegt – versuche nächsten
+14:50:02 [INFO] Port 4174 belegt – versuche nächsten
+14:50:02 [INFO] Port 4175 belegt – versuche nächsten
+14:50:02 [INFO] Port 4176 belegt – versuche nächsten
+14:50:02 [INFO] Starte God's Eye View auf http://127.0.0.1:4177/
+14:50:04 [INFO] Bereit: http://127.0.0.1:4177/  (Beenden mit Ctrl+C)
+15:28:57 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+15:28:58 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+18:51:39 [INFO] STAC-Brücke auf http://127.0.0.1:4290 (nur lokal)
+18:51:39 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+18:51:41 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+19:26:58 [INFO] Beende Server (PID 24492) …
+19:50:41 [INFO] STAC-Brücke auf http://127.0.0.1:4290 (nur lokal)
+19:50:41 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+19:50:42 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+20:20:23 [INFO] Port 4173 belegt – versuche nächsten
+20:20:23 [INFO] Port 4290 belegt – versuche nächsten
+20:20:23 [INFO] STAC-Brücke auf http://127.0.0.1:4291 (nur lokal)
+20:20:23 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+20:20:24 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+20:20:29 [INFO] Beende Server (PID 26484) …
+20:21:24 [INFO] Port 4173 belegt – versuche nächsten
+20:21:24 [INFO] Port 4290 belegt – versuche nächsten
+20:21:24 [INFO] STAC-Brücke auf http://127.0.0.1:4291 (nur lokal)
+20:21:24 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+20:21:25 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+21:20:44 [INFO] Port 4173 belegt – versuche nächsten
+21:20:44 [INFO] Port 4174 belegt – versuche nächsten
+21:20:44 [INFO] Port 4290 belegt – versuche nächsten
+21:20:44 [INFO] Port 4291 belegt – versuche nächsten
+21:20:44 [INFO] STAC-Brücke auf http://127.0.0.1:4292 (nur lokal)
+21:20:44 [INFO] Starte God's Eye View auf http://127.0.0.1:4175/
+21:20:46 [INFO] Bereit: http://127.0.0.1:4175/  (Beenden mit Ctrl+C)
+22:05:58 [INFO] Port 4173 belegt – versuche nächsten
+22:05:58 [INFO] Port 4174 belegt – versuche nächsten
+22:05:58 [INFO] Port 4175 belegt – versuche nächsten
+22:05:58 [INFO] Port 4290 belegt – versuche nächsten
+22:05:58 [INFO] Port 4291 belegt – versuche nächsten
+22:05:58 [INFO] Port 4292 belegt – versuche nächsten
+22:05:58 [INFO] STAC-Brücke auf http://127.0.0.1:4293 (nur lokal)
+22:05:58 [INFO] Starte God's Eye View auf http://127.0.0.1:4176/
+22:05:59 [INFO] Bereit: http://127.0.0.1:4176/  (Beenden mit Ctrl+C)
+22:13:31 [INFO] Port 4173 belegt – versuche nächsten
+22:13:31 [INFO] Port 4174 belegt – versuche nächsten
+22:13:31 [INFO] Port 4175 belegt – versuche nächsten
+22:13:31 [INFO] Port 4176 belegt – versuche nächsten
+22:13:31 [INFO] Port 4290 belegt – versuche nächsten
+22:13:31 [INFO] Port 4291 belegt – versuche nächsten
+22:13:31 [INFO] Port 4292 belegt – versuche nächsten
+22:13:31 [INFO] Port 4293 belegt – versuche nächsten
+22:13:31 [INFO] STAC-Brücke auf http://127.0.0.1:4294 (nur lokal)
+22:13:31 [INFO] Starte God's Eye View auf http://127.0.0.1:4177/
+22:13:32 [INFO] Bereit: http://127.0.0.1:4177/  (Beenden mit Ctrl+C)
+22:22:00 [INFO] Port 4173 belegt – versuche nächsten
+22:22:00 [INFO] Port 4174 belegt – versuche nächsten
+22:22:00 [INFO] Port 4175 belegt – versuche nächsten
+22:22:00 [INFO] Port 4176 belegt – versuche nächsten
+22:22:00 [INFO] Port 4177 belegt – versuche nächsten
+22:22:00 [INFO] Port 4290 belegt – versuche nächsten
+22:22:00 [INFO] Port 4291 belegt – versuche nächsten
+22:22:00 [INFO] Port 4292 belegt – versuche nächsten
+22:22:00 [INFO] Port 4293 belegt – versuche nächsten
+22:22:00 [INFO] Port 4294 belegt – versuche nächsten
+22:22:00 [INFO] STAC-Brücke auf http://127.0.0.1:4295 (nur lokal)
+22:22:00 [INFO] Starte God's Eye View auf http://127.0.0.1:4178/
+22:22:02 [INFO] Bereit: http://127.0.0.1:4178/  (Beenden mit Ctrl+C)
+22:26:57 [INFO] Beende Server (PID 30812) …
+22:26:58 [INFO] Beende Server (PID 23544) …
+22:36:03 [INFO] Beende Server (PID 34436) …
+22:43:53 [INFO] Port 4173 belegt – versuche nächsten
+22:43:53 [INFO] Port 4290 belegt – versuche nächsten
+22:43:53 [INFO] STAC-Brücke auf http://127.0.0.1:4291 (nur lokal)
+22:43:53 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+22:43:55 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+23:30:14 [INFO] Beende Server (PID 23688) …
+23:30:15 [INFO] Beende Server (PID 30016) …
+23:30:16 [INFO] Beende Server (PID 32144) …
+23:30:18 [INFO] Beende Server (PID 11220) …
+09:29:35 [INFO] STAC-Brücke auf http://127.0.0.1:4290 (nur lokal)
+09:29:35 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+09:29:37 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+16:50:42 [INFO] STAC-Brücke auf http://127.0.0.1:4290 (nur lokal)
+16:50:42 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+16:50:43 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+18:39:22 [INFO] Port 4173 belegt – versuche nächsten
+18:39:22 [INFO] Port 4290 belegt – versuche nächsten
+18:39:22 [INFO] STAC-Brücke auf http://127.0.0.1:4291 (nur lokal)
+18:39:22 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+18:39:23 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+19:23:35 [INFO] Port 4173 belegt – versuche nächsten
+19:23:35 [INFO] Port 4174 belegt – versuche nächsten
+19:23:35 [INFO] Port 4290 belegt – versuche nächsten
+19:23:35 [INFO] Port 4291 belegt – versuche nächsten
+19:23:35 [INFO] STAC-Brücke auf http://127.0.0.1:4292 (nur lokal)
+19:23:35 [INFO] Starte God's Eye View auf http://127.0.0.1:4175/
+19:23:37 [INFO] Bereit: http://127.0.0.1:4175/  (Beenden mit Ctrl+C)
+19:38:26 [INFO] Beende Server (PID 6284) …
+19:38:27 [INFO] Beende Server (PID 17436) …
+19:38:29 [INFO] Beende Server (PID 27440) …
+23:52:15 [INFO] STAC-Brücke auf http://127.0.0.1:4290 (nur lokal)
+23:52:15 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+23:52:17 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+23:52:58 [INFO] Beende Server (PID 4852) …
+23:53:00 [INFO] STAC-Brücke auf http://127.0.0.1:4290 (nur lokal)
+23:53:00 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+23:53:02 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+08:52:00 [INFO] STAC-Brücke auf http://127.0.0.1:4290 (nur lokal)
+08:52:00 [INFO] Starte God's Eye View auf http://127.0.0.1:4173/
+08:52:01 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+09:24:22 [INFO] Port 4173 belegt – versuche nächsten
+09:24:22 [INFO] Port 4290 belegt – versuche nächsten
+09:24:22 [INFO] STAC-Brücke auf http://127.0.0.1:4291 (nur lokal)
+09:24:22 [INFO] Starte God's Eye View auf http://127.0.0.1:4174/
+09:24:23 [INFO] Bereit: http://127.0.0.1:4174/  (Beenden mit Ctrl+C)
+10:16:02 [INFO] Beende Server (PID 7264) …
+10:16:02 [INFO] Beende Server (PID 3568) …
+10:16:12 [INFO] STAC-Brücke auf http://127.0.0.1:4290 (nur lokal)
+10:16:12 [INFO] Starte Tell's Auge auf http://127.0.0.1:4173/
+10:16:14 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)
+10:16:42 [INFO] Beende Server (PID 8376) …
+10:23:05 [INFO] STAC-Brücke auf http://127.0.0.1:4290 (nur lokal)
+10:23:05 [INFO] Starte Tell's Auge auf http://127.0.0.1:4173/
+10:23:06 [INFO] Bereit: http://127.0.0.1:4173/  (Beenden mit Ctrl+C)

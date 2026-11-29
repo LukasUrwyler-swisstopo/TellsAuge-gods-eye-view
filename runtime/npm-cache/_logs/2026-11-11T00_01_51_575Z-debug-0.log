@@ -1,0 +1,97 @@
+0 verbose cli C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime\node-v24.22.2-win-x64\node.exe C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime\node-v24.22.2-win-x64\node_modules\npm\bin\npm-cli.js
+1 info using npm@11.19.1
+2 info using node@v24.22.2
+3 silly config load:file:C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime\node-v24.22.2-win-x64\node_modules\npm\npmrc
+4 silly config load:file:C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\gods-eye-view\.npmrc
+5 silly config load:file:C:\Users\Lukas Urwyler\.npmrc
+6 silly config load:file:C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime\node-v24.22.2-win-x64\etc\npmrc
+7 verbose title npm install copc@0.0.9 laz-perf@0.0.7
+8 verbose argv "install" "--save-exact" "copc@0.0.9" "laz-perf@0.0.7"
+9 verbose logfile logs-max:10 dir:C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime\npm-cache\_logs\2026-11-11T00_01_51_575Z-
+10 verbose logfile C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\runtime\npm-cache\_logs\2026-11-11T00_01_51_575Z-debug-0.log
+11 silly logfile done cleaning log files
+12 silly packumentCache heap:4496293888 maxSize:1124073472 maxEntrySize:562036736
+13 verbose shrinkwrap failed to load node_modules/.package-lock.json out of date, updated: node_modules
+14 silly idealTree buildDeps
+15 silly fetch manifest copc@0.0.9
+16 silly packumentCache full:https://registry.npmjs.org/copc cache-miss
+17 http cache https://registry.npmjs.org/copc 8ms (cache hit)
+18 silly packumentCache full:https://registry.npmjs.org/copc set size:30726 disposed:false
+19 silly fetch manifest laz-perf@0.0.7
+20 silly packumentCache full:https://registry.npmjs.org/laz-perf cache-miss
+21 http cache https://registry.npmjs.org/laz-perf 45ms (cache hit)
+22 silly packumentCache full:https://registry.npmjs.org/laz-perf set size:12988 disposed:false
+23 silly placeDep ROOT copc@0.0.9 OK for: gods-eye-view@0.3.0 want: 0.0.9
+24 silly placeDep ROOT laz-perf@0.0.7 OK for: gods-eye-view@0.3.0 want: 0.0.7
+25 silly fetch manifest cross-fetch@^4.1.0
+26 silly packumentCache full:https://registry.npmjs.org/cross-fetch cache-miss
+27 silly fetch manifest laz-perf@^0.0.7
+28 silly packumentCache full:https://registry.npmjs.org/laz-perf cache-hit
+29 http fetch GET 200 https://registry.npmjs.org/cross-fetch 165ms (cache miss)
+30 silly packumentCache full:https://registry.npmjs.org/cross-fetch set size:undefined disposed:false
+31 silly placeDep ROOT cross-fetch@4.1.0 OK for: copc@0.0.9 want: ^4.1.0
+32 silly fetch manifest node-fetch@^2.7.0
+33 silly packumentCache full:https://registry.npmjs.org/node-fetch cache-miss
+34 http fetch GET 200 https://registry.npmjs.org/node-fetch 102ms (cache miss)
+35 silly packumentCache full:https://registry.npmjs.org/node-fetch set size:undefined disposed:false
+36 silly fetch manifest encoding@^0.1.0
+37 silly packumentCache full:https://registry.npmjs.org/encoding cache-miss
+38 http fetch GET 200 https://registry.npmjs.org/encoding 45ms (cache miss)
+39 silly packumentCache full:https://registry.npmjs.org/encoding set size:undefined disposed:false
+40 silly placeDep ROOT node-fetch@2.7.0 OK for: cross-fetch@4.1.0 want: ^2.7.0
+41 silly fetch manifest whatwg-url@^5.0.0
+42 silly packumentCache full:https://registry.npmjs.org/whatwg-url cache-miss
+43 http fetch GET 200 https://registry.npmjs.org/whatwg-url 60ms (cache miss)
+44 silly packumentCache full:https://registry.npmjs.org/whatwg-url set size:undefined disposed:false
+45 silly placeDep ROOT whatwg-url@5.0.0 OK for: node-fetch@2.7.0 want: ^5.0.0
+46 silly fetch manifest tr46@~0.0.3
+47 silly packumentCache full:https://registry.npmjs.org/tr46 cache-miss
+48 silly fetch manifest webidl-conversions@^3.0.0
+49 silly packumentCache full:https://registry.npmjs.org/webidl-conversions cache-miss
+50 http fetch GET 200 https://registry.npmjs.org/tr46 48ms (cache miss)
+51 silly packumentCache full:https://registry.npmjs.org/tr46 set size:undefined disposed:false
+52 http fetch GET 200 https://registry.npmjs.org/webidl-conversions 138ms (cache miss)
+53 silly packumentCache full:https://registry.npmjs.org/webidl-conversions set size:undefined disposed:false
+54 silly placeDep ROOT tr46@0.0.3 OK for: whatwg-url@5.0.0 want: ~0.0.3
+55 silly placeDep ROOT webidl-conversions@3.0.1 OK for: whatwg-url@5.0.0 want: ^3.0.0
+56 silly reify moves {}
+57 http cache webidl-conversions@https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-3.0.1.tgz 0ms (cache hit)
+58 http cache tr46@https://registry.npmjs.org/tr46/-/tr46-0.0.3.tgz 0ms (cache hit)
+59 http cache whatwg-url@https://registry.npmjs.org/whatwg-url/-/whatwg-url-5.0.0.tgz 0ms (cache hit)
+60 http cache cross-fetch@https://registry.npmjs.org/cross-fetch/-/cross-fetch-4.1.0.tgz 0ms (cache hit)
+61 silly tarball no local data for webidl-conversions@https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-3.0.1.tgz. Extracting by manifest.
+62 silly tarball no local data for tr46@https://registry.npmjs.org/tr46/-/tr46-0.0.3.tgz. Extracting by manifest.
+63 silly tarball no local data for whatwg-url@https://registry.npmjs.org/whatwg-url/-/whatwg-url-5.0.0.tgz. Extracting by manifest.
+64 http cache node-fetch@https://registry.npmjs.org/node-fetch/-/node-fetch-2.7.0.tgz 0ms (cache hit)
+65 http cache laz-perf@https://registry.npmjs.org/laz-perf/-/laz-perf-0.0.7.tgz 0ms (cache hit)
+66 silly tarball no local data for cross-fetch@https://registry.npmjs.org/cross-fetch/-/cross-fetch-4.1.0.tgz. Extracting by manifest.
+67 http cache copc@https://registry.npmjs.org/copc/-/copc-0.0.9.tgz 0ms (cache hit)
+68 silly tarball no local data for node-fetch@https://registry.npmjs.org/node-fetch/-/node-fetch-2.7.0.tgz. Extracting by manifest.
+69 silly tarball no local data for laz-perf@https://registry.npmjs.org/laz-perf/-/laz-perf-0.0.7.tgz. Extracting by manifest.
+70 silly tarball no local data for copc@https://registry.npmjs.org/copc/-/copc-0.0.9.tgz. Extracting by manifest.
+71 http fetch GET 200 https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-3.0.1.tgz 60ms (cache miss)
+72 http fetch GET 200 https://registry.npmjs.org/tr46/-/tr46-0.0.3.tgz 74ms (cache miss)
+73 http fetch GET 200 https://registry.npmjs.org/whatwg-url/-/whatwg-url-5.0.0.tgz 153ms (cache miss)
+74 http fetch GET 200 https://registry.npmjs.org/cross-fetch/-/cross-fetch-4.1.0.tgz 176ms (cache miss)
+75 http fetch GET 200 https://registry.npmjs.org/node-fetch/-/node-fetch-2.7.0.tgz 179ms (cache miss)
+76 http fetch GET 200 https://registry.npmjs.org/laz-perf/-/laz-perf-0.0.7.tgz 270ms (cache miss)
+77 http fetch GET 200 https://registry.npmjs.org/copc/-/copc-0.0.9.tgz 273ms (cache miss)
+78 silly ADD node_modules/webidl-conversions
+79 silly ADD node_modules/tr46
+80 silly ADD node_modules/whatwg-url
+81 silly ADD node_modules/node-fetch
+82 silly ADD node_modules/cross-fetch
+83 silly ADD node_modules/laz-perf
+84 silly ADD node_modules/copc
+85 warn install-scripts 3 packages have install scripts not yet covered by allowScripts:
+85 warn install-scripts   esbuild@0.25.12 (postinstall: node install.js)
+85 warn install-scripts   puppeteer@25.16.0 (postinstall: node install.mjs)
+85 warn install-scripts   vue-demi@0.14.10 (postinstall: node -e "try{require('./scripts/postinstall.js')}catch(e){}")
+85 warn install-scripts
+85 warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+86 verbose cwd C:\Users\Lukas Urwyler\Documents\01_GeoData\02_pyScripts\02_gitHub\GodsEyeView\gods-eye-view
+87 verbose os Windows_NT 10.0.26300
+88 verbose node v24.22.2
+89 verbose npm  v11.19.1
+90 verbose exit 0
+91 info ok
