@@ -33,6 +33,8 @@ Aufruf (Systempython mit Pillow):
         z.B. nach dem Umbenennen oder Verschieben des Projektordners)
 """
 
+from __future__ import annotations  # Typangaben mit Image ohne geladenes Pillow
+
 import argparse
 import html
 import logging
@@ -42,7 +44,12 @@ from pathlib import Path
 import os
 import subprocess
 
-from PIL import Image, ImageDraw, ImageOps
+# Pillow nur für Logo und Icons; --shortcut (Verknuepfung-erneuern.bat) läuft
+# auch ohne, z.B. direkt nach dem Klonen.
+try:
+    from PIL import Image, ImageDraw, ImageOps
+except ImportError:
+    Image = ImageDraw = ImageOps = None
 
 log = logging.getLogger("tell-logo")
 
@@ -249,6 +256,8 @@ def main() -> None:
             raise SystemExit(f"Icon fehlt: {ico}")
         write_shortcut(ico)
         return
+    if Image is None:
+        raise SystemExit("Pillow fehlt: py -3 -m pip install pillow")
     try:
         image = Image.open(SOURCE)
         image.load()

@@ -2,6 +2,9 @@
 runtime/
 # Laufzeit-Logs
 logs/
+# Lokale Kopie der Git-Historie des Originals (bilawalsidhu/gods-eye-view),
+# nur für Upstream-Vergleiche; jederzeit neu klonbar, gehört nicht ins Repo
+/gods-eye-view-upstream.git/
 # Verknüpfung mit absoluten Pfaden dieses Rechners; bat/Verknuepfung-erneuern.bat legt sie neu an
 *.lnk
 # Python

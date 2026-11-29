@@ -4,18 +4,35 @@ import { PRINT_LINE_WIDTHS, profileSubtitle, profileSvg, profileTableRows, table
 
 /**
  * @file Höhenprofil als PDF (A4 quer), direkt im Browser erzeugt – ohne
- * Druckdialog. Inhalt: Titel, Lage der Linie, Diagramm (verlustfreies
- * Rasterbild), auf Wunsch ein Kartenausschnitt mit der Profillinie
- * (Landeskarte, WMS swisstopo in LV95), Kennzahlen als Text und die Quellen.
+ * Druckdialog. Inhalt: Titel, Lage der Linie, Diagramm über die ganze Breite
+ * (verlustfreies Rasterbild), darunter auf Wunsch eine kleine Übersichtskarte
+ * mit der Profillinie (Landeskarte, WMS swisstopo in LV95) links neben den
+ * Kennzahlen, zuletzt die Quellen. Dieselbe Übersichtskarte zeigt das
+ * Register (overviewMap).
  * @module geoprocessing/profilePdf
  */
 
+/** Landeskarte, deren Massstab swisstopo nach dem Ausschnitt wählt (LK25 … LK1000). */
 export const PROFILE_MAP_LAYER = 'ch.swisstopo.pixelkarte-farbe';
+/** Landeskarte 1:25 000 in fester Darstellung. */
+export const PROFILE_OVERVIEW_LAYER = 'ch.swisstopo.pixelkarte-farbe-pk25.noscale';
+/**
+ * Bis unter diese Bildauflösung (m je Bildpixel) die LK25, darüber
+ * PROFILE_MAP_LAYER (LK50, LK100 …): kleiner gerechnet ist die LK25 nur noch
+ * Textur. Gemessen am WMS (11.2026): PROFILE_MAP_LAYER zeigt bei 4.7 m/px
+ * selbst noch die LK25, ab 5 m/px die LK50 – der Wechsel liegt also dort,
+ * wo auch swisstopo umschaltet.
+ */
+export const LK25_MAX_METRES_PER_PX = 5;
 const WMS_URL = 'https://wms.geo.admin.ch/';
 const CHART = { width: 1200, height: 520, scale: 2.5 };
 const LINE_COLOR = '#ff8a1e';
 /** Kartenbild: Pixel je pt im PDF (≈ 216 dpi). */
 const MAP_PX_PER_PT = 3;
+/** Übersichtskarte im PDF in pt, 4:3 wie im Register. */
+const PDF_MAP = { width: 180, height: 135 };
+/** Strichstärken und Schrift der Kartenzeichen im PDF: 1 Einheit = 0.8 pt. */
+const PDF_MAP_UNIT = MAP_PX_PER_PT * 0.8;
 
 /**
  * Kartenausschnitt um die Linie in LV95 mit dem Seitenverhältnis `aspect`
@@ -63,24 +80,41 @@ export function wmsMapUrl(bbox, width, height, layer = PROFILE_MAP_LAYER) {
 const metresText = (value) =>
   value >= 1000 ? `${formatNumber(value / 1000)} km` : `${formatNumber(value)} m`;
 
-/** Übersichtskarte im Register: Landeskarte 1:25 000 in fester Darstellung. */
-export const PROFILE_OVERVIEW_LAYER = 'ch.swisstopo.pixelkarte-farbe-pk25.noscale';
 const round1 = (value) => Math.round(value * 10) / 10;
 
+/** Ausschnitt der Übersichtskarte: Linie mit 25 % Rand für etwas Umgebung, mindestens 500 m. */
+export function overviewExtent(points, aspect) {
+  return mapExtent(points, aspect, { pad: 0.25, minSize: 500 });
+}
+
+/** LK25 bis unter 5 m je Bildpixel, darüber die Landeskarte im Massstab, den swisstopo wählt. */
+export function overviewLayer(bbox, widthPx) {
+  return (bbox[2] - bbox[0]) / widthPx < LK25_MAX_METRES_PER_PX ? PROFILE_OVERVIEW_LAYER : PROFILE_MAP_LAYER;
+}
+
+/** Bildunterschrift der Übersichtskarte je nach Layer. */
+export function overviewCaption(layer) {
+  return layer === PROFILE_OVERVIEW_LAYER
+    ? t('National map 1:25,000 © swisstopo')
+    : t('National map © swisstopo (scale by extent)');
+}
+
 /**
- * Kleine Übersichtskarte neben der Tabelle: WMS-Bild der LK25 (`scale`-fache
- * Pixeldichte für scharfe Darstellung) und die Linie in Bildpunkten der
- * Anzeigegrösse `width` × `height`, damit ein SVG sie darüber zeichnet.
- * Rand 25 % für etwas Umgebung, mindestens 500 m.
+ * Kleine Übersichtskarte neben der Tabelle im Register: WMS-Bild
+ * (`scale`-fache Pixeldichte für scharfe Darstellung) und die Linie in
+ * Bildpunkten der Anzeigegrösse `width` × `height`, damit ein SVG sie
+ * darüber zeichnet. Layer nach overviewLayer.
  */
-export function overviewMap(points, { width = 320, height = 240, scale = 2, layer = PROFILE_OVERVIEW_LAYER } = {}) {
-  const bbox = mapExtent(points, width / height, { pad: 0.25, minSize: 500 });
+export function overviewMap(points, { width = 320, height = 240, scale = 2 } = {}) {
+  const bbox = overviewExtent(points, width / height);
+  const layer = overviewLayer(bbox, width * scale);
   const [e0, n0, e1, n1] = bbox;
   const line = points.map((p) => [round1(((p.east - e0) / (e1 - e0)) * width), round1(((n1 - p.north) / (n1 - n0)) * height)]);
   const metresPerPx = (e1 - e0) / width;
   const scaleMetres = niceScaleLength(metresPerPx * width * 0.3);
   return {
     src: wmsMapUrl(bbox, width * scale, height * scale, layer),
+    caption: overviewCaption(layer),
     width,
     height,
     line: line.map(([x, y]) => `${x},${y}`).join(' '),
@@ -90,11 +124,14 @@ export function overviewMap(points, { width = 320, height = 240, scale = 2, laye
   };
 }
 
-/** Linie, Endpunkte, Massstab, Nordpfeil und Quelle auf das Kartenbild zeichnen. */
-export function drawMapOverlay(ctx, profile, bbox, width, height) {
+/**
+ * Linie, Endpunkte, Massstab, Nordpfeil und Quelle auf das Kartenbild
+ * zeichnen. `unit`: Bildpixel je Einheit der Strichstärken und Schriften
+ * (Standard relativ zur Bildgrösse; das PDF gibt sie in pt vor).
+ */
+export function drawMapOverlay(ctx, profile, bbox, width, height, { unit = width / 300 } = {}) {
   const [e0, n0, e1, n1] = bbox;
   const px = (p) => [((p.east - e0) / (e1 - e0)) * width, ((n1 - p.north) / (n1 - n0)) * height];
-  const unit = width / 300; // Strichstärken relativ zur Bildgrösse
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   const trace = () => {
@@ -194,21 +231,22 @@ const canvasOf = (width, height) => {
   return canvas;
 };
 
-/** Kartenbild mit Linie als JPEG (Browser). */
-export async function renderProfileMap(profile, { widthPx, heightPx, fetchImpl = (...a) => globalThis.fetch(...a) }) {
-  const bbox = mapExtent(profile.points, widthPx / heightPx);
-  const response = await fetchImpl(wmsMapUrl(bbox, widthPx, heightPx), { mode: 'cors' });
+/** Übersichtskarte mit Linie als JPEG (Browser); Ausschnitt und Layer wie im Register. */
+export async function renderProfileMap(profile, { widthPx, heightPx, unit, fetchImpl = (...a) => globalThis.fetch(...a) }) {
+  const bbox = overviewExtent(profile.points, widthPx / heightPx);
+  const layer = overviewLayer(bbox, widthPx);
+  const response = await fetchImpl(wmsMapUrl(bbox, widthPx, heightPx, layer), { mode: 'cors' });
   if (!response.ok) throw new Error(`WMS ${response.status}`);
   const bitmap = await createImageBitmap(await response.blob());
   const canvas = canvasOf(widthPx, heightPx);
   const ctx = canvas.getContext('2d');
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close?.();
-  drawMapOverlay(ctx, profile, bbox, canvas.width, canvas.height);
+  drawMapOverlay(ctx, profile, bbox, canvas.width, canvas.height, { unit });
   const blob = await new Promise((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('JPEG export failed'))), 'image/jpeg', 0.9),
   );
-  return { bytes: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height };
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height, layer };
 }
 
 /** Das SVG-Diagramm als RGB-Pixel mit Deflate (verlustfrei, Browser). */
@@ -285,85 +323,108 @@ export async function createProfilePdf(
   page.text(title, M, M + 13, { size: 15, bold: true, color: INK });
   page.text(`${profileSubtitle(profile)} · CH1903+ / LV95 (EPSG:2056)`, M, M + 28, { size: 8.5, color: DIM });
 
-  // Platz unten für Tabelle (Köpfe bis zwei Zeilen) und Quellen reservieren.
+  // Unten: Übersichtskarte links, Kennzahlen rechts daneben (bzw. über die
+  // ganze Breite ohne Karte), darunter die Quellen. Die Grafik nimmt über
+  // die ganze Breite die übrige Höhe: ihr Seitenverhältnis folgt dem Platz.
+  const gap = 14;
+  const mapW = includeMap ? PDF_MAP.width : 0;
+  const mapH = includeMap ? PDF_MAP.height : 0;
+  const mapPx = { widthPx: Math.round(mapW * MAP_PX_PER_PT), heightPx: Math.round(mapH * MAP_PX_PER_PT) };
+  const captionLines = includeMap
+    ? page.wrap(
+        `${overviewCaption(overviewLayer(overviewExtent(profile.points, mapPx.widthPx / mapPx.heightPx), mapPx.widthPx))} · CH1903+ / LV95 (EPSG:2056)`,
+        mapW,
+        { size: 6.5 },
+      )
+    : [];
+  const tableX = includeMap ? M + mapW + gap : M;
+  const tableW = M + innerW - tableX;
+
   const rows = profileTableRows(profile);
   const heads = tableHeads(profile);
   // Viele Quellen (bis 12 DSM und Gelände): engere Zeilen.
   const rowH = rows.length > 8 ? 11 : 13;
-  const labelW = Math.min(170, Math.max(110, ...rows.map((row) => measure(row.label, 8, false) + 26)));
-  // Spaltenbreiten nach Inhalt; reicht die Breite nicht, kleinere Schrift.
-  const room = innerW - labelW;
-  const natural = heads.map((_, i) => Math.max(46, ...rows.map((row) => measure(row.cells[i] ?? '', 8, false))) + 12);
+  const labelSize = 7.5;
+  const HEAD = { size: 7, line: 8.5 };
+  // Spaltenbreiten nach Inhalt: die Werte ganz, der Kopf auf etwa zwei
+  // Zeilen. Die Quellen bekommen, was sie brauchen, mindestens aber bis
+  // 140 pt (Datum und Gelände-Stand bleiben lesbar, lange Gebietsnamen
+  // werden gekürzt); reicht die Breite dann nicht, kleinere Schrift.
+  const natural = heads.map(
+    (head, i) => Math.max(40, measure(head, HEAD.size, true) / 2, ...rows.map((row) => measure(row.cells[i] ?? '', 8, false))) + 10,
+  );
   const total = natural.reduce((sum, width) => sum + width, 0);
-  const cellSize = total > room ? Math.max(6.5, 8 * (room / total)) : 8;
+  const labelNeed = Math.max(...rows.map((row) => measure(row.label, labelSize, false) + 24));
+  const labelW = Math.min(labelNeed, Math.max(140, tableW - total));
+  const room = tableW - labelW;
+  const cellSize = total > room ? Math.max(6, 8 * (room / total)) : 8;
   const colWs = natural.map((width) => (width / total) * room);
-  const colRight = colWs.map((_, i) => M + labelW + colWs.slice(0, i + 1).reduce((sum, width) => sum + width, 0) - 4);
-  const headLines = heads.map((head, i) => page.wrap(head, colWs[i] - 8, { size: 7.5, bold: true }));
-  const headH = Math.max(...headLines.map((lines) => lines.length)) * 9;
+  const colRight = colWs.map((_, i) => tableX + labelW + colWs.slice(0, i + 1).reduce((sum, width) => sum + width, 0) - 4);
+  // Spaltenköpfe umbrochen, unten bündig.
+  const headLines = heads.map((head, i) => page.wrap(head, colWs[i] - 6, { size: HEAD.size, bold: true }));
+  const headH = Math.max(...headLines.map((lines) => lines.length)) * HEAD.line;
   const notes = page.wrap(profile.sourceNote, innerW, { size: 7 });
-  const reserve = headH + rows.length * rowH + 28 + notes.length * 9;
+  const tableH = headH + rows.length * rowH;
+  const blockH = Math.max(tableH, includeMap ? mapH + 3 + captionLines.length * 8 : 0);
   const top = M + 40;
+  const reserve = 11 + blockH + 14 + notes.length * 9;
   const boxH = H - M - reserve - top;
 
-  // Diagramm (links bzw. über die ganze Breite) und Karte (rechts). Die
-  // Grafik nimmt die ganze freie Höhe: ihr Seitenverhältnis folgt dem Platz.
-  const gap = 14;
-  const chartBoxW = includeMap ? innerW * 0.64 : innerW;
-  const svgHeight = Math.round(Math.min(1050, Math.max(420, (CHART.width * boxH) / chartBoxW)));
-  const scale = Math.min(chartBoxW / CHART.width, boxH / svgHeight);
+  const svgHeight = Math.round(Math.min(1050, Math.max(420, (CHART.width * boxH) / innerW)));
+  const scale = Math.min(innerW / CHART.width, boxH / svgHeight);
   const chartW = CHART.width * scale;
   const chartH = svgHeight * scale;
-  const chartX = includeMap ? M : M + (innerW - chartW) / 2;
   const chart = await rasterize(profileSvg(profile, { dark: false, width: CHART.width, height: svgHeight, lineWidths: PRINT_LINE_WIDTHS }), {
     width: CHART.width,
     height: svgHeight,
   });
   const chartImage = pdf.addImage({ ...chart, filter: 'FlateDecode' });
-  page.image(chartImage, chartX, top, chartW, chartH);
+  page.image(chartImage, M + (innerW - chartW) / 2, top, chartW, chartH);
 
+  const blockTop = top + chartH + 11;
   let mapError = null;
   if (includeMap) {
-    const mapX = chartX + chartW + gap;
-    const mapW = M + innerW - mapX;
-    const mapH = chartH - 11;
     try {
-      const map = await renderMap(profile, {
-        widthPx: Math.round(mapW * MAP_PX_PER_PT),
-        heightPx: Math.round(mapH * MAP_PX_PER_PT),
-        fetchImpl,
-      });
+      const map = await renderMap(profile, { ...mapPx, unit: PDF_MAP_UNIT, fetchImpl });
       const mapImage = pdf.addImage({ ...map, filter: 'DCTDecode' });
-      page.image(mapImage, mapX, top, mapW, mapH);
-      page.rect(mapX, top, mapW, mapH, { stroke: [120, 120, 120], width: 0.6 });
-      page.text(t('National map © swisstopo · CH1903+ / LV95 (EPSG:2056)'), mapX, top + mapH + 9, { size: 6.5, color: DIM });
+      page.image(mapImage, M, blockTop, mapW, mapH);
+      page.rect(M, blockTop, mapW, mapH, { stroke: [120, 120, 120], width: 0.6 });
+      captionLines.forEach((line, i) => page.text(line, M, blockTop + mapH + 8 + i * 8, { size: 6.5, color: DIM }));
     } catch (error) {
       mapError = error?.message || String(error);
-      page.rect(mapX, top, mapW, mapH, { stroke: RULE, width: 0.6 });
+      page.rect(M, blockTop, mapW, mapH, { stroke: RULE, width: 0.6 });
       for (const [i, line] of page.wrap(t('Map not available ({detail}).', { detail: mapError }), mapW - 16, { size: 8 }).entries())
-        page.text(line, mapX + 8, top + 18 + i * 11, { size: 8, color: DIM });
+        page.text(line, M + 8, blockTop + 18 + i * 11, { size: 8, color: DIM });
     }
   }
 
-  // Kennzahlen je Quelle; lange Spaltenköpfe auf zwei Zeilen, unten bündig.
-  let y = top + chartH + 16 + headH - 9;
+  // Kennzahlen je Quelle; Quellen, die zu lang sind, mit "…" gekürzt (voll
+  // im Register und in der CSV).
+  const fit = (text, width, size) => {
+    if (measure(text, size, false) <= width) return text;
+    let cut = text;
+    while (cut.length > 1 && measure(`${cut}…`, size, false) > width) cut = cut.slice(0, -1);
+    return `${cut.trimEnd()}…`;
+  };
+  let y = blockTop + headH - 3;
   headLines.forEach((lines, i) =>
     lines.forEach((line, k) =>
-      page.text(line, colRight[i], y - (lines.length - 1 - k) * 9, { size: 7.5, bold: true, color: DIM, align: 'right' }),
+      page.text(line, colRight[i], y - (lines.length - 1 - k) * HEAD.line, { size: HEAD.size, bold: true, color: DIM, align: 'right' }),
     ),
   );
-  page.line(M, y + 4, M + innerW, y + 4, { width: 0.6, color: [150, 150, 150] });
+  page.line(tableX, y + 4, tableX + tableW, y + 4, { width: 0.6, color: [150, 150, 150] });
   for (const row of rows) {
     y += rowH;
     // Farbmarke wie die Kurve; ab der 7. Oberfläche gestrichelt.
-    if (row.dash) for (let x = 0; x < 14; x += 5.5) page.rect(M + x, y - 5, Math.min(3.5, 14 - x), 3, { fill: hex(row.color) });
-    else page.rect(M, y - 5, 14, 3, { fill: hex(row.color) });
-    page.text(row.label, M + 20, y, { size: 8, color: INK });
+    if (row.dash) for (let x = 0; x < 14; x += 5.5) page.rect(tableX + x, y - 5, Math.min(3.5, 14 - x), 3, { fill: hex(row.color) });
+    else page.rect(tableX, y - 5, 14, 3, { fill: hex(row.color) });
+    page.text(fit(row.label, labelW - 24, labelSize), tableX + 20, y, { size: labelSize, color: INK });
     row.cells.forEach((cell, i) => page.text(cell, colRight[i], y, { size: cellSize, color: INK, align: 'right' }));
-    page.line(M, y + 4, M + innerW, y + 4, { width: 0.3, color: RULE });
+    page.line(tableX, y + 4, tableX + tableW, y + 4, { width: 0.3, color: RULE });
   }
 
-  // Quellen
-  y += 16;
+  // Quellen über die ganze Breite unter Karte und Tabelle
+  y = blockTop + blockH + 14;
   for (const line of notes) {
     page.text(line, M, y, { size: 7, color: DIM });
     y += 9;

@@ -389,8 +389,8 @@ export function initProfileTool({
   }
 
   /**
-   * PDF (A4 quer) direkt erzeugen und speichern; `map`: Kartenausschnitt mit
-   * der Profillinie unter bzw. neben der Grafik.
+   * PDF (A4 quer) direkt erzeugen und speichern; `map`: Übersichtskarte mit
+   * der Profillinie links neben der Tabelle.
    */
   async function exportPdf(id, { map = true } = {}) {
     const profile = profiles.get(id);

@@ -1,45 +1,374 @@
-# Tell’s Auge – lokaler Launcher (Windows)
+# Tell’s Auge
 
-Startet die Open-Source-App [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view)
-(3D-Globus mit Live-Flugzeugen, Schiffen, Satelliten, Erdbeben, Kameras u. a.)
-auf diesem Rechner. Dafür braucht es keine systemweite Node.js-Installation, und
-anderer Software kommt der Launcher nicht in die Quere.
+**3D-Viewer und Geoverarbeitung für die Spezialbefliegungen von swisstopo – direkt aus dem
+STAC-Katalog, im Browser, lokal unter Windows.**
+
+> **Ein Mod von God's Eye View.** Tell’s Auge ist eine umgebaute und auf Schweizer Geodaten
+> abgestimmte Fassung des Open-Source-Projekts
+> [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) von Bilawal Sidhu
+> (MIT-Lizenz, Basis: Upstream-Stand `c733e4d2a`). Neu sind die Anbindung der STAC-Collection
+> `ch.swisstopo.spezialbefliegungen`, die Geoverarbeitungs-Werkzeuge, die Schweizer
+> Bezugssysteme (LV95 / LN02) und eine Oberfläche im Stil von ArcGIS Pro. Die
+> Original-Funktionen (Live-Flüge, Satelliten, Kameras …) sind weiterhin da, aber Nebensache.
 
 ---
 
-## Schnellstart
+## Inhalt
 
-1. Doppelklick auf die Verknüpfung **`Tell's Auge`** im Projektordner (oder auf `bat\TellsAuge.bat`)
-2. Der Browser öffnet sich auf **http://127.0.0.1:4173**
-3. Beenden: **Ctrl+C** im Konsolenfenster (die Rückfrage «Batchvorgang abbrechen (J/N)?» mit **J**
-   beantworten) oder das Fenster einfach schliessen.
+- [Auf einen Blick](#auf-einen-blick)
+- [Daten: Spezialbefliegungen (STAC)](#daten-spezialbefliegungen-stac)
+- [Werkzeuge](#werkzeuge)
+- [Bezugssysteme und Methoden](#bezugssysteme-und-methoden)
+- [Installation und Start](#installation-und-start)
+- [Erste Schritte](#erste-schritte)
+- [Optionen des Launchers](#optionen-des-launchers)
+- [Projektaufbau](#projektaufbau)
+- [Original-Funktionen von God's Eye View](#original-funktionen-von-gods-eye-view)
+- [Updates](#updates)
+- [Fehlerbehebung](#fehlerbehebung)
+- [Sicherheit, Lizenz und Quellen](#sicherheit-lizenz-und-quellen)
 
-Der erste Start dauert 1–2 Minuten (Download von Node.js und den Paketen), danach
-startet die App in wenigen Sekunden.
+---
 
-### Erste Schritte in der App
+## Auf einen Blick
 
-Die App startet in der Ansicht **Tell’s Auge**: Layout ArcGIS Pro, Basemap
-Google 3D, alle Layer aus, links das Contents Pane mit zugeklappten Gruppen, die Kamera
-fliegt zum Bundeshaus in Bern. Das gilt
-einmal je Browser-Sitzung. Ein Neuladen behält die eigene Layer-Wahl, ein Share-Link
-seinen Zustand. `?welcome=0` startet ohne, `?welcome=1` wendet die Ansicht erneut an.
-Andere Ansichten und Darstellungsstile (CRT, NVG, FLIR, Anime, Noir) gibt es nicht mehr.
-Der Globus zeigt immer den Stil «Normal».
+- **Alle Spezialbefliegungen seit 2009** (GLAMOS und Rapid Mapping) als Layer auf einem
+  3D-Globus: Orthofotos, Oberflächenmodelle, Reliefschattierungen und Punktwolken, mit einer
+  Zeitleiste über die Jahre.
+- **Direkt aus der Cloud:** Die Dateien werden nicht heruntergeladen. Gelesen werden nur die
+  nötigen Teile der COGs und COPCs (HTTP-Range).
+- **Geoverarbeitung im Browser:** Höhenprofil über alle Jahre, DSM-Differenz (DoD), Swipe,
+  Messen, Kartenlayout und Export, dazu das Register **STAC-Monitor** zur Kontrolle der
+  Collection.
+- **Schweizer Bezugssysteme durchgehend:** Lage in LV95 (EPSG:2056), Höhen in LN02
+  (EPSG:5728). Koordinaten lassen sich auch in WGS 84 und LV03 eingeben.
+- **Ohne Login, ohne API-Key und ohne GDAL/QGIS-Installation.** Start per Doppelklick;
+  Node.js bringt der Launcher selbst mit.
 
-Basemap-Automatik: Sobald ein Layer der Gruppe *Schweiz › swisstopo* an ist, wechselt die
-Basemap auf **swisstopo 3D** (sofern die Kamera über der Schweiz ist); sind alle aus, zurück
-auf Google 3D. Punktwolken schalten zusätzlich **Dark Canvas** ein. Was du von Hand wählst,
-setzt nur die Hand wieder zurück. Die Orthofotos (DOP, Quick-DOP) haben den Umschalter
-**Anzeige: RGB | NRG**; NRG zeigt 4-Band-Mosaike (RGBN, ab 2026) als Falschfarben-Infrarot.
+---
 
-Gute Einstiege:
+## Daten: Spezialbefliegungen (STAC)
 
-- **Flights** (Datenebenen › World › Bewegung) einschalten und ein Flugzeug anklicken: Die Kamera folgt ihm,
-  und eine Karte mit den Live-Daten erscheint. Mit **COCKPIT** fliegst du mit.
+Quelle ist die öffentliche STAC-API von swisstopo
+(`https://data.geo.admin.ch/api/stac/v1`, STAC 1.0.0), Collection
+**`ch.swisstopo.spezialbefliegungen`**. Lesen ist öffentlich, es braucht keine Zugangsdaten.
+Die Collection enthält zwei Aufträge, erkennbar am Präfix der Item-ID:
+
+| Auftrag | Item-ID | Inhalt |
+|---|---|---|
+| **GLAMOS** | `kry-…` | Gletscherbefliegungen (Glacier Monitoring Switzerland) |
+| **Rapid Mapping** | `ram-…` | Ereignisdokumentation (z. B. Murgänge, Bergstürze); meist Einzelfotos, einige mit Mosaik, Oberflächenmodell und Punktwolke |
+
+Im Contents Pane unter **Schweiz › swisstopo** hat jeder Auftrag eine eigene Gruppe mit diesen
+Layern:
+
+| Layer | Asset | Inhalt |
+|---|---|---|
+| **DOP** | `…-rgb-mosaic.tif`, ab 2026 `…-rgbn-mosaic.tif` | Orthofoto-Mosaik (COG, 8 Bit). Umschalter **Anzeige: RGB \| NRG**: NRG zeigt 4-Band-Mosaike als Falschfarben-Infrarot |
+| **Quick-DOP** (nur Rapid Mapping) | `…-qdop-rgb-mosaic.tif` | Schnell gerechnetes Orthofoto direkt nach dem Ereignis |
+| **DSM-Hillshade** | `…-dsm-hillshade.tif` | Reliefschattierung des Oberflächenmodells |
+| **DSM-Raster** | `…-dsm-raster.tif` | Höhenwerte (Float32, LN02), farbig je Befliegung von 2 % bis 98 % ihrer Höhen gestreckt; **Data-Info** zeigt die Höhe an einem Punkt |
+| **DSM-PointCloud** | `…-pointcloud.copc.laz` | Punktwolke (COPC). Geladen werden nur die Oktree-Knoten im Blickfeld, höchstens 2 Mio. Punkte |
+
+**Zeit:** Jeder Layer zeigt alle Befliegungen *eines* Jahres zusammen. Das Jahr folgt der
+Zeitleiste (die zeitlich nächste Befliegung; im Live-Modus die jüngste).
+
+**Weitere Schweizer Layer:** SWISSIMAGE 10 cm, Landeskarte farbig, swissALTI3D-Relief
+(DTM-Hillshade), swissSURFACE3D-Relief (DSM-Hillshade) und das Niederschlagsradar von
+MeteoSchweiz.
+
+**Basemap-Automatik:** Ist ein Layer der Gruppe *Schweiz › swisstopo* an, wechselt die
+Basemap auf **swisstopo 3D** (wenn die Kamera über der Schweiz ist); sind alle aus, geht es
+zurück auf Google 3D. Punktwolken schalten zusätzlich **Dark Canvas** ein. Eine Wahl von
+Hand setzt nur eine Wahl von Hand wieder zurück.
+
+---
+
+## Werkzeuge
+
+Die Werkzeuge stehen im Ribbon (Layout ArcGIS Pro) und im Bereich **Werkzeuge**. Ein neues
+Werkzeug schliesst das vorherige.
+
+| Ribbon-Gruppe | Werkzeug | Was es macht |
+|---|---|---|
+| Suche | **Koordinaten** | Koordinaten in WGS 84, LV95 oder LV03 eingeben und hinfliegen |
+| Analyse | **Data-Info** | Einen Datensatz anklicken: Quelle, Stand, Befliegung, Links zum STAC-Item |
+| | **Info-XYZ** | Einen Punkt anklicken: Koordinaten (LV95, WGS 84) und Höhe (LN02) |
+| | **Messen** | Strecke oder Fläche; jeder Wert mit seinem Bezugssystem (siehe [Methoden](#bezugssysteme-und-methoden)) |
+| | **Swipe** | Zwei Bilder links und rechts einer verschiebbaren Linie vergleichen: SWISSIMAGE, nur Basemap oder Befliegungen beliebiger Jahre |
+| Geoprocessing | **STAC-Monitor** | Die Collection kontrollieren: Items laden und filtern, Assets prüfen, Links exportieren, herunterladen |
+| | **Höhenprofil** | Linie zeichnen: Gelände und die DSM aller Jahre entlang der Linie, mit Kennzahlen, PDF und CSV |
+| | **DSM-Differenz** | DSM-1 minus DSM-2 zweier Befliegungen (DoD) als temporärer Layer, Export als COG oder TIFF |
+| Create | **Karte erstellen** | Druckbare Karte des Ausschnitts (A4/A3) mit LV95-Koordinatennetz, als PDF |
+| Daten | **Exportieren** | Die Assets aller Befliegungen im Ausschnitt herunterladen oder ein GDAL/PDAL-Skript nur für den Ausschnitt erzeugen |
+| | **Importieren** | Eigene GeoJSON-, KML-, KMZ- und GPX-Dateien anzeigen (auch per Drag & Drop) |
+| Teilen | **Link kopieren** | Link auf die aktuelle Ansicht |
+
+Die Statusleiste zeigt die Koordinaten des Mauszeigers: mit der Basemap swisstopo 3D über
+der Schweiz in LV95 mit LN02-Höhe, sonst in WGS 84.
+
+### Höhenprofil
+
+Linie in der Karte zeichnen, Quellen wählen, **Profil erstellen**. Das Ergebnis öffnet ein
+eigenes Register «Höhenprofil – NAME».
+
+- **Quellen:** Gelände swissALTI3D (Profildienst von swisstopo, mit dem Stand der Kacheln
+  entlang der Linie) und bis zu 12 DSM-Raster aller Jahre und beider Aufträge. Auch DSM, die
+  die Linie nur teilweise abdecken: ihre Kurve beginnt und endet dort, wo sie Daten haben.
+- **Abtastung:** alle 0.5 m, mindestens 50 und höchstens 2000 Stützstellen.
+- **Kennzahlen je Quelle:** Höhe bei A und B, Min/Max, Auf- und Abstieg, Länge entlang der
+  Oberfläche, Abdeckung sowie die Differenz zum jüngsten DSM (Mittel, Min/Max; positiv =
+  die Quelle liegt höher).
+- **Übersichtskarte** mit der Profillinie links neben der Tabelle: Landeskarte 1:25 000;
+  bei langen Linien (über 5 m pro Bildpixel, etwa ab 2 km) die Landeskarte in dem Massstab,
+  den swisstopo für den Ausschnitt wählt.
+- **Export:** PDF (A4 quer, direkt erzeugt, ohne Druckdialog) und CSV (Semikolon, UTF-8).
+
+### DSM-Differenz
+
+DSM-1 minus DSM-2 auf einem gemeinsamen Raster in LV95 («DEM of Difference»).
+
+- **Raster:** Zellgrösse 0.5 bis 20 m (Vorgabe: die feinste mit höchstens 16 Mio. Zellen),
+  Ursprung auf Vielfache der Zellgrösse ausgerichtet; Ergebnisse verschiedener Läufe sind
+  also deckungsgleich.
+- **Abtastung:** je COG die Übersichtsstufe passend zur Zellgrösse, bilinear in der
+  Zellmitte.
+- **Darstellung:** feste Klassen 1, 2, 3, 5, 7, 10, 20 und 50 m; |Δh| < 1 m bleibt
+  durchsichtig. Rot = DSM-1 tiefer (z. B. Gletscherschwund), Grün = höher (ColorBrewer
+  «Reds»/«Greens»).
+- **Export:** COG oder TIFF mit World-File (`.tfw`), beide in LV95.
+- Eine Nachweisgrenze (Level of Detection) ist nicht abgezogen; siehe Wheaton et al. (2010).
+
+### STAC-Monitor
+
+Das eigene Monitoring-Tool ([`stac-monitor/`](stac-monitor/README.md)) als Register im
+Browser: ITEM-Liste laden, nach Auftrag, Jahr, Gebiet, Asset-Key oder Dateiendung filtern,
+Assets prüfen (HEAD: Status, Grösse, Datum), Links exportieren (STAC-Browser, STAC-JSON,
+Download-Links) und herunterladen. **Zoom to Asset** schaltet den passenden Layer ein, setzt
+die Zeitleiste auf die Befliegung und zoomt hin. Einzelfotos (JPG) öffnen sich in einem
+eigenen Register. Die Arbeit macht eine lokale Python-Brücke (`stac/stac_bridge.py`), die
+der Launcher mitstartet.
+
+### Karte erstellen
+
+Die Kamera schaut für die Aufnahme senkrecht und orthografisch auf den Ausschnitt, in der
+Schweiz nach LV95-Gitternord gedreht. Das Koordinatennetz wird nicht geschätzt: jede
+Gitterlinie wird exakt in das Bild projiziert. Wählbar sind Titel, A4/A3, hoch/quer und
+Massstab (1:1000 bis 1:50 Mio.). Die Karte öffnet sich als Register; «Drucken → Als PDF
+speichern» erzeugt das PDF.
+
+### Exportieren
+
+- **Herunterladen:** die ganzen Dateien vom STAC-Server direkt in einen gewählten Ordner
+  (Streaming, auch mehrere GB). Temporäre Ergebnisse wie DSM-DIFF stehen zuoberst.
+- **Nur den Ausschnitt:** ein Windows-Skript (`.bat`) mit `gdal_translate -projwin …
+  /vsicurl/…` und `pdal translate --readers.copc.bounds`, auszuführen in der OSGeo4W-Shell
+  (z. B. nach `call "<QGIS>\bin\o4w_env.bat"`). Nur hierfür braucht es GDAL/PDAL.
+
+---
+
+## Bezugssysteme und Methoden
+
+| Grösse | System | Hinweis |
+|---|---|---|
+| Lage | CH1903+ / LV95 (EPSG:2056) | Alle Rasterdaten, Profile, Exporte; Messen «eben» wie in der amtlichen Vermessung |
+| Höhe | LN02 (EPSG:5728) | Gebrauchshöhen der Befliegungen und von swissALTI3D |
+| Globus | WGS 84 (EPSG:4326 / ECEF EPSG:4978) | Cesium rechnet erdfest auf dem WGS84-Ellipsoid |
+| Eingabe | zusätzlich LV03 (EPSG:21781) | nur im Werkzeug Koordinaten |
+
+- **LV95 ↔ WGS 84:** strenge Formeln der schiefachsigen Zylinderprojektion nach swisstopo
+  (2016) mit 3-Parameter-Datumsübergang; gegen REFRAME auf rund 1 cm geprüft.
+- **LN02 ↔ ellipsoidische Höhe:** über ein Raster aus dem swisstopo-Dienst REFRAME (HTRANS
+  und Geoid CHGeo2004). Die verbreitete Näherungsformel lässt das Geoid weg (in den Alpen bis
+  3 m Fehler).
+- **Messen:** Länge, Fläche, Umfang und Azimut eben in LV95; zusätzlich die geodätische
+  Länge auf dem WGS84-Ellipsoid (Vincenty); Höhen in LN02 aus der angeklickten Oberfläche.
+
+### Warum kein GDAL/OSGeo4W nötig ist
+
+Die App läuft ganz im Browser (JavaScript). GDAL und PDAL werden weder mitgeliefert noch
+online aufgerufen. Stattdessen:
+
+- **COG:** ein eigener, schlanker Leser (`gods-eye-view/src/data/cogReader.js`) für das
+  Profil, das swisstopo ausliefert: gekachelt, LZW/Deflate/JPEG, Übersichtsstufen,
+  Georeferenz. Alles andere lehnt er mit klarer Meldung ab.
+- **COPC/LAZ:** die Bibliotheken [`copc`](https://github.com/connormanning/copc.js) (MIT) und
+  [`laz-perf`](https://github.com/hobuinc/laz-perf) (Apache 2.0, als WebAssembly).
+- **Transformationen:** eigene Umsetzung der swisstopo-Formeln (siehe oben) statt PROJ.
+- **Gelände entlang einer Linie:** Profildienst `api3.geo.admin.ch`.
+
+Der Preis: Die eigenen Leser können weniger als GDAL (z. B. keine Streifen-TIFFs). Für die
+Produkte von swisstopo reicht es; für allgemeine Daten bleibt GDAL/PDAL das Werkzeug, darum
+der Skript-Export.
+
+**Normen und Formate:** STAC 1.0.0, OGC WMS 1.3.0 / WMTS, OGC Cloud Optimized GeoTIFF,
+COPC 1.0 (LAS 1.4), OGC 3D Tiles.
+
+---
+
+## Installation und Start
+
+### Voraussetzungen
+
+| Was | Wozu |
+|---|---|
+| Windows 10/11, x64 oder ARM64 | Der Launcher ist nur für Windows gebaut |
+| Python ≥ 3.10 | Führt `main/main.py` aus. Nur die Standardbibliothek; das System-Python genügt |
+| Python-Paket `requests` | Für den STAC-Monitor: `py -3 -m pip install requests` |
+| Git | Zum Klonen und für `--update` |
+| Internet | Beim ersten Start und für die Daten |
+| Browser mit WebGL 2 und Hardwarebeschleunigung | Chrome, Edge oder Firefox |
+
+Node.js muss **nicht** installiert sein; der Launcher bringt es selbst mit.
+
+### Installation
+
+```bat
+git clone https://github.com/LukasUrwyler-swisstopo/TellsAuge-gods-eye-view.git TellsAuge
+```
+
+Danach einmal **`bat\Verknuepfung-erneuern.bat`** doppelklicken: Das legt im Projektordner die
+Verknüpfung **`Tell's Auge`** mit dem App-Icon an. (Sie speichert absolute Pfade und ist
+darum nicht im Repo. Nach dem Umbenennen oder Verschieben des Ordners nochmals ausführen.)
+
+### Starten und beenden
+
+1. Doppelklick auf **`Tell's Auge`** (oder auf `bat\TellsAuge.bat`).
+2. Der Browser öffnet sich auf **http://127.0.0.1:4173**.
+3. Beenden: **Ctrl+C** im Konsolenfenster (die Rückfrage «Batchvorgang abbrechen (J/N)?» mit
+   **J** beantworten) oder das Fenster schliessen.
+
+Der erste Start dauert 1–2 Minuten (Download von Node.js und den Paketen), danach startet die
+App in wenigen Sekunden.
+
+---
+
+## Erste Schritte
+
+Die App startet einmal je Browser-Sitzung in der Ansicht **Tell’s Auge**: Layout ArcGIS Pro,
+links das Contents Pane mit zugeklappten Gruppen, alle Layer aus, die Kamera fliegt zum
+Bundeshaus in Bern. Ein Neuladen behält die eigene Layer-Wahl, ein geteilter Link seinen
+Zustand (`?welcome=0` startet ohne, `?welcome=1` wendet die Ansicht erneut an).
+
+1. **Daten zeigen:** Im Contents Pane *Schweiz › swisstopo › Spezialbefliegungen - GLAMOS*
+   aufklappen und **DOP** einschalten. Die Basemap wechselt auf swisstopo 3D.
+2. **Jahr wählen:** Mit der Zeitleiste unten durch die Jahre gehen; der Layer zeigt jeweils
+   alle Befliegungen des Jahres.
+3. **Hinfliegen:** Mit **Koordinaten** eine LV95-Koordinate eingeben, z. B. einen Gletscher,
+   oder über **STAC-Monitor › Zoom to Asset**.
+4. **Analysieren:** **Höhenprofil** über die Gletscherzunge ziehen und die DSM mehrerer Jahre
+   vergleichen, oder mit **DSM-Differenz** den Höhenverlust flächig rechnen.
+5. **Weitergeben:** Profil als PDF, Differenz als COG, Karte über **Karte erstellen**,
+   Ansicht über **Link kopieren**.
+
+---
+
+## Optionen des Launchers
+
+Die Optionen lassen sich an die Batch-Datei oder direkt an `main/main.py` anhängen und
+kombinieren, z. B. `bat\TellsAuge.bat --update --fresh`.
+
+| Option | Wirkung | Wann verwenden |
+|---|---|---|
+| *(keine)* | Normaler Start | Im Alltag |
+| `--update` | Holt den neusten Stand des Projekts (`git pull --ff-only` im Projektordner); neue Pakete werden danach automatisch installiert | Wenn es eine neue Version gibt |
+| `--fresh` | Löscht den Vite-Cache (`node_modules/.vite`) vor dem Start | Wenn die Seite nach einem Update weiss bleibt oder Fehler zeigt |
+| `--reinstall` | Installiert alle Pakete neu (`npm ci`) | Wenn eine Installation abgebrochen wurde |
+| `--port N` | Sucht ab Port `N` statt ab 4173 einen freien Port | Wenn 4173 dauerhaft belegt ist |
+| `--no-browser` | Öffnet den Browser nicht automatisch | Wenn der Tab schon offen ist |
+| `--doctor` | Setup-Diagnose (Node/npm, Pakete, erkannte API-Keys) und beenden | Zur Kontrolle der Einrichtung |
+| `-h`, `--help` | Hilfe anzeigen | |
+
+### Was beim Start passiert
+
+1. **App prüfen:** Fehlt `gods-eye-view/`, bricht der Launcher mit dem Hinweis zum Klonen ab.
+   Mit `--update` holt er vorher den neusten Stand.
+2. **Node.js prüfen:** Fehlt das portable Node.js 24 LTS in `runtime/`, wird es von
+   [nodejs.org](https://nodejs.org/dist/) geladen und vor dem Entpacken anhand von
+   `SHASUMS256.txt` geprüft (SHA-256).
+3. **Pakete prüfen:** `npm ci` läuft nur, wenn `node_modules` fehlt oder sich
+   `package-lock.json` bzw. die Node-Version geändert hat (Merker: `runtime/install.stamp`).
+4. **Port suchen:** ab 4173 der erste freie.
+5. **STAC-Brücke starten:** `stac/stac_bridge.py` läuft mit demselben Python auf
+   `127.0.0.1` ab Port 4290 und nutzt `stac-monitor/api/stac_api.py`. Der Vite-Server leitet
+   `/stac-bridge` mit einem zufälligen Token dorthin weiter. Ohne Brücke läuft die App normal,
+   nur das Register STAC-Monitor meldet, dass sie fehlt.
+6. **Server starten:** Der Vite-Server bindet nur an `127.0.0.1`; sobald er antwortet, öffnet
+   sich der Browser.
+
+### Keine Konflikte mit anderer Software
+
+- **Node.js** liegt portabel in `runtime/`. Es wird nichts installiert und kein PATH verändert.
+- **Systemvariablen** `NODE_OPTIONS`, `NODE_PATH` und ein globales `npm_config_prefix` werden
+  für den Server ausgeblendet; npm nutzt einen eigenen Cache in `runtime/npm-cache`.
+- **Puppeteer** lädt keinen eigenen Chrome (`PUPPETEER_SKIP_DOWNLOAD=1`); er wird nur für die
+  QA-Tests gebraucht.
+- **Beenden** beendet den ganzen Prozessbaum (Node, esbuild, STAC-Brücke).
+
+---
+
+## Projektaufbau
+
+```
+TellsAuge/
+├─ Tell's Auge               Verknüpfung (legt bat/Verknuepfung-erneuern.bat an)
+├─ README.md                 diese Datei
+├─ bat/
+│  ├─ TellsAuge.bat          Startskript (ruft main/main.py)
+│  └─ Verknuepfung-erneuern.bat
+├─ ico/TellsAuge.ico         Icon der Verknüpfung
+├─ main/main.py              Launcher (Konfiguration oben in der Datei)
+├─ stac/stac_bridge.py       lokale Brücke zum STAC-Monitor
+├─ stac-monitor/             STAC-Monitor (eigenes Tool, auch als Tkinter-GUI nutzbar)
+├─ gods-eye-view/            die App: Mod von God's Eye View (Vue 3, CesiumJS, Vite)
+│  ├─ src/geoprocessing/     Höhenprofil, DSM-Differenz, Swipe, Messen, Export
+│  ├─ src/layers/swissSpecialFlights/   Layer der Spezialbefliegungen (STAC, COG, COPC)
+│  ├─ src/data/              COG-Leser, LV95/LN02-Transformationen
+│  ├─ node_modules/          installierte Pakete (nicht im Repo)
+│  └─ .env                   deine API-Keys (optional, nicht im Repo)
+├─ gods-eye-view-upstream.git/   Git-Historie des Originals (nur lokal, optional)
+├─ runtime/                  portables Node.js und npm-Cache (nicht im Repo)
+└─ logs/launcher.log         Meldungen des Launchers (nicht im Repo)
+```
+
+**Speicherbedarf:** rund 1.1 GB (Git-Historie ≈ 235 MB, App ≈ 175 MB, `node_modules`
+≈ 460 MB, `runtime` ≈ 210 MB) plus ≈ 285 MB für die optionale Upstream-Historie.
+`runtime/npm-cache` darf gelöscht werden.
+
+### Upstream-Änderungen übernehmen
+
+`gods-eye-view/` ist ein normaler Ordner im Repo, kein eigenes Git-Repo. Die Historie des
+Originals liegt nur lokal in `gods-eye-view-upstream.git/` (von Git ignoriert). Sie enthält
+keine eigene Arbeit und lässt sich jederzeit neu holen:
+
+```bat
+git clone --bare https://github.com/bilawalsidhu/gods-eye-view.git gods-eye-view-upstream.git
+```
+
+Neuerungen des Originals seit dem Basis-Stand `c733e4d2a` ansehen:
+
+```bat
+git --git-dir=gods-eye-view-upstream.git fetch origin
+git --git-dir=gods-eye-view-upstream.git log --oneline c733e4d2a..origin/main
+git --git-dir=gods-eye-view-upstream.git diff c733e4d2a origin/main -- <pfad>
+```
+
+Übernommen wird von Hand, Datei für Datei: Der Mod greift tief in die Oberfläche ein, ein
+automatisches Zusammenführen würde ihn überschreiben.
+
+---
+
+## Original-Funktionen von God's Eye View
+
+Aus dem Original sind die Datenebenen unter *World* weiterhin verfügbar, u. a. Live-Flüge
+(OpenSky), Schiffe (AIS), Satelliten, Erdbeben, Wetter, öffentliche Kameras und
+Raketenstarts. Die anderen Ansichten und Darstellungsstile des Originals (CRT, NVG, FLIR,
+Anime, Noir) sind entfernt; der Globus zeigt immer den Stil «Normal».
+
+- **Flights** einschalten und ein Flugzeug anklicken: Die Kamera folgt ihm; mit **COCKPIT**
+  fliegst du mit.
 - **Satellites** einschalten und die ISS anklicken.
 - **Cameras** einschalten: Die öffentlichen Kamerabilder werden in die 3D-Szene projiziert.
-- **Reset Globe** bringt dich zurück zur Gesamtansicht.
 
 | Taste | Funktion |
 |---|---|
@@ -49,142 +378,34 @@ Gute Einstiege:
 | `` ` `` | Bildrate anzeigen |
 | `Esc` | Verlassen / zurück |
 
-## Voraussetzungen
+### API-Keys (optional)
 
-| Was | Wozu |
-|---|---|
-| Windows 10/11, x64 oder ARM64 | Der Launcher ist nur für Windows gebaut |
-| Python ≥ 3.10 | Führt `main/main.py` aus. Es wird nur die Standardbibliothek gebraucht, das System-Python genügt (kein GDAL/OSGeo4W nötig) |
-| Git | Nur für den Erst-Klon (falls `gods-eye-view/` fehlt) und für `--update` |
-| Internet | Beim ersten Start und für die Live-Daten der App |
-| Browser mit WebGL 2 und Hardwarebeschleunigung | Chrome, Edge oder Firefox |
-
-Node.js muss **nicht** installiert sein, der Launcher bringt es selbst mit.
-
----
-
-## Optionen
-
-Die Optionen lassen sich an die Batch-Datei oder direkt an `main/main.py` anhängen:
-
-```bat
-bat\TellsAuge.bat --update
-python main/main.py --port 5000 --no-browser
-```
-
-| Option | Wirkung | Wann verwenden |
-|---|---|---|
-| *(keine)* | Normaler Start | Im Alltag |
-| `--update` | Holt die neuste Version des Repos (`git pull --ff-only`). Neue Pakete werden danach automatisch installiert | Regelmässig, z. B. monatlich. Laut Original-README bleiben in alten Versionen die Ebenen *Traffic*, *Mapped Installations* und *ALPR* leer |
-| `--fresh` | Löscht den Vite-Cache (`node_modules/.vite`) vor dem Start | Wenn die Seite nach einem Update weiss bleibt oder Fehler zeigt |
-| `--reinstall` | Installiert alle Pakete neu (`npm ci`) | Wenn eine Installation abgebrochen wurde oder Pakete beschädigt sind |
-| `--port N` | Sucht ab Port `N` statt ab 4173 nach einem freien Port | Wenn 4173 dauerhaft von anderer Software belegt ist |
-| `--no-browser` | Öffnet den Browser nicht automatisch | Wenn der Tab schon offen ist oder ein anderer Browser verwendet wird |
-| `--doctor` | Führt die Setup-Diagnose des Repos aus (Node/npm, Pakete, konfigurierte API-Keys) und beendet danach | Zur Kontrolle, ob alles korrekt eingerichtet ist |
-| `-h`, `--help` | Zeigt die Hilfe an | |
-
-Optionen lassen sich kombinieren, z. B. `bat\TellsAuge.bat --update --fresh`.
-
----
-
-## Was beim Start passiert
-
-1. **Repo prüfen:** Fehlt `gods-eye-view/`, wird es geklont. Mit `--update` wird es aktualisiert.
-2. **Node.js prüfen:** Fehlt das portable Node.js 24 LTS in `runtime/`, wird es von
-   [nodejs.org](https://nodejs.org/dist/) geladen. Vor dem Entpacken wird die Datei anhand
-   der offiziellen Liste `SHASUMS256.txt` geprüft (SHA-256).
-3. **Pakete prüfen:** `npm ci` läuft nur, wenn `node_modules` fehlt oder sich
-   `package-lock.json` bzw. die Node-Version geändert hat. Der Stand wird in
-   `runtime/install.stamp` vermerkt.
-4. **Port suchen:** Ab 4173 wird der erste freie Port genommen.
-5. **STAC-Brücke starten** (nur wenn `stac-monitor/` da ist): `stac/stac_bridge.py` läuft mit
-   demselben Python wie der Launcher auf `127.0.0.1`, ab Port 4290. Sie nutzt
-   `stac-monitor/api/stac_api.py` und braucht das Paket `requests`
-   (`py -3 -m pip install requests`). Der Vite-Server leitet `/stac-bridge` mit einem
-   zufälligen Token dorthin weiter. Zugangsdaten braucht es keine (die STAC-API ist
-   zum Lesen öffentlich); der Firmenproxy steht in `stac-monitor/api/stac_api.py`.
-   Ohne Brücke läuft die App normal, nur das Register **STAC-Monitor** meldet, dass
-   sie fehlt.
-6. **Server starten:** Der Vite-Server bindet nur an `127.0.0.1`. Sobald er antwortet,
-   öffnet sich der Browser.
-
-### So vermeidet der Launcher Konflikte
-
-- **Node.js:** Liegt portabel in `runtime/`. Es wird nichts installiert und kein PATH verändert,
-  nur der Server-Prozess sieht diese Version.
-- **Systemvariablen:** `NODE_OPTIONS`, `NODE_PATH` und ein globales `npm_config_prefix`
-  werden für den Server ausgeblendet.
-- **npm-Cache:** npm verwendet einen eigenen Cache in `runtime/npm-cache`.
-- **Puppeteer:** Der Download eines Chrome-Browsers für Puppeteer ist ausgeschaltet
-  (`PUPPETEER_SKIP_DOWNLOAD=1`), wie beim offiziellen Pinokio-Installer. Er wird nur
-  für die QA-Tests des Repos gebraucht.
-- **Beenden:** Der ganze Prozessbaum (Node, esbuild) wird beendet. Es bleiben keine Prozesse im Hintergrund.
-
----
-
-## Ordnerstruktur
-
-```
-TellsAuge/
-├─ Tell's Auge            Verknüpfung: Start per Doppelklick (Icon aus ico/)
-├─ README.md              diese Datei
-├─ bat/TellsAuge.bat      Startskript (ruft main/main.py)
-├─ ico/TellsAuge.ico      Icon der Verknüpfung
-├─ main/main.py           Launcher (Konfiguration oben in der Datei)
-├─ stac/stac_bridge.py    lokale Brücke zum STAC-Monitor (startet main.py mit)
-├─ stac-monitor/          STAC-Monitor (eigenes Tool)
-├─ gods-eye-view/         Original-Repo (eigenes Git-Repo, nicht verändert)
-│  ├─ node_modules/       installierte Pakete
-│  └─ .env                deine API-Keys (entsteht erst beim Speichern, Git ignoriert sie)
-├─ runtime/
-│  ├─ node-v24.x-win-x64/ portables Node.js
-│  ├─ npm-cache/          npm-Download-Cache (darf gelöscht werden)
-│  └─ install.stamp       Merker für «Pakete aktuell»
-└─ logs/launcher.log      Meldungen des Launchers
-```
-
-**Speicherbedarf:** total rund 1 GB (Repo inkl. Git-Historie ≈ 350 MB,
-`node_modules` ≈ 420 MB, `runtime` ≈ 200 MB). `runtime/npm-cache` (≈ 100 MB) kann
-gelöscht werden. Er wird nur gebraucht, wenn die Pakete neu installiert werden.
-
----
-
-## API-Keys (optional)
-
-Die App läuft **ohne Keys**, u. a. mit Esri-Satellitenbild, Flügen (OpenSky anonym),
-Satelliten, Erdbeben, Wetter, öffentlichen Kameras und Raketenstarts. Weitere Keys
-schalten zusätzliche Funktionen frei:
+Für die Schweizer Daten und Werkzeuge braucht es **keine** Keys. Einige Funktionen des
+Originals werden mit Keys freigeschaltet:
 
 | Key | Schaltet frei | Kosten | Bezug |
 |---|---|---|---|
-| **Cesium ion** | Google Photorealistic 3D, Welt-Terrain | gratis (Community-Plan, nur privat/nicht-kommerziell, Kontingente) | [cesium.com/ion](https://cesium.com/ion) |
-| **Google Maps** | Photorealistic 3D direkt, Ortssuche, Street View | nutzungsabhängig, Abrechnung muss aktiviert sein | [Google Cloud Console](https://console.cloud.google.com/) |
-| **OpenAI** | Sprachsteuerung, KI-Zusammenfassung | nutzungsabhängig (Kostenanzeige in der App, Sperre bei $5) | [platform.openai.com](https://platform.openai.com) |
+| **Cesium ion** | Google Photorealistic 3D, Welt-Terrain | gratis (Community-Plan, nur privat/nicht-kommerziell) | [cesium.com/ion](https://cesium.com/ion) |
+| **Google Maps** | Photorealistic 3D direkt, Ortssuche, Street View | nutzungsabhängig | [Google Cloud Console](https://console.cloud.google.com/) |
+| **OpenAI** / Gemini | Sprachsteuerung, KI-Zusammenfassung | nutzungsabhängig (Sperre bei $5) | [platform.openai.com](https://platform.openai.com) |
 | **AISStream** | Live-Schiffe | gratis | [aisstream.io](https://aisstream.io) |
 | **NASA FIRMS** | Aktive Brände | gratis | [firms.modaps.eosdis.nasa.gov](https://firms.modaps.eosdis.nasa.gov/api/map_key/) |
 | **TomTom** | Live-Verkehrsfluss | gratis (Kontingent) | [my.tomtom.com](https://my.tomtom.com/keys) |
-| **Mapillary** | Street-Level-Fotos | gratis | [mapillary.com/dashboard/developers](https://www.mapillary.com/dashboard/developers) |
+| **Mapillary** | Street-Level-Fotos | gratis | [mapillary.com](https://www.mapillary.com/dashboard/developers) |
 | **OpenSky** | Mehr Flug-Abfragen | gratis | [opensky-network.org](https://opensky-network.org) |
 
-Gemini kann statt OpenAI als KI-Anbieter gewählt werden (`GEMINI_API_KEY`).
-
-**Keys eintragen:** In der App unten rechts auf **POWER UP** klicken, Key einfügen und
-mit **SAVE KEYS** speichern. Die App startet danach neu. Ist der Chip ausgeblendet,
-öffnet `http://127.0.0.1:4173/?setup=1` dasselbe Fenster.
-
-- Die Keys landen im Klartext in `gods-eye-view/.env`. Git ignoriert diese Datei.
-  Alle möglichen Variablen stehen in `gods-eye-view/.env.example`.
-- Die Keys für **Google Maps** und **Cesium ion** sieht der Browser. Schränke sie beim
-  Anbieter ein, z. B. auf die URL `http://127.0.0.1:4173`, und setze für Google ein Budget-Limit.
-  Anleitung: [`gods-eye-view/SECURITY.md`](gods-eye-view/SECURITY.md).
-- Mit `bat\TellsAuge.bat --doctor` siehst du, welche Keys erkannt werden. Die Werte selbst
-  werden dabei nicht angezeigt.
+**Eintragen:** unten rechts **POWER UP** → Key einfügen → **SAVE KEYS** (oder
+`http://127.0.0.1:4173/?setup=1`). Die Keys landen im Klartext in `gods-eye-view/.env`, die
+Git ignoriert. Die Keys für Google Maps und Cesium ion sieht der Browser: beim Anbieter auf
+`http://127.0.0.1:4173` einschränken und für Google ein Budget-Limit setzen
+([`SECURITY.md`](gods-eye-view/SECURITY.md)). `--doctor` zeigt, welche Keys erkannt werden.
 
 ---
 
 ## Updates
 
-**App aktualisieren:** `bat\TellsAuge.bat --update`. Bei Problemen danach zusätzlich `--fresh`.
+**Tell’s Auge aktualisieren:** `bat\TellsAuge.bat --update`, bei Problemen danach
+zusätzlich `--fresh`.
 
 **Node.js aktualisieren:**
 1. Die neuste 24er-Version auf [nodejs.org/dist](https://nodejs.org/dist/) nachschlagen.
@@ -192,9 +413,8 @@ mit **SAVE KEYS** speichern. Die App startet danach neu. Ist der Chip ausgeblend
 3. Neu starten: Der Launcher lädt die neue Version und installiert die Pakete neu.
 4. Den alten Ordner `runtime/node-v<alt>-win-x64` von Hand löschen.
 
-Das Repo verlangt Node **24.x (≥ 24.14) oder 26.x**, Node 25 ist veraltet
-(siehe `engines` in `gods-eye-view/package.json`). Ab 24.22.1 sind die
-Sicherheitsfixes vom 21.10.2026 enthalten.
+Die App verlangt Node **24.x (≥ 24.14) oder 26.x** (`engines` in
+`gods-eye-view/package.json`). Ab 24.22.1 sind die Sicherheitsfixes vom 21.10.2026 enthalten.
 
 ---
 
@@ -203,53 +423,51 @@ Sicherheitsfixes vom 21.10.2026 enthalten.
 | Problem | Lösung |
 |---|---|
 | Fenster schliesst sofort / «Python nicht gefunden» | Python ≥ 3.10 installieren. Die Batch-Datei versucht zuerst `py -3`, dann `python` |
-| «Port 4173 belegt – versuche nächsten» | Kein Fehler, der Launcher nimmt automatisch 4174 usw. Die Einstellungen im Browser (z. B. KI-Anbieter) gelten aber pro Port |
+| «Die App fehlt in …\gods-eye-view» | Das Projekt ist unvollständig: neu klonen (siehe [Installation](#installation)) |
+| Register STAC-Monitor: «Die STAC-Brücke läuft nicht» | Über `Tell's Auge` bzw. `bat\TellsAuge.bat` starten (nicht `npm run dev`). Fehlt `requests`, zeigt das Register den Installationsbefehl |
+| Layer der Spezialbefliegungen bleiben leer | Zeitleiste prüfen: nicht jedes Gebiet wird jedes Jahr beflogen. **Data-Info** zeigt, welche Befliegung an einem Punkt liegt |
+| «Port 4173 belegt – versuche nächsten» | Kein Fehler; der Launcher nimmt 4174 usw. Einstellungen im Browser gelten pro Port |
 | Seite bleibt weiss / Fehler nach Update | `--fresh`, im Browser **Ctrl+F5** |
-| Ebenen *Traffic*, *Installations*, *ALPR* leer | `--update` |
-| Globus ruckelt stark | Hardwarebeschleunigung im Browser aktivieren (Chrome/Edge: `chrome://gpu` bzw. `edge://gpu` prüfen) |
-| «Zugriff verweigert» beim ersten Start | Der Virenscanner sperrt die frisch entpackte `node.exe` kurz. Der Launcher versucht es automatisch erneut, sonst einfach nochmals starten |
-| `npm ci` schlägt fehl | Internetverbindung prüfen, dann `--reinstall`. Hinter einem Firmen-Proxy vorher die Umgebungsvariable `HTTPS_PROXY` setzen |
-| «Server antwortet nach 180 s noch nicht» | Ausgabe im Konsolenfenster prüfen, der Server läuft weiter. Meldungen des Launchers stehen in `logs/launcher.log` |
-| Alles zurücksetzen | `runtime/` und `gods-eye-view/node_modules/` löschen. Der nächste Start installiert alles neu, die Keys in `.env` bleiben erhalten |
-| Register STAC-Monitor: «Die STAC-Brücke läuft nicht» | App über die Verknüpfung `Tell's Auge` bzw. `bat\TellsAuge.bat` starten (nicht `npm run dev`); fehlt `requests`, meldet es das Register mit dem Installationsbefehl |
+| Globus ruckelt stark | Hardwarebeschleunigung im Browser aktivieren (`chrome://gpu` bzw. `edge://gpu`) |
+| «Zugriff verweigert» beim ersten Start | Der Virenscanner sperrt die frisch entpackte `node.exe` kurz; der Launcher versucht es erneut, sonst nochmals starten |
+| `npm ci` schlägt fehl | Internetverbindung prüfen, dann `--reinstall`. Hinter einem Firmen-Proxy vorher `HTTPS_PROXY` setzen |
+| «Server antwortet nach 180 s noch nicht» | Ausgabe im Konsolenfenster prüfen; Meldungen stehen in `logs/launcher.log` |
+| Alles zurücksetzen | `runtime/` und `gods-eye-view/node_modules/` löschen; der nächste Start installiert alles neu (die Keys in `.env` bleiben) |
 
 ---
 
-## Sicherheit und Netzwerk
+## Sicherheit, Lizenz und Quellen
 
-- Der Server ist nur auf **diesem Rechner** erreichbar (`127.0.0.1`). Das ist gewollt,
-  denn der Server leitet Anfragen mit deinen API-Keys an die Anbieter weiter.
-- Andere Geräte im Netz (LAN) sieht der Launcher bewusst nicht vor. Wer das trotzdem will:
-  Laut Original-README kann jeder im Netz deine Keys mitbenutzen, und das Fenster
-  *Provider Settings* wird dann gesperrt. Vorher unbedingt
-  [`SECURITY.md`](gods-eye-view/SECURITY.md) lesen.
+- **Netzwerk:** Der Server ist nur auf diesem Rechner erreichbar (`127.0.0.1`). Das ist
+  gewollt, denn er leitet Anfragen mit deinen API-Keys an die Anbieter weiter. Vor einer
+  Freigabe im LAN unbedingt [`SECURITY.md`](gods-eye-view/SECURITY.md) lesen.
+- **Datenqualität:** Die App zeigt öffentliche Daten und Daten von Drittanbietern; sie können
+  verzögert, unvollständig oder falsch sein. Nicht für Navigation, Notfälle oder andere
+  sicherheitskritische Zwecke.
+- **Lizenz:** Der Code steht wie das Original unter der MIT-Lizenz
+  ([`LICENSE`](gods-eye-view/LICENSE)). Für die Daten gelten die Bedingungen der Anbieter
+  ([`DATA_SOURCES.md`](gods-eye-view/DATA_SOURCES.md)); die Geodaten von swisstopo sind frei
+  nutzbar mit Quellenangabe «© swisstopo».
+- **Deinstallation:** den Ordner `TellsAuge/` löschen. Ausserhalb wird nichts installiert
+  und nichts in der Registry verändert; im Browser bleiben höchstens Website-Daten für
+  `127.0.0.1:4173`.
 
-## Deinstallation
+### Quellen
 
-Den Ordner `TellsAuge/` löschen, das ist alles. Ausserhalb wurde nichts installiert und
-nichts in der Registry verändert. Im Browser bleiben höchstens Website-Daten für
-`127.0.0.1:4173` zurück. Diese lassen sich in den Browser-Einstellungen löschen.
+- swisstopo (2016): *Formeln und Konstanten für die Berechnung der Schweizerischen
+  schiefachsigen Zylinderprojektion und der Transformation zwischen Koordinatensystemen.*
+  Bundesamt für Landestopografie, Wabern.
+- Wheaton, J. M., Brasington, J., Darby, S. E. & Sear, D. A. (2010): Accounting for
+  uncertainty in DEMs from repeat topographic surveys. *Earth Surface Processes and
+  Landforms* 35, 136–156.
+- Brewer, C. A. (2003): ColorBrewer, [colorbrewer2.org](https://colorbrewer2.org).
+- STAC Specification 1.0.0, [stacspec.org](https://stacspec.org); COPC 1.0,
+  [copc.io](https://copc.io); OGC Cloud Optimized GeoTIFF Standard (2023).
 
----
+### Weiterführend
 
-## Hintergrund und Grenzen
-
-- **Technik:** Vue 3 und Pinia (Oberfläche), [CesiumJS](https://cesium.com/platform/cesiumjs/)
-  (Globus), Vite (Dev-Server). Cesium rechnet auf dem WGS84-Ellipsoid mit erdfesten
-  kartesischen Koordinaten (ECEF, vgl. EPSG:4978). Das Gebäudemodell kommt über
-  [3D Tiles](https://www.ogc.org/standards/3dtiles/), einen OGC Community Standard.
-  Eigene Schweizer Daten in LV95 (EPSG:2056) müssen für Cesium nach WGS84 transformiert werden.
-- **Datenqualität:** Die App zeigt öffentliche Daten und Daten von Drittanbietern.
-  Sie können verzögert, unvollständig, modelliert oder falsch sein. Die App ist **nicht** für
-  Navigation, Notfälle oder andere sicherheitskritische Zwecke gedacht
-  (Hinweis im Original-README).
-- **Lizenz:** Der App-Code steht unter der MIT-Lizenz
-  ([`LICENSE`](gods-eye-view/LICENSE)). Für die einzelnen Datenquellen gelten eigene
-  Bedingungen ([`DATA_SOURCES.md`](gods-eye-view/DATA_SOURCES.md)).
-
-## Weiterführend
-
-- Original-README mit Funktionsübersicht, Tastatur- und Sprachbefehlen: [`gods-eye-view/README.md`](gods-eye-view/README.md)
-- Aktueller technischer Stand: [`gods-eye-view/docs/CURRENT-STATE.md`](gods-eye-view/docs/CURRENT-STATE.md)
-- Sicherheitsmodell: [`gods-eye-view/SECURITY.md`](gods-eye-view/SECURITY.md)
-- Projekt auf GitHub: <https://github.com/bilawalsidhu/gods-eye-view>
+- STAC-Monitor: [`stac-monitor/README.md`](stac-monitor/README.md)
+- Original-README mit allen Funktionen des Originals: [`gods-eye-view/README.md`](gods-eye-view/README.md)
+- Technischer Stand der App: [`gods-eye-view/docs/CURRENT-STATE.md`](gods-eye-view/docs/CURRENT-STATE.md)
+- Original-Projekt: <https://github.com/bilawalsidhu/gods-eye-view>
+- Daten: [STAC-Browser der Collection](https://data.geo.admin.ch/browser/index.html#/collections/ch.swisstopo.spezialbefliegungen)

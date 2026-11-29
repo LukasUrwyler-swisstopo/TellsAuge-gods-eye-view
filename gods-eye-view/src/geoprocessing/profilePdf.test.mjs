@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { approximateWidth, createPdfDocument, winAnsiBytes } from '../export/pdfWriter.js';
-import { createProfilePdf, drawMapOverlay, mapExtent, niceScaleLength, overviewMap, wmsMapUrl } from './profilePdf.js';
+import { createProfilePdf, drawMapOverlay, mapExtent, niceScaleLength, overviewLayer, overviewMap, wmsMapUrl } from './profilePdf.js';
 import { seriesStatistics } from './profile.js';
 import { formatNumber, setLocale } from '../i18n/index.js';
 
@@ -99,6 +99,20 @@ test('Übersichtskarte im Register: LK25, Linie in Anzeigepixeln, Massstab', () 
   // 1500 m auf 320 px: 30 % = 450 m → Balken 200 m.
   assert.equal(map.scaleBar.label, '200 m');
   assert.equal(map.scaleBar.px, 42.7);
+  assert.equal(map.caption, 'National map 1:25,000 © swisstopo');
+});
+
+test('Übersichtskarte: LK25 bis unter 5 m je Bildpixel, darüber die Landeskarte nach Massstab', () => {
+  assert.equal(overviewLayer([0, 0, 3199, 2400], 640), 'ch.swisstopo.pixelkarte-farbe-pk25.noscale');
+  assert.equal(overviewLayer([0, 0, 3200, 2400], 640), 'ch.swisstopo.pixelkarte-farbe');
+  // 10 km lange Linie: 15 km breit auf 640 px ≈ 23 m/px → LK50 und kleiner.
+  const long = overviewMap([
+    { east: 2600000, north: 1200000 },
+    { east: 2610000, north: 1200000 },
+  ]);
+  assert.equal(new URL(long.src).searchParams.get('LAYERS'), 'ch.swisstopo.pixelkarte-farbe');
+  assert.equal(long.caption, 'National map © swisstopo (scale by extent)');
+  assert.equal(long.scaleBar.label, '2 km');
 });
 
 function sampleProfile() {
@@ -139,12 +153,29 @@ test('Profil-PDF mit Karte: Grafik und Kartenbild eingebettet', async () => {
   });
   assert.equal(mapError, null);
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].widthPx > 300 && calls[0].heightPx > 300, 'map rendered at print resolution');
+  // Kleine Übersichtskarte 180 × 135 pt bei 3 px/pt, Zeichen in pt bemessen.
+  assert.deepEqual([calls[0].widthPx, calls[0].heightPx], [540, 405]);
+  assert.ok(Math.abs(calls[0].unit - 2.4) < 1e-9, 'unit = 0.8 pt in image pixels');
   const text = assertValidStructure(bytes);
   assert.ok(text.includes('/Filter /FlateDecode'), 'chart is lossless');
   assert.ok(text.includes('/Filter /DCTDecode'), 'map is JPEG');
   assert.ok(text.includes('Bern \\(Test\\)'));
-  assert.ok(text.includes('National map \\251 swisstopo'));
+  assert.ok(text.includes('National map 1:25,000 \\251 swisstopo'));
+  // Tabelle rechts der Karte: Rand 30 + Karte 180 + Abstand 14 + Farbmarke 20.
+  assert.match(text, / 244 [\d.]+ Td \(Terrain swissALTI3D\) Tj/);
+});
+
+test('Profil-PDF: ohne Karte beginnt die Tabelle am Rand; lange Linie mit Landeskarte nach Massstab', async () => {
+  const without = await createProfilePdf(sampleProfile(), { includeMap: false, measure: approximateWidth, rasterize: fakeChart });
+  assert.match(latin1(without.bytes), / 50 [\d.]+ Td \(Terrain swissALTI3D\) Tj/);
+  const long = { ...sampleProfile(), points: [{ east: 2600000, north: 1200000 }, { east: 2612000, north: 1203000 }] };
+  const { bytes } = await createProfilePdf(long, {
+    includeMap: true,
+    measure: approximateWidth,
+    rasterize: fakeChart,
+    renderMap: async (profile, options) => ({ bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), width: options.widthPx, height: options.heightPx }),
+  });
+  assert.ok(latin1(bytes).includes('National map \\251 swisstopo \\(scale by extent\\)'));
 });
 
 test('Profil-PDF ohne Karte; fällt die Karte aus, entsteht das PDF trotzdem', async () => {

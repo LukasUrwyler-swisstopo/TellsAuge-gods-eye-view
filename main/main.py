@@ -1,7 +1,8 @@
-"""
-Tell's Auge – Launcher für Windows (auf Basis der Open-Source-App God's Eye View).
+r"""
+Tell's Auge – Launcher für Windows (Mod der Open-Source-App God's Eye View).
 
-Startet die Web-App https://github.com/bilawalsidhu/gods-eye-view isoliert:
+Startet die Web-App in gods-eye-view/ (für Tell's Auge umgebaute Fassung von
+https://github.com/bilawalsidhu/gods-eye-view) isoliert:
 
 * Portables Node.js (Version fix, SHA-256-geprüft) unter ./runtime – keine
   systemweite Installation, keine Konflikte mit anderen Node-Versionen.
@@ -44,7 +45,9 @@ from pathlib import Path
 # die das README des Repos verlangt.
 NODE_VERSION = "24.22.2"
 NODE_DIST_URL = f"https://nodejs.org/dist/v{NODE_VERSION}"
-REPO_URL = "https://github.com/bilawalsidhu/gods-eye-view.git"
+# Repo des ganzen Projekts (gods-eye-view/ ist darin ein normaler Ordner,
+# kein eigenes Git-Repo mehr; das Original zu klonen gäbe die App ohne Mod).
+PROJECT_URL = "https://github.com/LukasUrwyler-swisstopo/TellsAuge-gods-eye-view.git"
 DEFAULT_PORT = 4173
 HOST = "127.0.0.1"
 READY_TIMEOUT_S = 180
@@ -151,17 +154,21 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> None:
 
 # --- Schritte --------------------------------------------------------------
 def ensure_repo(update: bool) -> None:
-    git = shutil.which("git")
     if not (REPO_DIR / "package.json").is_file():
-        if not git:
-            raise LauncherError(f"Repo fehlt in {REPO_DIR} und git ist nicht installiert.")
-        log.info("Repo fehlt – klone %s", REPO_URL)
-        run([git, "clone", REPO_URL, str(REPO_DIR)], cwd=BASE_DIR)
-    elif update:
-        if not git:
-            raise LauncherError("--update benötigt git.")
-        log.info("Aktualisiere Repo (git pull --ff-only)")
-        run([git, "pull", "--ff-only"], cwd=REPO_DIR)
+        raise LauncherError(
+            f"Die App fehlt in {REPO_DIR}. Das Projekt vollständig klonen: "
+            f"git clone {PROJECT_URL} TellsAuge"
+        )
+    if not update:
+        return
+    git = shutil.which("git")
+    if not git:
+        raise LauncherError("--update benötigt git.")
+    if not (BASE_DIR / ".git").exists():
+        raise LauncherError(f"{BASE_DIR} ist kein Git-Klon; --update geht nur mit einem Klon von {PROJECT_URL}.")
+    # Ganzes Projekt aktualisieren (App, Launcher, STAC-Monitor), nur vorwärts.
+    log.info("Aktualisiere das Projekt (git pull --ff-only)")
+    run([git, "pull", "--ff-only"], cwd=BASE_DIR)
 
 
 def ensure_node() -> None:
@@ -345,7 +352,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Tell's Auge starten")
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help="Startport (Default 4173)")
     p.add_argument("--no-browser", action="store_true", help="Browser nicht automatisch öffnen")
-    p.add_argument("--update", action="store_true", help="Repo per git pull aktualisieren")
+    p.add_argument("--update", action="store_true", help="Projekt per git pull aktualisieren (nur vorwärts)")
     p.add_argument("--reinstall", action="store_true", help="npm ci erzwingen")
     p.add_argument("--fresh", action="store_true", help="Vite-Cache vor dem Start löschen")
     p.add_argument("--doctor", action="store_true", help="Setup-Diagnose des Repos ausführen und beenden")

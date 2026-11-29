@@ -3,10 +3,10 @@ import { computed, ref } from 'vue';
 import { formatNumber, t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 
-// Register "Höhenprofil - NAME": Grafik, Übersichtskarte (LK25) neben den
-// Kennwerten je Quelle und Export. Das PDF (A4 quer) entsteht direkt im
-// Browser (geoprocessing/profilePdf.js), auf Wunsch mit einem
-// Kartenausschnitt (Landeskarte) und der Profillinie.
+// Register "Höhenprofil - NAME": Grafik, Übersichtskarte (LK25, bei langen
+// Linien die Landeskarte im passenden Massstab) neben den Kennwerten je
+// Quelle und Export. Das PDF (A4 quer) entsteht direkt im Browser
+// (geoprocessing/profilePdf.js), auf Wunsch mit derselben Übersichtskarte.
 const props = defineProps({ profile: { type: Object, required: true } });
 const display = useDisplayStore();
 const withMap = ref(true);
@@ -40,7 +40,7 @@ const coord = (point) =>
         </p>
       </div>
       <div class="gev-profile-actions">
-        <label class="gev-profile-option" :title="t('Adds a map section (national map, LV95) with the profile line next to the chart.')">
+        <label class="gev-profile-option" :title="t('Adds an overview map (national map, LV95) with the profile line next to the table.')">
           <input v-model="withMap" type="checkbox" :disabled="profile.busy" />{{ t('Map with profile line') }}
         </label>
         <button type="button" class="is-primary" :disabled="profile.busy" :title="t('Creates the PDF (A4 landscape) directly, without the print dialog')" @click="display.act('exportProfilePdf', profile.id, { map: withMap })">
@@ -74,7 +74,7 @@ const coord = (point) =>
             <text :x="overview.scaleBar.px + 5" y="0" translate="no">{{ overview.scaleBar.label }}</text>
           </g>
         </svg>
-        <figcaption>{{ t('National map 1:25,000 © swisstopo') }}</figcaption>
+        <figcaption>{{ overview.caption }}</figcaption>
       </figure>
       <div class="gev-profile-table-wrap">
         <table class="gev-profile-table">
