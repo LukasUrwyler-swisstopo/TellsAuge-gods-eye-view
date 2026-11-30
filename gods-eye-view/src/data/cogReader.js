@@ -10,6 +10,11 @@
  * der Browser; 4-Band-Kacheln (RGBN, ab 2026) `jpegDecoder.js`, weil der
  * Browser 4 Komponenten als CMYK liest.
  *
+ * Verlustfrei komprimierte 8-Bit-Bilder (DEFLATE/LZW/keine, Predictor 1 oder
+ * 2, 1/3/4 Bänder pixelweise verschachtelt) dekodiert `readCogTile` selbst;
+ * so liefert swisstopo z.B. das Quick-DOP ram-2025-05-19t12570000 (Upload
+ * 30.11.2026, DEFLATE + Predictor 2).
+ *
  * Höhenraster (DSM-Raster: Float32, LZW, NoData −3.4e38; per Tag-Lesung
  * geprüft) liest `readCogRaster` als Werte statt als Bild: unkomprimiert,
  * LZW oder Deflate, Predictor 1, 2 oder 3, 8/16/32 Bit, ein Band. Alles
@@ -74,6 +79,7 @@ const TAG = Object.freeze({
   tileHeight: 323,
   tileOffsets: 324,
   tileByteCounts: 325,
+  planar: 284,
   predictor: 317,
   jpegTables: 347,
   sampleFormat: 339,
@@ -196,6 +202,7 @@ export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a
     bits: tags.get(TAG.bitsPerSample)?.[0] ?? 1,
     samples: tags.get(TAG.samplesPerPixel)?.[0] ?? 1,
     predictor: tags.get(TAG.predictor)?.[0] ?? 1,
+    planar: tags.get(TAG.planar)?.[0] ?? 1,
     sampleFormat: tags.get(TAG.sampleFormat)?.[0] ?? 1,
     jpegTables: tags.get(TAG.jpegTables) || null,
     isMask: ((tags.get(TAG.subfileType)?.[0] ?? 0) & 4) !== 0,
@@ -408,6 +415,48 @@ function decodeFourBandTile(parts, level, bands) {
   return rgba;
 }
 
+/**
+ * 8-Bit-Kachel ohne JPEG (keine, LZW, Deflate; Predictor 1 oder 2; 1, 3 oder
+ * 4 Bänder pixelweise verschachtelt) → RGBA, Alpha 255.
+ */
+async function decodeLosslessTile(raw, level, bands) {
+  const { samples, tileWidth, tileHeight } = level;
+  if (level.bits !== 8 || ![1, 3, 4].includes(samples) || (samples > 1 && level.planar !== 1))
+    throw new Error(
+      `Unsupported COG tile (${samples} × ${level.bits} bit, planar ${level.planar})`,
+    );
+  if (level.predictor !== 1 && level.predictor !== 2)
+    throw new Error(`Unsupported COG tile (predictor ${level.predictor})`);
+  const pixels = tileWidth * tileHeight;
+  const length = pixels * samples;
+  const bytes =
+    level.compression === 5
+      ? decodeTiffLzw(raw, length)
+      : level.compression === 1
+        ? raw
+        : await inflate(raw);
+  if (bytes.length < length) throw new Error('COG tile is truncated');
+  if (level.predictor === 2) {
+    // Waagrechte Differenzen je Band: Abstand = Anzahl Bänder.
+    const rowLength = tileWidth * samples;
+    for (let y = 0; y < tileHeight; y += 1) {
+      const end = (y + 1) * rowLength;
+      for (let i = y * rowLength + samples; i < end; i += 1)
+        bytes[i] = (bytes[i] + bytes[i - samples]) & 0xff;
+    }
+  }
+  const [r, g, b] =
+    samples === 1 ? [0, 0, 0] : samples === 4 ? COG_BAND_MAPS[bands] || COG_BAND_MAPS.rgb : COG_BAND_MAPS.rgb;
+  const rgba = new Uint8ClampedArray(pixels * 4);
+  for (let p = 0, s = 0, o = 0; p < pixels; p += 1, s += samples, o += 4) {
+    rgba[o] = bytes[s + r];
+    rgba[o + 1] = bytes[s + g];
+    rgba[o + 2] = bytes[s + b];
+    rgba[o + 3] = 255;
+  }
+  return rgba;
+}
+
 /** 1-/3-Band-Kachel über den JPEG-Decoder des Browsers. */
 async function decodeBrowserTile(parts, level) {
   const bitmap = await createImageBitmap(new Blob(parts, { type: 'image/jpeg' }));
@@ -420,8 +469,9 @@ async function decodeBrowserTile(parts, level) {
 
 /**
  * Eine Kachel einer Stufe laden und als RGBA dekodieren (Alpha aus der Maske).
- * 1- und 3-Band-Kacheln brauchen `createImageBitmap` und `OffscreenCanvas`
- * (Browser); 4-Band-Kacheln (RGBN) dekodiert `jpegDecoder.js`.
+ * JPEG: 1- und 3-Band-Kacheln brauchen `createImageBitmap` und
+ * `OffscreenCanvas` (Browser); 4-Band-Kacheln (RGBN) dekodiert
+ * `jpegDecoder.js`. Verlustfreie 8-Bit-Kacheln: `decodeLosslessTile`.
  * @param {object} [options]
  * @param {'rgb'|'nrg'} [options.bands] Bandzuordnung für 4-Band-COGs
  *   (`COG_BAND_MAPS`); ohne Wirkung bei 1- und 3-Band-COGs.
@@ -436,21 +486,25 @@ export async function readCogTile(cog, levelIndex, tileX, tileY, { fetchImpl = (
   const size = level.counts[index];
   if (!size) return null;
   const maskSize = level.mask?.counts[index] || 0;
-  const [jpeg, maskBytes] = await Promise.all([
+  const [tile, maskBytes] = await Promise.all([
     fetchRange(fetchImpl, cog.url, offset, size, signal),
     maskSize
       ? fetchRange(fetchImpl, cog.url, level.mask.offsets[index], maskSize, signal)
       : null,
   ]);
-  // Abgekürzte JPEG-Ströme: Tabellen (ohne ihr EOI) vor die Kachel (ohne SOI).
-  const tables = level.jpegTables;
-  const parts = tables
-    ? [tables.subarray(0, tables.length - 2), jpeg.subarray(2)]
-    : [jpeg];
-  const rgba =
-    level.samples === 4
-      ? decodeFourBandTile(parts, level, bands)
-      : await decodeBrowserTile(parts, level);
+  let rgba;
+  if (level.compression !== 7) rgba = await decodeLosslessTile(tile, level, bands);
+  else {
+    // Abgekürzte JPEG-Ströme: Tabellen (ohne ihr EOI) vor die Kachel (ohne SOI).
+    const tables = level.jpegTables;
+    const parts = tables
+      ? [tables.subarray(0, tables.length - 2), tile.subarray(2)]
+      : [tile];
+    rgba =
+      level.samples === 4
+        ? decodeFourBandTile(parts, level, bands)
+        : await decodeBrowserTile(parts, level);
+  }
   if (maskBytes) {
     const bits = await inflate(maskBytes);
     const rowBytes = Math.ceil(level.tileWidth / 8);
