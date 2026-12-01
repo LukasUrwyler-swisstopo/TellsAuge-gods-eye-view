@@ -375,11 +375,16 @@ html:not([lang='en']):not(:lang(zh)):not(:lang(ja))
 }
 
 /* ── Loading Screen ───────────────────────────── */
+/* Eigener, fester Hintergrund statt var(--bg-dark): das Layout "ArcGIS Pro"
+   legt --bg-dark während des Starts auf sein Grau (#1e1e1e), der Ladebildschirm
+   bleibt aber vom ersten Bild bis zum Ausblenden dunkel (Vorgabe von Lukas,
+   2026-12-01). Titelfeld und Zeichenfarben des Intros sind darauf abgestimmt. */
 #loading-screen {
+  --loader-bg: #0a0a0f;
   position: fixed;
   inset: 0;
   z-index: 1000;
-  background: var(--bg-dark);
+  background: var(--loader-bg);
   display: flex;
   align-items: center;
   justify-content: center;

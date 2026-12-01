@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createGoogleTokenSource } from './maps/googleTokens.js';
 import {
+  isRateLimitError,
   loadPhotorealisticTileset,
   selectMapStartupRoute,
 } from './mapStartup.js';
@@ -313,4 +314,108 @@ test('a server without tokens falls back to ion', async () => {
   assert.equal(result.route, 'google-ion');
   assert.equal(result.errors.length, 1);
   assert.equal(Cesium.calls.length, 1);
+});
+
+/** Ein gedrosselter Abruf wie von Cesium (RequestErrorEvent, HTTP 429). */
+function rateLimited() {
+  return Object.assign(new Error('Request has failed. Status Code: 429'), {
+    statusCode: 429,
+  });
+}
+
+test('a rate-limited Google 3D request waits and tries again', async () => {
+  const tileset = { id: 'ion-after-wait' };
+  const Cesium = fakeCesium([rateLimited(), rateLimited(), tileset]);
+  const waits = [];
+  const notices = [];
+  const result = await loadPhotorealisticTileset(Cesium, {
+    cesiumToken: 'ion-secret',
+    retryDelaysMs: [10, 20, 30],
+    wait: async (ms) => waits.push(ms),
+    onRetry: (info) => notices.push([info.attempt, info.delayMs]),
+  });
+  assert.equal(result.tileset, tileset);
+  assert.equal(result.route, 'google-ion');
+  assert.equal(result.errors.length, 2);
+  assert.deepEqual(waits, [10, 20]);
+  assert.deepEqual(notices, [
+    [1, 10],
+    [2, 20],
+  ]);
+  assert.equal(Cesium.calls.length, 3);
+});
+
+test('only the rate-limited route is tried again', async () => {
+  const tileset = { id: 'ion-after-wait' };
+  const Cesium = fakeCesium([new Error('direct denied'), rateLimited(), tileset]);
+  const result = await loadPhotorealisticTileset(Cesium, {
+    googleApiKey: 'google-secret',
+    cesiumToken: 'ion-secret',
+    retryDelaysMs: [5],
+    wait: async () => {},
+  });
+  assert.equal(result.tileset, tileset);
+  assert.equal(result.route, 'google-ion');
+  assert.equal(Cesium.calls.length, 3);
+  assert.equal(Cesium.calls[2].ionToken, 'ion-secret');
+});
+
+test('a lasting rate limit ends on the keyless fallback after the last wait', async () => {
+  const Cesium = fakeCesium([rateLimited(), rateLimited(), rateLimited()]);
+  const waits = [];
+  const result = await loadPhotorealisticTileset(Cesium, {
+    cesiumToken: 'ion-secret',
+    retryDelaysMs: [1, 2],
+    wait: async (ms) => waits.push(ms),
+  });
+  assert.equal(result.tileset, null);
+  assert.equal(result.route, 'osm');
+  assert.equal(result.errors.length, 3);
+  assert.deepEqual(waits, [1, 2]);
+});
+
+test('other errors and an aborted start do not wait', async () => {
+  const waits = [];
+  const denied = fakeCesium([new Error('ion denied')]);
+  const result = await loadPhotorealisticTileset(denied, {
+    cesiumToken: 'ion-secret',
+    wait: async (ms) => waits.push(ms),
+  });
+  assert.equal(result.tileset, null);
+  assert.deepEqual(waits, []);
+
+  const controller = new AbortController();
+  controller.abort();
+  const aborted = fakeCesium([rateLimited()]);
+  const stopped = await loadPhotorealisticTileset(aborted, {
+    cesiumToken: 'ion-secret',
+    signal: controller.signal,
+    wait: async (ms) => waits.push(ms),
+  });
+  assert.equal(stopped.tileset, null);
+  assert.deepEqual(waits, []);
+});
+
+test('the default wait stops when the start is aborted', async () => {
+  const controller = new AbortController();
+  const Cesium = fakeCesium([rateLimited(), { id: 'never' }]);
+  const started = Date.now();
+  const loading = loadPhotorealisticTileset(Cesium, {
+    cesiumToken: 'ion-secret',
+    retryDelaysMs: [60_000],
+    signal: controller.signal,
+  });
+  setTimeout(() => controller.abort(), 20);
+  const result = await loading;
+  assert.equal(result.tileset, null);
+  assert.ok(Date.now() - started < 5000);
+  assert.equal(Cesium.calls.length, 1);
+});
+
+test('rate limits are told apart from other failures', () => {
+  assert.equal(isRateLimitError({ statusCode: 429 }), true);
+  assert.equal(isRateLimitError(new Error('Request has failed. Status Code: 429')), true);
+  assert.equal(isRateLimitError('RESOURCE_EXHAUSTED: Quota exceeded'), true);
+  assert.equal(isRateLimitError(new Error('Request has failed. Status Code: 403')), false);
+  assert.equal(isRateLimitError(null), false);
 });

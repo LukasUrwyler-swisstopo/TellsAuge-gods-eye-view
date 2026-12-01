@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as automation from './basemapAutomation.js';
 
-const { POINT_CLOUD_LAYER_IDS, linkPointCloudDarkCanvas } = automation;
+const { createZoomDarkCanvas } = automation;
 
 /** Layer-Manager als Attrappe: setEnabled meldet "visibility" wie der echte. */
 function fakeDataManager(initial = []) {
@@ -25,7 +25,7 @@ function fakeDataManager(initial = []) {
 
 /** Basemap als Attrappe mit denselben Regeln wie maps/basemapControl.js. */
 function fakeBasemap() {
-  const state = { darkCanvas: false, darkAuto: false, swiss: false, swissAuto: false };
+  const state = { darkCanvas: false, darkAuto: false, swiss: false };
   return {
     state,
     setDarkCanvas(on) {
@@ -42,86 +42,85 @@ function fakeBasemap() {
       state.darkAuto = false;
       state.darkCanvas = false;
     },
-    select(id) {
-      state.swissAuto = false;
-      state.swiss = id === 'swisstopo';
-    },
-    requestAutoSwiss() {
-      if (state.swiss) return;
-      state.swiss = true;
-      state.swissAuto = true;
-    },
-    releaseAutoSwiss() {
-      if (!state.swissAuto) return;
-      state.swissAuto = false;
-      state.swiss = false;
-    },
   };
 }
 
-test('die Punktwolken-Ebenen sind die DSM-PointCloud von GLAMOS und Rapid Mapping', () => {
-  assert.deepEqual([...POINT_CLOUD_LAYER_IDS].sort(), [
-    'ch-glamos-pointcloud',
-    'ch-rm-pointcloud',
-  ]);
-});
-
-test('Dark Canvas geht mit der ersten Punktwolke an und mit der letzten aus', () => {
+test('Ebenen aus dem Contents Pane schalten Dark Canvas nicht, auch Punktwolken nicht', () => {
   const dataManager = fakeDataManager();
   const basemap = fakeBasemap();
-  const unlink = linkPointCloudDarkCanvas({ dataManager, basemap });
+  const zoom = createZoomDarkCanvas({ dataManager, basemap });
   try {
-    dataManager.setEnabled('flights', true);
-    assert.equal(basemap.state.darkCanvas, false, 'andere Ebenen zählen nicht');
-    dataManager.setEnabled('ch-glamos-pointcloud', true);
-    assert.equal(basemap.state.darkCanvas, true);
+    for (const id of ['ch-glamos-pointcloud', 'ch-rm-pointcloud', 'ch-glamos-dop', 'ch-swissimage'])
+      dataManager.setEnabled(id, true);
+    assert.equal(basemap.state.darkCanvas, false);
+    assert.equal(basemap.state.swiss, false, 'swisstopo-Layer schalten die Basemap nicht um');
+  } finally {
+    zoom.destroy();
+  }
+});
+
+test('Zoom to Asset: Dark Canvas an, für jedes Asset; aus mit der letzten so gezeigten Ebene', () => {
+  const dataManager = fakeDataManager();
+  const basemap = fakeBasemap();
+  const zoom = createZoomDarkCanvas({ dataManager, basemap });
+  try {
+    dataManager.setEnabled('ch-glamos-dop', true);
+    assert.equal(zoom.shown('ch-glamos-dop'), true);
+    assert.equal(basemap.state.darkCanvas, true, 'auch ein Raster (DOP)');
     dataManager.setEnabled('ch-rm-pointcloud', true);
-    dataManager.setEnabled('ch-glamos-pointcloud', false);
-    assert.equal(basemap.state.darkCanvas, true, 'eine Punktwolke ist noch an');
+    zoom.shown('ch-rm-pointcloud');
+    // Eine von Hand eingeschaltete Ebene zählt nicht mit.
+    dataManager.setEnabled('ch-glamos-dsm', true);
+    dataManager.setEnabled('ch-glamos-dop', false);
+    assert.equal(basemap.state.darkCanvas, true, 'die Punktwolke ist noch an');
     dataManager.setEnabled('ch-rm-pointcloud', false);
     assert.equal(basemap.state.darkCanvas, false);
   } finally {
-    unlink();
+    zoom.destroy();
   }
 });
 
-test('ein von Hand eingeschaltetes Dark Canvas bleibt nach den Punktwolken an', () => {
+test('Zoom to Asset auf eine Ebene, die nicht angeht: nichts geschieht', () => {
   const dataManager = fakeDataManager();
   const basemap = fakeBasemap();
-  const unlink = linkPointCloudDarkCanvas({ dataManager, basemap });
+  const zoom = createZoomDarkCanvas({ dataManager, basemap });
+  try {
+    assert.equal(zoom.shown('ch-glamos-pointcloud'), false);
+    assert.equal(basemap.state.darkCanvas, false);
+  } finally {
+    zoom.destroy();
+  }
+});
+
+test('ein von Hand eingeschaltetes Dark Canvas bleibt; von Hand aus bleibt aus bis zum nächsten Zoom', () => {
+  const dataManager = fakeDataManager(['ch-rm-pointcloud', 'ch-glamos-dop']);
+  const basemap = fakeBasemap();
+  const zoom = createZoomDarkCanvas({ dataManager, basemap });
   try {
     basemap.setDarkCanvas(true);
-    dataManager.setEnabled('ch-rm-pointcloud', true);
+    zoom.shown('ch-rm-pointcloud');
     dataManager.setEnabled('ch-rm-pointcloud', false);
-    assert.equal(basemap.state.darkCanvas, true);
+    assert.equal(basemap.state.darkCanvas, true, 'von Hand bleibt von Hand');
+    basemap.setDarkCanvas(false);
+    zoom.shown('ch-glamos-dop');
+    assert.equal(basemap.state.darkCanvas, true, 'der nächste Klick schaltet wieder');
   } finally {
-    unlink();
+    zoom.destroy();
   }
 });
 
-test('swisstopo-Layer schalten die Basemap nicht um (nur die Alpen-Regel wählt swisstopo 3D)', () => {
-  // In Bern bleibt Google 3D mit dem Bundeshaus, auch mit swisstopo-Layern.
-  assert.equal(automation.linkSwisstopoBasemap, undefined);
-  assert.equal(automation.SWISSTOPO_LAYER_IDS, undefined);
-  const dataManager = fakeDataManager();
-  const basemap = fakeBasemap();
-  const unlink = linkPointCloudDarkCanvas({ dataManager, basemap });
-  try {
-    for (const id of ['ch-swissimage', 'ch-glamos-dop', 'ch-rm-qdop', 'ch-glamos-pointcloud'])
-      dataManager.setEnabled(id, true);
-    assert.equal(basemap.state.swiss, false);
-    assert.equal(basemap.state.darkCanvas, true, 'die Punktwolke schaltet nur Dark Canvas');
-  } finally {
-    unlink();
-  }
-});
-
-test('schon eingeschaltete Layer zählen beim Verbinden mit; gelöst schaltet nichts mehr', () => {
+test('nach destroy schaltet nichts mehr; ohne Basemap ist alles still', () => {
   const dataManager = fakeDataManager(['ch-glamos-pointcloud']);
   const basemap = fakeBasemap();
-  const unlinkDark = linkPointCloudDarkCanvas({ dataManager, basemap });
-  assert.equal(basemap.state.darkCanvas, true);
-  unlinkDark();
+  const zoom = createZoomDarkCanvas({ dataManager, basemap });
+  zoom.shown('ch-glamos-pointcloud');
+  zoom.destroy();
   dataManager.setEnabled('ch-glamos-pointcloud', false);
-  assert.equal(basemap.state.darkCanvas, true);
+  assert.equal(basemap.state.darkCanvas, true, 'gelöst: kein Ausschalten mehr');
+  dataManager.setEnabled('ch-glamos-pointcloud', true);
+  assert.equal(zoom.shown('ch-glamos-pointcloud'), false);
+  const silent = createZoomDarkCanvas({ dataManager, basemap: null });
+  assert.equal(silent.shown('ch-glamos-pointcloud'), false);
+  silent.destroy();
+  assert.equal(automation.linkPointCloudDarkCanvas, undefined, 'die Punktwolken-Automatik ist weg');
 });

@@ -318,6 +318,57 @@ test('Zoom to Asset mit einem Foto: Register "Einzelphoto - EBO" mit Foto, Zeit 
   }
 });
 
+test('Zoom to Asset: Ebene an, dann Dark Canvas für das gezeigte Asset; ohne eigene Ebene nicht', async () => {
+  const id = 'kry-2025-09-06t12150000';
+  const key = `${id}-dsm-raster.tif`;
+  const items = [{ id, display: id, assets: [{ key, ext: '.tif', status: '–', kind: 'none' }, { key: 'thumbnail', ext: '.tif', status: '–', kind: 'none' }] }];
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/api/status')) return reply(200, { ok: true, itemsLoaded: true });
+    if (url.includes('/api/log')) return reply(200, { lines: [], seq: 0 });
+    if (url.endsWith('/api/items')) return reply(200, { items, itemCount: 1, assetCount: 2, collectionCount: 1 });
+    if (url.endsWith('/api/globe'))
+      return reply(200, { items: [{ id, bbox: [8.0, 46.4, 8.1, 46.5], properties: { datetime: '2025-09-06T12:15:00Z' } }] });
+    return reply(404, {});
+  };
+  const enabled = new Set();
+  const dataManager = {
+    layers: new Map([['ch-glamos-dsm-raster', { module: {} }]]),
+    setEnabled: async (layerId, on) => (on ? enabled.add(layerId) : enabled.delete(layerId)),
+    isEnabled: (layerId) => enabled.has(layerId),
+  };
+  const shown = [];
+  let flights = 0;
+  let actions = null;
+  const tool = initStacMonitor({
+    viewer: { camera: { flyTo: () => (flights += 1) } },
+    dataManager,
+    darkCanvas: { shown: (layerId) => shown.push([layerId, enabled.has(layerId)]) },
+    publish: () => {},
+    connect: (next) => ((actions = next), () => {}),
+    fetchImpl,
+    saver: {},
+    workspace: { open() {}, activate() {}, close() {} },
+    index: { ensure: async () => {}, entries: () => [] },
+    clock: { seek() {} },
+  });
+  try {
+    await tool.open();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    actions.stacSelect({ asset: `${id}::${key}` });
+    actions.stacZoomToAsset();
+    await waitFor(() => flights === 1);
+    assert.deepEqual(shown, [['ch-glamos-dsm-raster', true]], 'erst die Ebene an, dann Dark Canvas');
+    // Ein Asset ohne eigene Ebene: nur hinzoomen, kein Dark Canvas.
+    actions.stacSelect({ all: false });
+    actions.stacSelect({ asset: `${id}::thumbnail` });
+    actions.stacZoomToAsset();
+    await waitFor(() => flights === 2);
+    assert.equal(shown.length, 1);
+  } finally {
+    tool.destroy();
+  }
+});
+
 test('Zoom to Asset: ein Asset, bis zu 6 Fotos, sonst ein Hinweis neben dem Knopf', () => {
   const photo = (i) => `ram-${i}::ram-${i}-ebo-photo.jpg`;
   assert.deepEqual(zoomPlan(new Set(['kry-a::kry-a-dsm-raster.tif'])), { kind: 'asset' });

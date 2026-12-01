@@ -15,19 +15,70 @@ export function selectMapStartupRoute({
 }
 
 /**
+ * Wartezeiten (ms) vor neuen Versuchen, wenn Google 3D gedrosselt wird
+ * (HTTP 429). Über Cesium ion kommt Google 3D aus einem Google-Projekt, das
+ * sich alle ion-Nutzer teilen; dessen Kontingent "3D Tiles root requests per
+ * minute" ist zeitweise ausgeschöpft (gemessen 2026-12-01, abends auch über
+ * eine Minute lang). Kurze Spitzen überbrücken die Wartezeiten (zusammen 30 s);
+ * bei Dauerlast geht der Start danach ohne Google 3D weiter, statt eine
+ * Minute zu hängen. Abhilfe dafür: ein eigener GOOGLE_MAPS_API_KEY (eigenes
+ * Kontingent, Weg 'google-direct').
+ */
+export const RATE_LIMIT_RETRY_MS = Object.freeze([2000, 4000, 8000, 16000]);
+
+/** Gedrosselt (HTTP 429 / RESOURCE_EXHAUSTED) statt abgelehnt oder kaputt? */
+export function isRateLimitError(error) {
+  if (error?.statusCode === 429) return true;
+  const text = String(error?.message ?? error ?? '');
+  return /\b429\b|RESOURCE_EXHAUSTED|quota exceeded/i.test(text);
+}
+
+/** Warten, abbrechbar über `signal` (dann mit dessen Grund verworfen). */
+function abortableDelay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
+}
+
+/**
  * Load Google Photorealistic 3D Tiles through direct Google access when
  * configured, otherwise through Cesium ion's hosted Google asset. Direct
  * access uses a browser key, or else short-lived tokens from the app's
  * server (see googleTokens.js). If direct access fails and an ion token is
  * available, ion is the recovery path.
  *
+ * Gedrosselte Wege (HTTP 429) werden nach `retryDelaysMs` erneut versucht,
+ * bevor der Start ohne Google 3D weitergeht; `onRetry` meldet jede Pause.
+ *
  * @param {object} Cesium
- * @param {{googleApiKey?: string, cesiumToken?: string, googleTokens?: {token: Function}|null}} credentials
+ * @param {{googleApiKey?: string, cesiumToken?: string, googleTokens?: {token: Function}|null,
+ *   retryDelaysMs?: ReadonlyArray<number>, onRetry?: (info: {attempt: number, delayMs: number, error: Error}) => void,
+ *   signal?: AbortSignal, wait?: (ms: number, signal?: AbortSignal) => Promise<void>}} credentials
  * @returns {Promise<{tileset: object|null, route: 'google-direct'|'google-token'|'google-ion'|'osm', errors: Error[]}>}
  */
 export async function loadPhotorealisticTileset(
   Cesium,
-  { googleApiKey = '', cesiumToken = '', googleTokens = null } = {},
+  {
+    googleApiKey = '',
+    cesiumToken = '',
+    googleTokens = null,
+    retryDelaysMs = RATE_LIMIT_RETRY_MS,
+    onRetry = null,
+    signal = null,
+    wait = abortableDelay,
+  } = {},
 ) {
   const googleKey = clean(googleApiKey);
   const ionToken = clean(cesiumToken);
@@ -50,13 +101,32 @@ export async function loadPhotorealisticTileset(
       create: () => createGoogleIonTileset(Cesium, ionToken),
     });
 
-  for (const attempt of attempts) {
-    try {
-      const tileset = await attempt.create();
-      return { tileset, route: attempt.route, errors };
-    } catch (error) {
-      errors.push(error instanceof Error ? error : new Error(String(error)));
+  let pending = attempts;
+  for (let round = 0; pending.length; round += 1) {
+    /** Die Wege dieser Runde, die gedrosselt wurden: nur sie kommen wieder. */
+    const limited = [];
+    for (const attempt of pending) {
+      try {
+        const tileset = await attempt.create();
+        return { tileset, route: attempt.route, errors };
+      } catch (error) {
+        if (isRateLimitError(error)) limited.push(attempt);
+        errors.push(error instanceof Error ? error : new Error(String(error)));
+      }
     }
+    const delayMs = retryDelaysMs?.[round];
+    if (!limited.length || !(delayMs >= 0) || signal?.aborted) break;
+    try {
+      onRetry?.({ attempt: round + 1, delayMs, error: errors.at(-1) });
+    } catch (error) {
+      console.warn('[Init] Google 3D retry notice failed:', error);
+    }
+    try {
+      await wait(delayMs, signal);
+    } catch {
+      break; // abgebrochen
+    }
+    pending = limited;
   }
 
   return { tileset: null, route: 'osm', errors };

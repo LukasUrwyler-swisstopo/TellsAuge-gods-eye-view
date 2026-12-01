@@ -1,98 +1,78 @@
-import { SPECIAL_FLIGHT_LAYERS } from '../layers/swissSpecialFlights/model.js';
-
 /**
- * @file Die Basemap folgt den eingeschalteten Layern.
+ * @file Dark Canvas folgt "Zoom to Asset" (STAC-Item/Asset-Register).
  *
- * - Punktwolken (DSM-PointCloud): Dark Canvas an, sobald eine eingeschaltet
- *   wird; aus, wenn keine mehr an ist und die Punktwolken es eingeschaltet
- *   haben.
+ * Zeigt "Zoom to Asset" ein Asset im Viewer (Punktwolke, DOP, DSM …), geht
+ * Dark Canvas an; es geht wieder aus, wenn keine der so gezeigten Ebenen mehr
+ * an ist. Nur dieser Knopf schaltet: eine Ebene, die im Contents Pane
+ * eingeschaltet wird, lässt die Basemap, wie sie ist (Vorgabe von Lukas,
+ * 2026-12-01).
  *
- * Layer der Gruppe "swisstopo" schalten die Basemap nicht mehr um (Vorgabe
- * von Lukas, 2026-11-30): in Bern bliebe sonst statt des Google-3D-Modells
- * des Bundeshauses swisstopo 3D. swisstopo 3D wählt nur noch die Alpen-Regel
+ * Layer der Gruppe "swisstopo" schalten die Basemap nicht um (Vorgabe von
+ * Lukas, 2026-11-30): in Bern bliebe sonst statt des Google-3D-Modells des
+ * Bundeshauses swisstopo 3D. swisstopo 3D wählt nur die Alpen-Regel
  * (maps/alpsZone.js, maps/basemapControl.js) bzw. Swipe; die Raster liegen
  * auch auf Google 3D (Imagery auf dem Kachelsatz).
  *
  * Was von Hand gewählt wurde, schaltet nur die Hand zurück
- * (maps/basemapControl.js). Massgebend ist der eingeschwungene Zustand des
- * Layer-Managers (`isEnabled` nach dem Ereignis "visibility"), nicht die
- * blosse Absicht: ein Layer, der sich nicht einschalten lässt, schaltet
- * nichts um.
+ * (maps/basemapControl.js). Massgebend ist der Zustand des Layer-Managers
+ * (`isEnabled`), nicht die blosse Absicht: eine Ebene, die sich nicht
+ * einschalten lässt, schaltet nichts um.
  * @module app/basemapAutomation
  */
 
-/** Die Ebenen mit DSM-PointCloud (Spezialbefliegungen GLAMOS, Rapid Mapping). */
-export const POINT_CLOUD_LAYER_IDS = Object.freeze(
-  SPECIAL_FLIGHT_LAYERS.filter((layer) => layer.product === 'pointcloud').map(
-    (layer) => layer.id,
-  ),
-);
-
 /**
- * Eine Menge von Layern beobachten.
+ * Dark Canvas für "Zoom to Asset".
  * @param {object} options
  * @param {object} options.dataManager Layer-Manager (`subscribe`, `isEnabled`).
- * @param {ReadonlyArray<string>} options.layerIds Die beobachteten Layer.
- * @param {() => void} options.onActivated Ein Layer der Menge ging an.
- * @param {() => void} options.onAllOff Der letzte Layer der Menge ging aus.
- * @param {string} [options.name] Für Warnungen.
- * @returns {() => void} Beendet die Beobachtung.
+ * @param {object|null} options.basemap Basemap-Steuerung
+ *   (`requestAutoDarkCanvas`, `releaseAutoDarkCanvas`).
+ * @returns {{shown: (layerId: string) => boolean, destroy: () => void}}
  */
-export function watchLayerSet({
-  dataManager,
-  layerIds,
-  onActivated,
-  onAllOff,
-  name = 'layer set',
-}) {
-  if (typeof dataManager?.subscribe !== 'function') return () => {};
-  const watched = new Set(layerIds);
-  /** Die Layer der Menge, die gerade an sind. */
-  const active = new Set();
+export function createZoomDarkCanvas({ dataManager, basemap }) {
+  /** Ebenen, die "Zoom to Asset" gezeigt hat und die noch an sind. */
+  const layers = new Set();
+  let destroyed = false;
 
   const isOn = (id) => {
     try {
-      return dataManager.isEnabled(id) === true;
+      return dataManager?.isEnabled?.(id) === true;
     } catch {
       return false;
     }
   };
-
-  function sync(id) {
-    const on = isOn(id);
+  const call = (method) => {
     try {
-      if (on && !active.has(id)) {
-        active.add(id);
-        onActivated();
-      } else if (!on && active.delete(id) && active.size === 0) {
-        onAllOff();
-      }
+      basemap?.[method]?.();
     } catch (error) {
-      console.warn(`[Basemap] ${name} automation failed:`, error);
+      console.warn(`[Basemap] Dark Canvas (${method}) failed:`, error);
     }
-  }
+  };
 
-  const off = dataManager.subscribe((change) => {
-    if (change?.type === 'visibility' && watched.has(change.layerId))
-      sync(change.layerId);
-  });
-  // Schon eingeschaltete Layer (z.B. wiederhergestellt) zählen mit.
-  for (const id of watched) sync(id);
-  return () => off?.();
-}
+  const off =
+    typeof dataManager?.subscribe === 'function'
+      ? dataManager.subscribe((change) => {
+          if (destroyed || change?.type !== 'visibility') return;
+          if (!layers.has(change.layerId) || isOn(change.layerId)) return;
+          layers.delete(change.layerId);
+          if (!layers.size) call('releaseAutoDarkCanvas');
+        })
+      : null;
 
-/** Punktwolken → Dark Canvas. */
-export function linkPointCloudDarkCanvas({
-  dataManager,
-  basemap,
-  layerIds = POINT_CLOUD_LAYER_IDS,
-}) {
-  if (!basemap) return () => {};
-  return watchLayerSet({
-    dataManager,
-    layerIds,
-    name: 'point cloud dark canvas',
-    onActivated: () => basemap.requestAutoDarkCanvas?.(),
-    onAllOff: () => basemap.releaseAutoDarkCanvas?.(),
-  });
+  return {
+    /**
+     * "Zoom to Asset" zeigt die Ebene `layerId` im Viewer: Dark Canvas an.
+     * @returns {boolean} false, wenn die Ebene nicht an ist.
+     */
+    shown(layerId) {
+      if (destroyed || !basemap || !layerId || !isOn(layerId)) return false;
+      layers.add(layerId);
+      call('requestAutoDarkCanvas');
+      return true;
+    },
+    destroy() {
+      destroyed = true;
+      layers.clear();
+      if (typeof off === 'function') off();
+    },
+  };
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ShareLinkManager } from './sharelink.js';
+import { ShareLinkManager, pageWasReloaded } from './sharelink.js';
 import { ShareRestoration } from './ui/shareRestoration.js';
 import { DataLayerManager } from './data/manager.js';
 import {
@@ -447,4 +447,43 @@ test('a link made away from live carries its world time to the page that opens i
   });
   assert.equal(liveOpener.parseInitialHash().worldTime, null);
   liveOpener.destroy();
+});
+
+test('a reloaded tab keeps the camera of its address but not its basemap', (t) => {
+  installTab(t, `${SHARE_A}&map=esri-imagery`);
+  const reloaded = new ShareLinkManager(fakeViewer(), { reloaded: () => true });
+  const state = reloaded.parseInitialHash();
+  assert.equal(state.lat, 10);
+  assert.equal(state.lon, 20);
+  assert.equal(state.mapStack, undefined);
+  reloaded.destroy();
+
+  const opened = new ShareLinkManager(fakeViewer(), { reloaded: () => false });
+  assert.equal(opened.parseInitialHash().mapStack, 'esri-imagery');
+  opened.destroy();
+
+  const failing = new ShareLinkManager(fakeViewer(), {
+    reloaded: () => {
+      throw new Error('no navigation timing');
+    },
+  });
+  assert.equal(failing.parseInitialHash().mapStack, 'esri-imagery');
+  failing.destroy();
+});
+
+test('pageWasReloaded reads the navigation type', () => {
+  const perf = (type) => ({ getEntriesByType: () => (type ? [{ type }] : []) });
+  assert.equal(pageWasReloaded(perf('reload')), true);
+  assert.equal(pageWasReloaded(perf('back_forward')), true);
+  assert.equal(pageWasReloaded(perf('navigate')), false);
+  assert.equal(pageWasReloaded(perf(null)), false);
+  assert.equal(pageWasReloaded(null), false);
+  assert.equal(
+    pageWasReloaded({
+      getEntriesByType() {
+        throw new Error('unsupported');
+      },
+    }),
+    false,
+  );
 });

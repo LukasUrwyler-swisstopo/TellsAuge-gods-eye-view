@@ -61,6 +61,23 @@ const URL_TO_STYLE = Object.fromEntries(
 
 const SHARE_STYLE_PARAM_REGISTRY = SHARE_VIEW_STYLE_PARAMS;
 
+/**
+ * Wurde diese Seite neu geladen statt geöffnet? `reload` (F5, Vites Reload
+ * nach einem Server-Neustart) und `back_forward` (Zurück, vom Browser
+ * wiederhergestellte Tabs) laut Navigation Timing (W3C Navigation Timing
+ * Level 2, `PerformanceNavigationTiming.type`).
+ * @param {object} [perf] `performance` (Tests).
+ * @returns {boolean}
+ */
+export function pageWasReloaded(perf = globalThis.performance) {
+  try {
+    const type = perf?.getEntriesByType?.('navigation')?.[0]?.type;
+    return type === 'reload' || type === 'back_forward';
+  } catch {
+    return false;
+  }
+}
+
 export class ShareLinkManager {
   constructor(
     viewer,
@@ -70,10 +87,12 @@ export class ShareLinkManager {
       cancelOwnedNavigation,
       initialShareCode = null,
       worldClock = pageWorldClock,
+      reloaded = pageWasReloaded,
     } = {},
   ) {
     this.viewer = viewer;
     this._worldClock = worldClock;
+    this._reloaded = reloaded;
     // A host may hand over the share code to open instead of the address.
     this._initialShareCode =
       typeof initialShareCode === 'string' ? initialShareCode : null;
@@ -160,6 +179,18 @@ export class ShareLinkManager {
     const state =
       code === null ? this._parseShareHash(hash) : this._parseShareCode(code);
     if (!state) return null;
+    // Dasselbe Tab neu geladen (F5, Vite nach einem Server-Neustart, vom
+    // Browser wiederhergestellt): die Adresse ist der Live-Stand der letzten
+    // Sitzung, kein geteilter Link. Dessen Basemap gilt nicht, jede Sitzung
+    // beginnt mit Google 3D (Vorgabe von Lukas, maps/basemapControl.js);
+    // Kamera, Ebenen und Panels kommen weiter aus der Adresse.
+    let reloaded = false;
+    try {
+      reloaded = this._reloaded?.() === true;
+    } catch {
+      reloaded = false;
+    }
+    if (reloaded) state.mapStack = undefined;
     this._beginIncomingRestore(state);
     return state;
   }

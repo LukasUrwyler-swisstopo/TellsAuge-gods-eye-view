@@ -213,6 +213,7 @@ export function createApplicationTools({
     initStacMonitor({
       viewer,
       dataManager,
+      darkCanvas: data.zoomDarkCanvas,
       publish: geoPublisher('stacMonitor'),
       connect: connectDisplay,
       toast,
@@ -277,6 +278,10 @@ export function createApplicationTools({
     toast: showToast,
   });
   defer(() => onlineImport?.destroy());
+  // Startansicht geladen: erst dann gilt die gewählte Detailstufe, bis dahin
+  // lädt Google 3D mit "Normal" (settings/settingsController.js).
+  let startViewLoaded = () => {};
+  const startViewReady = new Promise((resolve) => (startViewLoaded = resolve));
   // Register "Einstellungen": Karte, Koordinaten, Daten (settings/).
   const appSettings = initAppSettings({
     viewer,
@@ -284,6 +289,7 @@ export function createApplicationTools({
     connect: connectDisplay,
     subscribeMapSource: (listener) => mapStackController?.subscribe?.(listener),
     toast: showToast,
+    startupReady: startViewReady,
   });
   defer(() => appSettings?.destroy());
   // DATA ▸ Recent Imagery: the box tool claims the pointer like Draw and the
@@ -338,11 +344,11 @@ export function createApplicationTools({
         intro: loaderIntroFinished(),
         waitForView: () => {
           if (loaderStatus) loaderStatus.textContent = t('Loading the display data …');
-          return waitForStartView({ viewer, tileset, signal });
+          return waitForStartView({ viewer, tileset, signal }).finally(startViewLoaded);
         },
       }),
     );
-  }
+  } else startViewLoaded();
   // Idle render governor: flips the scene into requestRenderMode whenever
   // nothing animates per frame. Installed AFTER every module above has had
   // its chance to register pre-install holds. (perf wave 2)

@@ -356,8 +356,8 @@ export function playLoaderIntro(loadingScreen, { orbitMs = 5000, morphMs = 5000,
   if (!pile || !live) return skip();
   const ctx = live.ctx;
 
-  // Hintergrund der Ladeanzeige: das Layout (z.B. "ArcGIS Pro") kann ihn
-  // während des Intros ändern, darum regelmässig nachlesen.
+  // Hintergrund der Ladeanzeige (controls.css, fest dunkel). Regelmässig
+  // nachlesen, falls ein Stil ihn doch während des Intros ändert.
   let background = parseColor(getComputedStyle(loadingScreen).backgroundColor);
   let backgroundReadAt = 0;
   const currentBackground = (now) => {

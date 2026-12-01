@@ -22,7 +22,7 @@ import { applicationPinia } from '../ui/vueRuntime.js';
  * Auge (parallel zur 3D-Ansicht) → filtern → auswählen → prüfen (HEAD), Links
  * exportieren, herunterladen. "Zoom to Asset" ersetzt den angedockten map.geo.admin-Viewer:
  * die Ebene des Assets einschalten, Zeitachse auf seine Befliegung, Asset in
- * den Vordergrund, Register "Normal", hinzoomen.
+ * den Vordergrund, Dark Canvas an, Register "Normal", hinzoomen.
  * @module stacMonitor/stacMonitorTool
  */
 
@@ -221,6 +221,8 @@ export function selectionState(item, selected) {
 export function initStacMonitor({
   viewer,
   dataManager = null,
+  /** Dark Canvas für gezeigte Assets (app/basemapAutomation.js, `shown`). */
+  darkCanvas = null,
   publish,
   connect,
   toast = () => {},
@@ -799,6 +801,8 @@ export function initStacMonitor({
           openLayerGroup(key);
         try {
           await dataManager.setEnabled(descriptor.id, true, { origin: 'user' });
+          // Das Asset steht im Viewer: Dark Canvas an (nur über diesen Knopf).
+          darkCanvas?.shown?.(descriptor.id);
         } catch (error) {
           fail(error);
         }

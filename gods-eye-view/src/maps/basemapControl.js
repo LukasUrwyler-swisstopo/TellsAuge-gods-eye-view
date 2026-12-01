@@ -31,10 +31,9 @@ import { alpsInView } from './alpsZone.js';
  * 2. "Dark Canvas" färbt die Basemap in dunkle Graustufen, ohne die Ebenen
  *    darüber anzufassen: auf dem Globus über die Bildeinstellungen der
  *    Grundebenen, auf Google 3D über einen Shader des Kachelsatzes. Von Hand
- *    eingeschaltet geht es nur von Hand aus; schalten es die Punktwolken ein
- *    (`requestAutoDarkCanvas`), geht es mit ihnen wieder aus
- *    (`releaseAutoDarkCanvas`). Beide Automatiken verbindet
- *    app/basemapAutomation.js mit den Layern.
+ *    eingeschaltet geht es nur von Hand aus; schaltet es "Zoom to Asset" ein
+ *    (`requestAutoDarkCanvas`), geht es mit den so gezeigten Ebenen wieder
+ *    aus (`releaseAutoDarkCanvas`, app/basemapAutomation.js).
  * @module maps/basemapControl
  */
 
@@ -141,7 +140,7 @@ export function createBasemapControl({
     }
   };
   let darkCanvas = false;
-  /** Dark Canvas ist an, weil eine Punktwolke es eingeschaltet hat. */
+  /** Dark Canvas ist an, weil "Zoom to Asset" es eingeschaltet hat. */
   let darkCanvasAuto = false;
   /** Die Basemap, die ausserhalb der Schweiz gilt. */
   let previousId = null;
@@ -495,7 +494,7 @@ export function createBasemapControl({
       notify();
     },
     /**
-     * Eine Punktwolke wurde eingeschaltet: Dark Canvas an, falls es aus ist.
+     * "Zoom to Asset" zeigt ein Asset: Dark Canvas an, falls es aus ist.
      * Ist es schon (von Hand) an, bleibt es von Hand.
      */
     requestAutoDarkCanvas() {
@@ -505,7 +504,7 @@ export function createBasemapControl({
       applyCanvas();
       notify();
     },
-    /** Keine Punktwolke mehr an: nur ein von ihnen eingeschaltetes Dark Canvas geht aus. */
+    /** Keine gezeigte Ebene mehr an: nur ein automatisch eingeschaltetes Dark Canvas geht aus. */
     releaseAutoDarkCanvas() {
       if (destroyed || !darkCanvasAuto) return;
       darkCanvasAuto = false;

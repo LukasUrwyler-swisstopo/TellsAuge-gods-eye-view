@@ -3,7 +3,7 @@ import { LayerPresentation } from './layerPresentation.js';
 import { createCyberSonarScene } from '../cyberSonarScene.js';
 import { panelAwareVisibility } from './embed.js';
 import { createBasemapControl } from '../maps/basemapControl.js';
-import { linkPointCloudDarkCanvas } from './basemapAutomation.js';
+import { createZoomDarkCanvas } from './basemapAutomation.js';
 /** Register the application layer catalog before allowing state restoration. */
 export function createApplicationData({
   scene: { viewer, tileset, mapStackController },
@@ -41,10 +41,10 @@ export function createApplicationData({
       })
     : null;
   defer(() => basemap?.destroy());
-  // Punktwolken → Dark Canvas. Verbunden vor der Wiederherstellung, damit auch
-  // wiederhergestellte Layer zählen. swisstopo-Layer schalten die Basemap
-  // nicht um, swisstopo 3D kommt nur mit den Alpen (basemapAutomation.js).
-  defer(linkPointCloudDarkCanvas({ dataManager, basemap }));
+  // Dark Canvas nur über "Zoom to Asset" im STAC-Register, nicht über das
+  // Contents Pane (basemapAutomation.js).
+  const zoomDarkCanvas = createZoomDarkCanvas({ dataManager, basemap });
+  defer(() => zoomDarkCanvas.destroy());
   const presentation = new LayerPresentation(dataManager, {
     weatherClock: catalog?.weatherClock,
     basemap,
@@ -83,5 +83,5 @@ export function createApplicationData({
   styleManager.attachDataManager(dataManager);
   defer(createCyberSonarScene(viewer, dataManager));
 
-  return { dataManager, catalog, presentation, basemap };
+  return { dataManager, catalog, presentation, basemap, zoomDarkCanvas };
 }

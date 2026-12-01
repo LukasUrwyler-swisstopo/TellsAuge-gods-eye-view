@@ -238,7 +238,7 @@ const entries = computed(() => {
         ></div
       ><div class="data-toggle-meta">{{
         basemap.darkCanvasAuto
-          ? t('On for the point clouds · goes off with them')
+          ? t('On for Zoom to Asset · goes off with its layers')
           : t('Basemap dark / layers in colour')
       }}</div></div
     ></template

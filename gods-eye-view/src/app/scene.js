@@ -85,6 +85,18 @@ export async function createApplicationScene({
     googleApiKey,
     googleTokens,
     cesiumToken,
+    signal,
+    // Google 3D gedrosselt (HTTP 429, Minutenkontingent): warten und erneut
+    // versuchen, statt die ganze Sitzung auf Esri Satellite zu bleiben.
+    onRetry: ({ attempt, delayMs, error }) => {
+      console.info(
+        `[Init] Google 3D Tiles rate-limited (${describeError(error)}); retry ${attempt} in ${delayMs} ms.`,
+      );
+      loaderStatus.textContent = t(
+        'Google 3D Tiles busy (HTTP 429). Retrying in {seconds} s...',
+        { seconds: Math.round(delayMs / 1000) },
+      );
+    },
   });
   const tileset = photoreal.tileset;
   // A provider can finish after cancellation; retain ownership of its result.
