@@ -19,12 +19,13 @@ import { alpsInView } from './alpsZone.js';
  *    die Schweiz das Bild füllt (`inSwissAutoZone`). Verlässt die Kamera die
  *    Schweiz, kehrt die vorherige Basemap zurück; die Wahl gilt bis zum
  *    Neuladen und greift wieder, sobald die Schweiz erneut im Bild ist.
- *    Von selbst gilt swisstopo 3D, solange Layer der Gruppe "swisstopo"
- *    an sind (`requestAutoSwiss`); sind alle aus, kehrt Google 3D zurück
- *    (`releaseAutoSwiss`), sofern niemand die Basemap inzwischen von Hand
- *    gewählt hat. Ebenso, sobald ein Teil der Alpen im Bild ist
+ *    Von selbst gilt swisstopo 3D, sobald ein Teil der Alpen im Bild ist
  *    (`alpsZone.js`): dort ist swisstopo 3D besser, in Städten und Dörfern
- *    Google 3D. Gewechselt wird nur beim Übergang (Alpen kommen ins Bild bzw.
+ *    Google 3D. Die Layer der Gruppe "swisstopo" schalten nicht mehr um
+ *    (Vorgabe von Lukas, 2026-11-30); nur Swipe braucht den Globus und
+ *    fordert ihn an (`requestAutoSwiss`), danach kehrt Google 3D zurück
+ *    (`releaseAutoSwiss`), sofern niemand die Basemap inzwischen von Hand
+ *    gewählt hat. Gewechselt wird nur beim Übergang (Alpen kommen ins Bild bzw.
  *    verschwinden) und erst, wenn die Ansicht eine Sekunde stabil ist; eine
  *    Wahl von Hand gilt bis zum nächsten Übergang.
  * 2. "Dark Canvas" färbt die Basemap in dunkle Graustufen, ohne die Ebenen
@@ -120,11 +121,11 @@ export function createBasemapControl({
   // Google 3D, ohne Dark Canvas (Vorgabe von Lukas).
   /** "swisstopo 3D" ist gewählt (und greift, solange die Schweiz im Bild ist). */
   let swissPreferred = false;
-  /** Die Wahl von swisstopo 3D stammt von den swisstopo-Layern, nicht von Hand. */
+  /** Die Wahl von swisstopo 3D stammt von einer Anforderung (Swipe), nicht von Hand. */
   let swissAuto = false;
   /** Zurück auf Google 3D, sobald ein laufender Kartenwechsel fertig ist. */
   let returnPending = false;
-  /** Wer swisstopo 3D automatisch braucht ('layers', 'swipe'). */
+  /** Wer swisstopo 3D automatisch braucht (z.B. 'swipe'). */
   const autoSources = new Set();
   /** Alpen im Bild (bestätigt) und ob swisstopo 3D deshalb gewählt ist. */
   let alpsVisible = false;
@@ -340,7 +341,7 @@ export function createBasemapControl({
       let meta = DESCRIPTIONS[id] ? t(DESCRIPTIONS[id]) : '';
       if (swiss) {
         meta = t('swissALTI3D + SWISSIMAGE');
-        if (swissAuto) meta += ` · ${t('automatic while swisstopo layers are on')}`;
+        if (swissAuto) meta += ` · ${t('automatic while Swipe is on')}`;
         else if (alpsAuto) meta += ` · ${t('automatic while the Alps are in view')}`;
         if (!inside)
           meta += ` · ${
@@ -435,14 +436,14 @@ export function createBasemapControl({
       return activeId() === id;
     },
     /**
-     * Ein Layer der Gruppe "swisstopo" wurde eingeschaltet: swisstopo 3D
-     * wählen (greift, sobald die Schweiz das Bild füllt). Ist swisstopo 3D
-     * schon gewählt, bleibt die Wahl, wie sie ist.
+     * Ein Werkzeug braucht den Globus (Swipe): swisstopo 3D wählen (greift,
+     * sobald die Schweiz das Bild füllt). Ist swisstopo 3D schon gewählt,
+     * bleibt die Wahl, wie sie ist.
      */
     requestAutoSwiss(source = 'layers') {
       if (destroyed) return;
-      // Wer swisstopo 3D gerade braucht (swisstopo-Layer, Swipe …): zurück
-      // erst, wenn es keiner mehr braucht.
+      // Wer swisstopo 3D gerade braucht: zurück erst, wenn es keiner mehr
+      // braucht.
       autoSources.add(source);
       if (swissPreferred) {
         // Schon wegen der Alpen gewählt: ab jetzt auch für die Layer.
@@ -461,8 +462,8 @@ export function createBasemapControl({
       notify();
     },
     /**
-     * Kein Layer der Gruppe "swisstopo" mehr an: zurück auf Google 3D, aber
-     * nur, wenn die Automatik swisstopo 3D gewählt hat.
+     * Niemand braucht swisstopo 3D mehr: zurück auf Google 3D, aber nur,
+     * wenn die Automatik swisstopo 3D gewählt hat.
      */
     releaseAutoSwiss(source = 'layers') {
       autoSources.delete(source);

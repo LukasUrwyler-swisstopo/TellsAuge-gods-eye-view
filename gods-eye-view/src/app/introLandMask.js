@@ -1,0 +1,50 @@
+/**
+ * @file Land/Meer-Maske für den ASCII-Globus des Intros (app/loaderIntro.js):
+ * 144 x 72 Zellen à 2.5°, Zeile 0 = Norden (90° … 87.5° N), Spalte 0 = 180° W.
+ * Ein Bit je Zelle (1 = Land), zeilenweise, höchstes Bit zuerst, Base64.
+ * Abgeleitet aus Natural Earth II (Cesium, Stufe 0; Meer = blau dominiert,
+ * Land ab 40 % der Pixel einer Zelle), Natural Earth ist gemeinfrei.
+ * @module app/introLandMask
+ */
+
+export const LAND_MASK_WIDTH = 144;
+export const LAND_MASK_HEIGHT = 72;
+
+const LAND_MASK = [
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  'AABgA8wAAAAAAAAAAAAAAAAAAAOA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgAAAAAAABAAAA',
+  'CAAAAAAAAB/4AAAAAAAAHAMACAAAAAAAC///8OAAAf//1hIQAAAAAf4D+///////wf////wYCAAA',
+  'A///////////Af////AIAACAD//////////+A////+AgAAAAPv////////78AOB//+B4AAAAPj//',
+  '/////+QAAAAf//h+AAACBv///////wOAAAAP//5/gAAPH////////wMAAAAH////wAAD////////',
+  '/8AAAAAD///8QAAB/////////0AAAAAB///+AAAB/////////wAAAAAB///4AAAB//Dn/////EAA',
+  'AAAB///gAAAPhvb3////8AAAAAAB///AAAAPAp/3////MIAAAAAB///AAAAG8B//////kQAAAAAA',
+  '//+AAAAH+AP/////BgAAAAAAf/8AAAAP/uP/////gAAAAAAAP+EAAAAP////////gAAAAAAAD8EA',
+  'AAAf///3////AAAAAAAAB4AAAAA///3+H//+AAAAAAAAA4jAAAB///7/D+f4AAAAAAAAA9gQAAA/',
+  '//7+B8fgAAAAAAAAAPwAAAB///98B4PggAAAAAAAAB4AAAB////wAwHwAAAAAAAAAAYQAAA////A',
+  'AwFwAAAAAAAAAAJ/AAA////4AQAgQAAAAAAAAAB/gAAf///wAACAAAAAAAAAAAB/8AAEP//gAAHG',
+  'AAAAAAAAAAD/8AAAD//AAAHOAAAAAAAAAAD//AAAD/+AAADOBAAAAAAAAAD//4AAD/+AAABkh8AA',
+  'AAAAAAD//8AAB/8AAAAgAeAAAAAAAAD//8AAB/8AAAAIAPAAAAAAAAB//8AAB/+AAAAAAAAAAAAA',
+  'AAA//4AAB/+QAAAADkAAAAAAAAA//4AAB/+wAAAAPsAAAAAAAAAP/wAAB/5wAAAAf+AAAAAAAAAP',
+  '/wAAB/xwAAAD//AAAAAAAAAP/AAAA/5wAAAD//gAAAAAAAAP+AAAA/wAAAAD//gAAAAAAAAP+AAA',
+  'A/gAAAAD//wAAAAAAAAf8AAAAfAAAAAD//gAAAAAAAAf4AAAAeAAAAADw/gAAAAAAAAfwAAAAAAA',
+  'AAAAAfAAAAAAAAAfgAAAAAAAAAAAAOACAAAAAAAeAAAAAAAAAAAAACAGAAAAAAAcAAAAAAAAAAAA',
+  'AAAIAAAAAAA4AAAAAAAAAAAAAAAQAAAAAAA4AAAAAAAAAAAAAAAAAAAAAAAYAAAAAAAAAAAAAAAA',
+  'AAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC',
+  'AAAAAAA/gH/j/eAAAAAAAAAGAAAA8A//k/////8AAAAAAIAeAAAf///+A/j/+/+AAAA/8PyAAAB/',
+  '///+D/A/478AAAfAHDgAgAAP//x/7AAfABCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  'AAAAAAAA8AAMBf4AH//8AAAAAAAAA/8A////////////////////w///',
+].join('');
+
+let bits = null;
+
+/** Ist die Stelle (Grad) Land? Ausserhalb der Maske: Meer. */
+export function landAt(latitude, longitude) {
+  bits ??= Uint8Array.from(atob(LAND_MASK), (char) => char.charCodeAt(0));
+  if (!(latitude >= -90 && latitude <= 90)) return false;
+  const row = Math.min(LAND_MASK_HEIGHT - 1, Math.floor(((90 - latitude) / 180) * LAND_MASK_HEIGHT));
+  const lon = (((longitude + 180) % 360) + 360) % 360;
+  const col = Math.min(LAND_MASK_WIDTH - 1, Math.floor((lon / 360) * LAND_MASK_WIDTH));
+  const index = row * LAND_MASK_WIDTH + col;
+  return ((bits[index >> 3] >> (7 - (index & 7))) & 1) === 1;
+}

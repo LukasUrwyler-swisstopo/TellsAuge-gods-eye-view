@@ -2,10 +2,13 @@ import { createStandaloneApplication } from './standalone/application.js';
 import { describeError } from './standalone/errors.js';
 import { t } from './i18n/index.js';
 import { playLoaderIntro } from './app/loaderIntro.js';
+import { showLoaderStacCount } from './app/loaderStacCount.js';
 
 // Ladeanzeige: Matrix-Regen, der sich zur Tell-ASCII-Art aufschichtet
-// (app/loaderIntro.js); sie bleibt, bis die Startansicht geladen ist.
+// (app/loaderIntro.js); sie bleibt, bis die Startansicht geladen ist. Im
+// Titelfeld steht, wie viele STAC-Items die Brücke gerade lädt.
 playLoaderIntro(document.getElementById('loading-screen'));
+showLoaderStacCount({ element: document.querySelector('#loading-screen .loader-count-stac') });
 
 // The Vite boundary exposes only undefined, null, or a validated URL.
 const photonSetting = import.meta.env.PHOTON_URL;

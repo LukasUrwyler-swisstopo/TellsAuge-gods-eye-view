@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { openCog, readCogTile } from './cogReader.js';
+import { epsgFromGeoKeys, openCog, readCogSamples, readCogTile } from './cogReader.js';
 
 // Verlustfrei komprimierte 8-Bit-Bilder, erzeugt mit GDAL (GTiff, TILED,
 // 16 x 16, INTERLEAVE=PIXEL, EPSG:2056), wie das Quick-DOP
@@ -49,6 +49,66 @@ const RGBN_LZW = Buffer.from(
   'base64',
 );
 
+// 16 x 16 px, 4 × UInt16 in der Folge NIR, R, G, B wie die DOP der
+// ADS-Streifen (…-nrgb-16bit.tif), mit GDAL erzeugt:
+//   N = 1000 + 100x, R = 2000 + 50y, G = 3000 + 10x + 10y, B = 20000 − 300x
+// a) LZW, Predictor 1, interne Maske (x + y < 6 leer) – wie die echten Dateien
+const NRGB16_LZW_MASK = Buffer.from(
+  [
+    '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',
+    'nqhyOQ2BAXicY/7P/p//v/x/+//1/7EBAIOPGt0=',
+  ].join(''),
+  'base64',
+);
+
+// b) LZW, Predictor 2 (16-Bit-Differenzen), ohne Maske
+const NRGB16_LZW_PRED2 = Buffer.from(
+  [
+    'SUkqAAgAAAASAAABAwABAAAAEAAAAAEBAwABAAAAEAAAAAIBAwAEAAAA5gAAAAMBAwABAAAABQAA',
+    'AAYBAwABAAAAAQAAABUBAwABAAAABAAAABwBAwABAAAAAQAAAD0BAwABAAAAAgAAAEIBAwABAAAA',
+    'EAAAAEMBAwABAAAAEAAAAEQBBAABAAAAnAEAAEUBBAABAAAALgEAAFIBAwADAAAA7gAAAFMBAwAE',
+    'AAAA9AAAAA6DDAADAAAA/AAAAIKEDAAGAAAAFAEAAK+HAwAgAAAARAEAALGHAgAYAAAAhAEAAAAA',
+    'AAAQABAAEAAQAAAAAAAAAAEAAQABAAEAAAAAAAAA0D8AAAAAAADQPwAAAAAAAAAAAAAAAAAAAAAA',
+    'AAAAAAAAAAAAAAAAAAAAAAAAACDWQ0EAAAAAgE8yQQAAAAAAAAAAAQABAAAABwAABAAAAQABAAEE',
+    'AAABAAEAAgSxhw8AAAABCLGHCAAPAAYIAAABAI4jAAwAAAEACAgEDAAAAQApI0NIMTkwMysgLyBM',
+    'Vjk1fENIMTkwMyt8AIA6AG0AOuAWICcZABCwUAGo/oVDIdEIWAIbD4jFonGYvFIlGIrHY5G5DJI/',
+    'Ho1IJPI5VKZRHYEAgQwoPCZLLZFN5fJpdLJ3OJ5OZXOp9RaJOoENAQzJrRqHT57R6hQqjU6DV6BW',
+    'Z+/oEZgQ1qbUqrY6pZaxW6dZLPabND4EmAQ4LDVq1bLXYrbaLxd7pXAGygQ6rnarre8Lfbth8Jep',
+    'PAn4CHpg7zicZi8pl8NlZgAxcCX9kr5lszmMRo9NjQGYASCAZCNJotLsdhs8nSAGkgSEtbNtltd7',
+    'od9tOBE4ExASHN3r+Dy+HiuZzuIA3sCRNydPwuh2c1ze3bgGKAUMOtv+1yu55u1Ai0Ch14+x3fh6',
+    'Pj182jAURPdz/n5P378ogRfAUJz8vO+kCv4+SfIC',
+  ].join(''),
+  'base64',
+);
+
 /** HTTP-Range-Abrufe aus dem Speicher. */
 const fetchFrom = (file) => async (url, { headers } = {}) => {
   const [, start, end] = /bytes=(\d+)-(\d+)/.exec(headers.Range);
@@ -86,6 +146,18 @@ test('readCogTile: 3-Band DEFLATE + Predictor 2 mit Maske, ohne Browser-JPEG-Dec
   }
 });
 
+test('Koordinatensystem aus den GeoKeys: die GDAL-Dateien sind LV95 (EPSG:2056)', async () => {
+  for (const file of [RGB_DEFLATE, RGBN_LZW, NRGB16_LZW_MASK]) {
+    const cog = await openCog('memory://crs.tif', { fetchImpl: fetchFrom(file) });
+    assert.equal(cog.epsg, 2056);
+  }
+  // Projiziertes System vor dem geografischen; 32767 = benutzerdefiniert.
+  assert.equal(epsgFromGeoKeys([1, 1, 0, 2, 2048, 0, 1, 4326, 3072, 0, 1, 21781]), 21781);
+  assert.equal(epsgFromGeoKeys([1, 1, 0, 1, 2048, 0, 1, 4326]), 4326);
+  assert.equal(epsgFromGeoKeys([1, 1, 0, 1, 3072, 0, 1, 32767]), null);
+  assert.equal(epsgFromGeoKeys(undefined), null);
+});
+
 test('readCogTile: 4-Band LZW + Predictor 2, Bandwahl RGB und NRG', async () => {
   const fetchImpl = fetchFrom(RGBN_LZW);
   const cog = await openCog('memory://rgbn-lzw.tif', { fetchImpl });
@@ -97,4 +169,40 @@ test('readCogTile: 4-Band LZW + Predictor 2, Bandwahl RGB und NRG', async () => 
     assert.deepEqual(pixel(rgb, x, y), [r, g, b, 255]);
     assert.deepEqual(pixel(nrg, x, y), [n, r, g, 255]);
   }
+});
+
+const nrgb16 = (x, y) => [1000 + 100 * x, 2000 + 50 * y, 3000 + 10 * x + 10 * y, 20000 - 300 * x];
+
+test('readCogSamples: 16-Bit-NRGB (LZW, Predictor 1 und 2) als Werte, Maske je Pixel', async () => {
+  for (const [file, masked] of [[NRGB16_LZW_MASK, true], [NRGB16_LZW_PRED2, false]]) {
+    const fetchImpl = fetchFrom(file);
+    const cog = await openCog('memory://nrgb16.tif', { fetchImpl });
+    assert.equal(cog.bits, 16);
+    assert.equal(cog.samples, 4);
+    const { values, valid } = await readCogSamples(cog, 0, 0, 0, { fetchImpl });
+    assert.ok(values instanceof Uint16Array);
+    for (const [x, y] of [[0, 0], [5, 3], [15, 15], [9, 2]]) {
+      const at = (y * 16 + x) * 4;
+      assert.deepEqual(Array.from(values.subarray(at, at + 4)), nrgb16(x, y), `Pixel ${x}/${y}`);
+      if (masked) assert.equal(valid[y * 16 + x], x + y < 6 ? 0 : 1);
+    }
+    if (!masked) assert.equal(valid, null);
+  }
+});
+
+test('readCogTile: 16-Bit-NRGB gestreckt, Bandfolge NRGB für RGB und NRG, Maske als Alpha', async () => {
+  const fetchImpl = fetchFrom(NRGB16_LZW_MASK);
+  const cog = await openCog('memory://nrgb16.tif', { fetchImpl });
+  // Je Quellband (N, R, G, B) auf 0…255: N 1000…2500, R 2000…2750, G 3000…3300, B 15500…20000
+  const stretch = { low: [1000, 2000, 3000, 15500], high: [2500, 2750, 3300, 20000] };
+  const scale = (value, band) =>
+    Math.max(0, Math.min(255, Math.round(((value - stretch.low[band]) * 255) / (stretch.high[band] - stretch.low[band]))));
+  const rgb = await readCogTile(cog, 0, 0, 0, { fetchImpl, order: 'nrgb', stretch });
+  const nrg = await readCogTile(cog, 0, 0, 0, { fetchImpl, order: 'nrgb', stretch, bands: 'nrg' });
+  for (const [x, y] of [[3, 3], [8, 4], [15, 15]]) {
+    const [n, r, g, b] = nrgb16(x, y).map(scale);
+    assert.deepEqual(pixel(rgb, x, y), [r, g, b, 255], `RGB ${x}/${y}`);
+    assert.deepEqual(pixel(nrg, x, y), [n, r, g, 255], `NRG ${x}/${y}`);
+  }
+  assert.equal(pixel(rgb, 1, 1)[3], 0, 'ausmaskiert');
 });

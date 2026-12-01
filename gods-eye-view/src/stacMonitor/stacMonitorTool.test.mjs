@@ -17,6 +17,99 @@ import { assetProduct, layerForAsset } from '../layers/swissSpecialFlights/model
 
 const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
 
+/** Warten, bis `check()` stimmt (die Aufträge fragen alle 700 ms nach). */
+async function waitFor(check, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timeout');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** Monitor mit Attrappen; `routes(url, init)` beantwortet die Brücke. */
+function monitorWith(routes) {
+  const calls = [];
+  let view = null;
+  let actions = null;
+  const tool = initStacMonitor({
+    viewer: {},
+    publish: (next) => (view = next),
+    connect: (next) => ((actions = next), () => {}),
+    fetchImpl: async (url, init) => {
+      calls.push({ url, body: init?.body ? JSON.parse(init.body) : undefined });
+      if (url.includes('/api/log')) return reply(200, { lines: [], seq: 0 });
+      return routes(url, init) ?? reply(404, {});
+    },
+    saver: {},
+    workspace: { open() {}, activate() {}, close() {} },
+    index: { ensure: async () => {}, entries: () => [] },
+    clock: {},
+  });
+  return { tool, calls, view: () => view, actions: () => actions };
+}
+
+const ONE_ITEM = { items: [{ id: 'kry-a', display: 'kry-a', assets: [] }], itemCount: 1, assetCount: 0, collectionCount: 1 };
+
+test('Vorgabe beim Öffnen: Auftragstyp Alle, Endungen nur tif/tiff und copc.laz/laz', async () => {
+  const m = monitorWith((url) => {
+    if (url.endsWith('/api/status')) return reply(200, { ok: true, itemsLoaded: 1, loadJob: null });
+    if (url.endsWith('/api/items')) return reply(200, ONE_ITEM);
+    return null;
+  });
+  try {
+    await m.tool.open();
+    await waitFor(() => m.view()?.items?.length === 1);
+    assert.equal(m.view().typ, '');
+    const { filters } = m.calls.find((call) => call.url.endsWith('/api/items')).body;
+    assert.equal(filters.search, '');
+    assert.deepEqual(filters.exts, ['.tif', '.tiff', '.copc.laz', '.laz']);
+    // Schon geladen: kein neues Laden.
+    assert.ok(!m.calls.some((call) => call.url.endsWith('/api/load')));
+  } finally {
+    m.tool.destroy();
+  }
+});
+
+test('Die Brücke lädt beim Start noch: das Register liest mit, statt neu zu laden', async () => {
+  let loaded = false;
+  const m = monitorWith((url) => {
+    if (url.endsWith('/api/status')) return reply(200, { ok: true, itemsLoaded: 0, loadJob: 'pre' });
+    if (url.includes('/api/job?id=pre')) {
+      loaded = true;
+      return reply(200, { id: 'pre', kind: 'load', total: 0, done: 0, finished: true, error: null, summary: '1 Items geladen (PROD).', results: [], cursor: 0 });
+    }
+    if (url.endsWith('/api/items')) return reply(200, loaded ? ONE_ITEM : { items: [], itemCount: 0, assetCount: 0, collectionCount: 0 });
+    return null;
+  });
+  try {
+    await m.tool.open();
+    await waitFor(() => m.view()?.loadingHint);
+    assert.equal(m.view().busy, true, 'der Ladehinweis steht, solange die Brücke lädt');
+    await waitFor(() => m.view()?.items?.length === 1);
+    assert.equal(m.view().busy, false);
+    assert.equal(m.view().message, '1 Items geladen (PROD).');
+    assert.ok(!m.calls.some((call) => call.url.endsWith('/api/load')));
+  } finally {
+    m.tool.destroy();
+  }
+});
+
+test('Nie geladen (Vorladen aus oder fehlgeschlagen): das Register lädt selbst die ganze Collection', async () => {
+  const m = monitorWith((url) => {
+    if (url.endsWith('/api/status')) return reply(200, { ok: true, itemsLoaded: 0, loadJob: null, loadError: 'STAC-API: HTTP 503' });
+    if (url.endsWith('/api/load')) return reply(200, { ok: true, job: 'j1' });
+    return null;
+  });
+  try {
+    await m.tool.open();
+    await waitFor(() => m.calls.some((call) => call.url.endsWith('/api/load')));
+    const load = m.calls.find((call) => call.url.endsWith('/api/load'));
+    assert.deepEqual(load.body, {}, 'ohne Suchbegriff: immer die ganze Collection');
+  } finally {
+    m.tool.destroy();
+  }
+});
+
 test('Die Brücke bekommt den Pflicht-Header und JSON; Fehler werden verständlich', async () => {
   const seen = [];
   const fetchImpl = async (url, init) => {
@@ -337,7 +430,7 @@ test('Mehrere STAC-Monitore: nummeriert, je eigene Auswahl, alle schliessen; Num
     await tool.open();
     actions.newStacMonitor();
     await new Promise((resolve) => setTimeout(resolve, 40));
-    assert.deepEqual(view.monitors.map((monitor) => monitor.title), ['STAC-Monitor 1', 'STAC-Monitor 2']);
+    assert.deepEqual(view.monitors.map((monitor) => monitor.title), ['STAC - Item/Asset 1', 'STAC - Item/Asset 2']);
     assert.deepEqual([...tabs.keys()], ['stac-monitor', 'stac-monitor-2']);
     // Auswahl nur im genannten Register.
     actions.stacSelect('stac-monitor-2', { asset: 'kry-a::kry-a-0.tif' });
@@ -345,9 +438,9 @@ test('Mehrere STAC-Monitore: nummeriert, je eigene Auswahl, alle schliessen; Num
     assert.equal(view.instances['stac-monitor'].selectedCount, 0);
     // Ein Register schliessen, dann ein neues: die freie Nummer 1.
     actions.closeStacMonitor('stac-monitor');
-    assert.deepEqual(view.monitors.map((monitor) => monitor.title), ['STAC-Monitor 2']);
+    assert.deepEqual(view.monitors.map((monitor) => monitor.title), ['STAC - Item/Asset 2']);
     actions.newStacMonitor();
-    assert.deepEqual(view.monitors.map((monitor) => monitor.title).sort(), ['STAC-Monitor 1', 'STAC-Monitor 2']);
+    assert.deepEqual(view.monitors.map((monitor) => monitor.title).sort(), ['STAC - Item/Asset 1', 'STAC - Item/Asset 2']);
     actions.closeAllStacMonitors();
     assert.equal(view, null);
     assert.equal(tabs.size, 0);

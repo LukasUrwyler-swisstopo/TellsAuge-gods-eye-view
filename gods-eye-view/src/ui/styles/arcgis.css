@@ -331,7 +331,10 @@
       box-shadow: none !important;
       backdrop-filter: none !important;
       overflow: visible !important;
-      z-index: 146;
+      /* Über der Fläche eines Registers (#gev-workspace, 147) und der
+         Statuszeile rechts (#corner-actions, 150): die Ablagen des Ribbons
+         ("Ort / Suche", "Import: Lokal | Online") klappen darüber auf. */
+      z-index: 151;
 
       &::before,
       &::after,
@@ -468,6 +471,29 @@
         font-size: 24px;
         color: var(--agp-blue);
       }
+      /* Suche ▸ STAC - Item/Asset: "monitoring" füllt seine Zelle weniger als
+         die anderen Symbole, darum grösser; die Zeile bleibt 24 px hoch, die
+         Beschriftung steht so auf gleicher Höhe wie bei "Koordinaten". */
+      #stac-monitor-toggle .material-symbols-outlined {
+        font-size: 32px;
+        line-height: 24px;
+        height: 24px;
+      }
+      /* Symbol in einem blauen Rechteck ("Map-Viewer hinzufügen",
+         "Koordinaten"): so gross wie der Kreis bei "Data-Info" (20 px) mit
+         ähnlich feiner Linie; die Zeile bleibt 24 px hoch, aktiv weiss. */
+      .analysis-tool .material-symbols-outlined.ribbon-icon-framed {
+        box-sizing: border-box;
+        display: grid;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        margin: 2px 0;
+        font-size: 15px;
+        line-height: 1;
+        border: 1.5px solid currentColor;
+        border-radius: 3px;
+      }
       .analysis-tool:hover {
         background: var(--agp-hover);
         border-color: #5a5a5a;
@@ -575,9 +601,21 @@
         display: inline !important;
         text-transform: none !important;
       }
-      .dock-label-icon-location {
+      /* Die Lupe so gross wie das Symbol bei "Koordinaten" (24 px, 6 px über
+         der Beschriftung) und der Block gleich hoch wie bei den Werkzeugen
+         (24 + 6 + 14.4 px, ohne Abstand unten): Symbole und Text der Gruppe
+         stehen auf einer Linie. */
+      .location-toolbar-label {
+        padding-top: 30px;
+        padding-bottom: 0 !important;
+        line-height: 1.2 !important;
+      }
+      .dock-label-icon.dock-label-icon-location {
         mask-image: url('/search.svg') !important;
         -webkit-mask-image: url('/search.svg') !important;
+        left: calc(50% - 12px);
+        width: 24px !important;
+        height: 24px !important;
       }
       .dock-label-icon {
         position: absolute;
@@ -690,6 +728,37 @@
         background: var(--agp-blue-fill) !important;
         border-color: var(--agp-blue) !important;
         color: #fff !important;
+      }
+      /* Daten ▸ Import: Auswahl "Lokal | Online" unter dem Knopf, wie die
+         Ablage von "Ort / Suche" (DataRibbon.vue). */
+      .ribbon-choice {
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 8px;
+        z-index: 2;
+        display: flex;
+        gap: 6px;
+        padding: 8px;
+        background: var(--agp-pane);
+        border: 1px solid var(--agp-line);
+        border-radius: 4px;
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+      }
+      .ribbon-choice-pill {
+        min-width: 72px;
+        padding: 6px 12px;
+        border: 1px solid var(--agp-line);
+        border-radius: 3px;
+        background: var(--agp-field);
+        color: var(--agp-text);
+        font: 600 11px/1.2 var(--agp-font);
+        text-transform: uppercase;
+        cursor: pointer;
+      }
+      .ribbon-choice-pill:hover,
+      .ribbon-choice-pill:focus-visible {
+        background: var(--agp-hover);
+        outline: none;
       }
       .btn-label,
       .map-source-heading span {

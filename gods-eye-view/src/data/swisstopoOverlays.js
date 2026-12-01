@@ -422,22 +422,13 @@ export function createSwisstopoOverlayLayer(
         });
       return [{ rank: 2, title: overlay.name, rows, links }];
     },
-    /** Transparenz-Regler und Datenstand in der Layer-Zeile. */
+    /**
+     * Datenstand in der Layer-Zeile. Ohne Deckkraft-Regler (Vorgabe für die
+     * swisstopo-Ebenen); die Deckkraft bleibt über setParams einstellbar.
+     */
     getRowControls() {
-      const percent = Math.round(opacity * 100);
       const state = year === null ? t('current') : String(year);
       return {
-        slider: {
-          id: 'opacity',
-          label: t('Opacity'),
-          ariaLabel: `${overlay.name} · ${t('Opacity')}`,
-          min: 5,
-          max: 100,
-          step: 5,
-          value: percent,
-          valueText: `${percent}%`,
-          params: (value) => ({ opacity: Number(value) / 100 }),
-        },
         info: `${t('Data state')}: ${state}`,
         infoTitle: CREDIT,
       };

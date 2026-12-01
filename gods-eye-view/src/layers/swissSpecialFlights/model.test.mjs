@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   SPECIAL_FLIGHT_LAYERS,
+  assetProduct,
   bboxIntersects,
   chooseCogLevel,
   describeSpecialFlight,
@@ -10,6 +11,7 @@ import {
   flightsInYear,
   footprintIntersects,
   flightsOf,
+  layerForAsset,
   paddedFlightBbox,
   selectFlightYear,
 } from './model.js';
@@ -39,6 +41,25 @@ test('GLAMOS-Item: Hillshade, Punktwolke und Mosaik werden erkannt', () => {
   assert.ok(entry.hillshade.endsWith('-dsm-hillshade.tif'));
   assert.ok(entry.pointcloud.endsWith('-pointcloud.copc.laz'));
   assert.ok(entry.dop.endsWith('-rgb-mosaic.tif'));
+});
+
+test('16-Bit-DOP der ADS-Streifen: keine Ebene; DOP heisst DOP-8BIT', () => {
+  // Ein Item mit nur dem 16-Bit-DOP hat nichts Darstellbares.
+  assert.equal(
+    describeSpecialFlight(item('kry-2015-08-05t11210001', '2015-08-05T11:21:00Z', ['nrgb-16bit.tif'])),
+    null,
+  );
+  assert.equal(assetProduct('kry-2015-08-05t11210001-nrgb-16bit.tif'), null);
+  assert.equal(layerForAsset('kry-2015-08-05t11210001', 'kry-2015-08-05t11210001-nrgb-16bit.tif'), null);
+  const both = describeSpecialFlight(
+    item('kry-2026-08-19t10195100', '2026-08-19T10:19:51Z', ['nrgb-16bit.tif', 'rgbn-mosaic.tif']),
+  );
+  assert.ok(both.dop.endsWith('-rgbn-mosaic.tif'));
+  assert.equal('dop16' in both, false);
+  assert.equal(layer('ch-glamos-dop').panelName, 'DOP-8BIT');
+  assert.equal(layer('ch-rm-dop').panelName, 'DOP-8BIT');
+  assert.equal(layer('ch-glamos-dop16'), undefined);
+  assert.equal(SPECIAL_FLIGHT_LAYERS.some((entry) => /16/.test(entry.panelName)), false);
 });
 
 test('Rapid Mapping: DOP und Quick-DOP sind getrennte Produkte; Fotos allein zählen nicht', () => {

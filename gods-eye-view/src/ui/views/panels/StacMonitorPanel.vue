@@ -6,8 +6,8 @@ import { useDisplayStore } from '../../stores/display.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import { activateTool } from '../../toolExclusivity.js';
 
-// Bereich "Werkzeuge" ▸ STAC-Monitor (stacMonitor/stacMonitorTool.js):
-// weitere Register öffnen (STAC-Monitor 1, 2 …), die offenen auflisten
+// Bereich "Werkzeuge" ▸ STAC - Item/Asset (stacMonitor/stacMonitorTool.js):
+// weitere Register öffnen (STAC - Item/Asset 1, 2 …), die offenen auflisten
 // (Klick zeigt das Register, × schliesst es) und alle schliessen.
 defineProps({ embedded: { type: Boolean, default: false } });
 const display = useDisplayStore();
@@ -25,12 +25,12 @@ const status = (monitor) =>
 <template>
   <div class="tool-pane" data-tool-pane="stac-monitor">
     <div class="tool-pane-actions">
-      <button type="button" class="is-primary" :title="t('Opens another STAC-Monitor tab with its own filters and selection')" @click="openNew">
-        <span class="material-symbols-outlined" aria-hidden="true">add</span>{{ t('Open new STAC-Monitor') }}
+      <button type="button" class="is-primary" :title="t('Opens another STAC - Item/Asset tab with its own filters and selection')" @click="openNew">
+        <span class="material-symbols-outlined" aria-hidden="true">add</span>{{ t('Open new STAC - Item/Asset') }}
       </button>
     </div>
-    <section class="tool-pane-list" :aria-label="t('Open STAC-Monitor tabs')">
-      <h4>{{ t('Open STAC-Monitor tabs') }}</h4>
+    <section class="tool-pane-list" :aria-label="t('Open STAC - Item/Asset tabs')">
+      <h4>{{ t('Open STAC - Item/Asset tabs') }}</h4>
       <p v-if="!monitors.length" class="tool-pane-note is-empty">{{ t('None open.') }}</p>
       <ul v-else>
         <li v-for="monitor in monitors" :key="monitor.id" :class="{ active: active === monitor.id }">

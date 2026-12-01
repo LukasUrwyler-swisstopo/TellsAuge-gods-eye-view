@@ -25,24 +25,31 @@ import AssetExportDialog from './panels/AssetExportDialog.vue';
 import WorkspaceView from './workspace/WorkspaceView.vue';
 import { useWorkspaceStore } from '../stores/workspace.js';
 import { activateTool } from '../toolExclusivity.js';
-import { revealToolPane } from '../stores/toolPane.js';
+import { TOOL_PANE_ID } from '../stores/toolPane.js';
+import { useRibbonTools } from '../ribbonTools.js';
+import CoordinateEntryDialog from './panels/CoordinateEntryDialog.vue';
+import OnlineImportDialog from './panels/OnlineImportDialog.vue';
 
 // Das Register "Visuelle Presets" (Stile, Ansichten, Kartenquelle) entfällt:
 // Tell’s Auge zeigt nur den Stil "Normal", die Basemap wählt das Contents
 // Pane. Der Dock trägt Abfrage, Assistent, Analyse und Teilen.
 const display = useDisplayStore();
 const { coordinateEntry } = storeToRefs(display);
-// Suche ▸ Koordinaten: wie jedes Werkzeug wählt es die anderen ab.
+// Suche ▸ Koordinaten: wie jedes Werkzeug wählt es die anderen ab. Das
+// Contents Pane bleibt aktiv (ribbonTools.js, STAY_IN_CONTENTS): die Eingabe
+// erscheint als Pop-up unter dem Ribbon, im Pane "Werkzeuge" nur, wenn es
+// offen ist (dort eingebettet, ToolCatalog.vue).
 const workspace = useWorkspaceStore();
-// Die Eingabe steht im Bereich "Werkzeuge" (ToolCatalog.vue), der aufgeht.
 const toggleCoordinateEntry = () => {
   if (coordinateEntry.value?.open) {
     display.act('toggleCoordinateEntry');
     return;
   }
   activateTool('coordinate-entry', () => display.act('toggleCoordinateEntry'), { display, workspace });
-  revealToolPane('coordinate-entry');
 };
+// Suche ▸ STAC - Item/Asset: derselbe Knopf wie im Bereich "Werkzeuge".
+const { search: searchTools } = useRibbonTools();
+const stacTool = computed(() => searchTools.value.find((tool) => tool.id === 'stac-monitor') ?? null);
 // LocationControls publishes the location tray; pills call the controls,
 // and the search field keeps their listeners.
 const { view: loc, controls: locationControls } = storeToRefs(useLocationStore());
@@ -87,13 +94,15 @@ const { reticles } = storeToRefs(usePointerReticleStore());
     <div class="panel-glow"></div>
     <div class="location-inner">
       <div class="location-toolbar">
+        <!-- Suche ▸ STAC - Item/Asset, vor "Ort / Suche" (nur im Layout ArcGIS Pro; ribbonTools.js) -->
+        <button v-if="stacTool" id="stac-monitor-toggle" class="analysis-tool" :class="{ active: stacTool.pressed }" type="button" data-tool="stac-monitor" :aria-pressed="String(stacTool.pressed)" :title="stacTool.title" @click="stacTool.run()"><span class="material-symbols-outlined" aria-hidden="true">{{ stacTool.icon }}</span><span class="analysis-tool-label">{{ stacTool.label }}</span></button>
         <button id="location-bar-toggle" class="dock-tray-toggle" type="button" data-dock-toggle-target="location-bar" aria-controls="location-bar-popover" :aria-expanded="String(panels['location-bar']?.collapsed === false)" :aria-label="trayWords('location-bar', t('LOCATION'), t('Expand LOCATION'))" :title="trayWords('location-bar', t('LOCATION'), t('Expand LOCATION'))">
           <!-- Layout ArcGIS Pro: "Ort / Suche" mit Lupe (arcgis.css); sonst "LOCATION". -->
           <span class="location-toolbar-label"><span class="dock-label-icon dock-label-icon-location" aria-hidden="true"></span><span class="location-toolbar-name">{{ t('LOCATION') }}</span><span class="location-toolbar-ribbon-name">{{ t('Place / search') }}</span></span>
         </button>
         <button class="panel-collapse-btn" data-collapse-target="location-bar" :title="t('Collapse panel')" @click="chrome.act('toggle', 'location-bar')">+</button>
         <!-- Abfrage ▸ Koordinaten (nur im Layout ArcGIS Pro; coordinates/coordinateEntry.js) -->
-        <button id="coordinate-entry-toggle" class="analysis-tool" :class="{ active: !!coordinateEntry?.open }" type="button" :aria-pressed="String(!!coordinateEntry?.open)" :title="t('Enter coordinates (WGS 84, LV95 or LV03) and fly there')" @click="toggleCoordinateEntry"><span class="material-symbols-outlined" aria-hidden="true">pin_drop</span><span class="analysis-tool-label">{{ t('Coordinates') }}</span></button>
+        <button id="coordinate-entry-toggle" class="analysis-tool" :class="{ active: !!coordinateEntry?.open }" type="button" :aria-pressed="String(!!coordinateEntry?.open)" :title="t('Enter coordinates (WGS 84, LV95 or LV03) and fly there')" @click="toggleCoordinateEntry"><span class="material-symbols-outlined ribbon-icon-framed" aria-hidden="true">pin_drop</span><span class="analysis-tool-label">{{ t('Coordinates') }}</span></button>
       </div>
       <div id="location-mini-status" class="location-mini-status" aria-live="polite">
         <div id="location-mini-city" class="location-mini-city">{{ loc ? loc.status.city : t('📍 Location: --') }}</div>
@@ -125,6 +134,10 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   <ShareRibbon />
   <ProbePopup />
   <DrawExportDialog />
+  <!-- Koordinaten als Pop-up, solange das Pane "Werkzeuge" zu ist (sonst eingebettet dort) -->
+  <CoordinateEntryDialog v-if="panels[TOOL_PANE_ID]?.collapsed !== false" />
+  <!-- Daten ▸ Import ▸ Online: Adresse eines COG / einer COPC-Punktwolke -->
+  <OnlineImportDialog />
   <CursorReadout />
   <AssetExportDialog />
   <WorkspaceView />

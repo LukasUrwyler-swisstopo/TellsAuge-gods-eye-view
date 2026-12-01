@@ -630,13 +630,28 @@
   align-items: center;
   gap: 10px;
 }
-.stac-monitor-title strong {
-  font-size: 14px;
+/* Überschrift "STAC-Collection: ch.swisstopo.spezialbefliegungen". */
+.stac-monitor-heading {
+  min-width: 0;
 }
-.stac-monitor-title > span:not(.material-symbols-outlined) {
+.stac-monitor-heading h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--agp-text, #e2e2e2);
+  overflow-wrap: anywhere;
+}
+.stac-monitor-heading h2 span {
+  color: var(--agp-blue, #2f96e0);
+}
+.stac-monitor-heading p {
+  margin: 2px 0 0;
+  font-size: 11px;
   color: var(--agp-text-dim, #a8a8a8);
 }
 .stac-monitor-title .material-symbols-outlined {
+  font-size: 28px;
   color: var(--agp-blue, #2f96e0);
 }
 .stac-monitor-bridge {
@@ -1330,14 +1345,21 @@
 
 /* Contents Pane: Unterzeilen eines Layers (DSM-DIFF), je mit Auge,
    Transparenz-Regler, Kennzahlen und Papierkorb (RowSublayers.vue). */
+/* Nie breiter als das Pane: lange Namen (z.B. importierte Dateien) enden
+   mit "…", der ganze Name steht im Tooltip. */
 .data-row-sublayers {
   flex: 1 1 100%;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin: 4px 0;
 }
 .data-row-sublayer {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1352,6 +1374,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
 }
 .data-row-sublayer-name {
   flex: 1 1 auto;
@@ -1359,7 +1382,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 12px;
   font-weight: 600;
+}
+.data-row-sublayer .data-toggle-controls-info {
+  overflow-wrap: anywhere;
 }
 :is(.data-row-sublayer-eye, .data-row-sublayer-remove) {
   flex: 0 0 24px;

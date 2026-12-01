@@ -23,7 +23,8 @@ const busy = computed(() => Boolean(mapViewers.value?.busy));
       :title="t('New map tab at the position of the current one, with no layers switched on (like at start)')"
       @click="display.act('addMapViewer')"
     >
-      <span class="material-symbols-outlined" aria-hidden="true">add</span>
+      <!-- Plus im blauen Rechteck, passend zu den anderen Ribbon-Symbolen (arcgis.css) -->
+      <span class="material-symbols-outlined ribbon-icon-framed" aria-hidden="true">add</span>
       <span class="analysis-tool-label">{{ t('Add Map-Viewer') }}</span>
     </button>
     <span class="ribbon-group-label" aria-hidden="true">{{ t('Tabs', { context: 'tool group' }) }}</span>

@@ -3,10 +3,7 @@ import { LayerPresentation } from './layerPresentation.js';
 import { createCyberSonarScene } from '../cyberSonarScene.js';
 import { panelAwareVisibility } from './embed.js';
 import { createBasemapControl } from '../maps/basemapControl.js';
-import {
-  linkPointCloudDarkCanvas,
-  linkSwisstopoBasemap,
-} from './basemapAutomation.js';
+import { linkPointCloudDarkCanvas } from './basemapAutomation.js';
 /** Register the application layer catalog before allowing state restoration. */
 export function createApplicationData({
   scene: { viewer, tileset, mapStackController },
@@ -44,10 +41,9 @@ export function createApplicationData({
       })
     : null;
   defer(() => basemap?.destroy());
-  // Die Basemap folgt den Layern: swisstopo-Layer → swisstopo 3D, Punktwolken
-  // → Dark Canvas. Verbunden vor der Wiederherstellung, damit auch
-  // wiederhergestellte Layer zählen.
-  defer(linkSwisstopoBasemap({ dataManager, basemap }));
+  // Punktwolken → Dark Canvas. Verbunden vor der Wiederherstellung, damit auch
+  // wiederhergestellte Layer zählen. swisstopo-Layer schalten die Basemap
+  // nicht um, swisstopo 3D kommt nur mit den Alpen (basemapAutomation.js).
   defer(linkPointCloudDarkCanvas({ dataManager, basemap }));
   const presentation = new LayerPresentation(dataManager, {
     weatherClock: catalog?.weatherClock,

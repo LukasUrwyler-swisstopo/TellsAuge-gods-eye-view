@@ -1,17 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rainPalette, stackShare } from './loaderIntro.js';
 import { cameraMoved, waitForStartView } from './startViewReady.js';
 
-test('Intro: Stapel am Anfang leer, am Ende überall voll, dazwischen wellig', () => {
-  for (let c = 0; c < 200; c += 1) {
-    assert.equal(stackShare(0, c), 0);
-    assert.equal(stackShare(1, c), 1);
-  }
-  const middle = Array.from({ length: 200 }, (_, c) => stackShare(0.5, c));
-  assert.ok(Math.max(...middle) - Math.min(...middle) > 0.05, 'jagged top edge');
-  assert.ok(stackShare(0.3, 10) <= stackShare(0.6, 10), 'only grows');
-});
+// Das Lade-Intro (Globus, Morph zur Art) prüft loaderIntro.test.mjs.
 
 test('Startansicht geladen: erst wenn die Kamera steht und Google 3D alles geladen hat, seit der Ruhezeit', async () => {
   let clock = 0;
@@ -103,8 +94,42 @@ test('Startansicht geladen: ein alter Wert reicht nicht, es braucht gerenderte B
   assert.equal(renders.length, 0, 'render listener removed');
 });
 
-test('Intro: Regen in den Farben der ASCII-Art, dunkle Stellen sichtbar, Kopf heller', () => {
-  const { trail, head } = rainPalette(new Uint8ClampedArray([200, 150, 100, 255, 10, 20, 30, 255]));
-  assert.deepEqual(trail, ['rgb(200, 150, 100)', 'rgb(50, 60, 70)']);
-  assert.equal(head[0], 'rgb(228, 203, 178)');
+test('Startansicht geladen: Google 3D meldet über loadProgress (Cesium3DTileset)', async () => {
+  // Der Kachelsatz kennt kein tileLoadProgressEvent; ausstehende Kacheln
+  // halten die Ladeanzeige trotz `tilesLoaded` offen.
+  const listeners = [];
+  const tileset = {
+    tilesLoaded: true,
+    loadProgress: { addEventListener: (fn) => (listeners.push(fn), () => listeners.splice(listeners.indexOf(fn), 1)) },
+  };
+  const progress = [];
+  let tick = null;
+  let clock = 0;
+  const pose = { x: 1, y: 2, z: 3 };
+  const viewer = { camera: { positionWC: pose, heading: 0, pitch: 0 }, scene: { globe: { show: false } } };
+  let resolved = false;
+  void waitForStartView({
+    viewer,
+    tileset,
+    onProgress: (pending) => progress.push(pending),
+    now: () => clock,
+    setRepeat: (fn) => ((tick = fn), 1),
+    clearRepeat: () => {},
+  }).then(() => (resolved = true));
+  listeners[0](30, 2);
+  for (let i = 0; i < 10; i += 1) {
+    clock += 250;
+    tick();
+  }
+  await Promise.resolve();
+  assert.equal(resolved, false, 'still loading');
+  listeners[0](0, 0);
+  for (let i = 0; i < 10; i += 1) {
+    clock += 250;
+    tick();
+  }
+  await Promise.resolve();
+  assert.equal(resolved, true);
+  assert.deepEqual(progress, [32, 0]);
+  assert.equal(listeners.length, 0, 'listener removed');
 });

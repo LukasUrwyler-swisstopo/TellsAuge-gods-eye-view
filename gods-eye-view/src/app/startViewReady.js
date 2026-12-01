@@ -6,6 +6,7 @@
  * Ladeanzeige mit der Tell-ASCII-Art stehen (app/startupChrome.js).
  * @module app/startViewReady
  */
+import { onTileLoadProgress } from './tileLoadProgress.js';
 
 /** Kamera als Zahlen, um Stillstand zu erkennen. */
 function pose(camera) {
@@ -57,12 +58,11 @@ export function waitForStartView({
       !(pending > 0) &&
       // Unter Google 3D ist der Globus meist aus; sonst muss auch er stehen.
       (!globe?.show || globe === source || globe.tilesLoaded !== false);
-    const offProgress =
-      source.tileLoadProgressEvent?.addEventListener?.((queued, processing = 0) => {
-        pending = (Number(queued) || 0) + (Number(processing) || 0);
-        if (pending > 0) loadedFrames = 0;
-        onProgress(pending);
-      }) ?? (() => {});
+    const offProgress = onTileLoadProgress(source, (count) => {
+      pending = count;
+      if (pending > 0) loadedFrames = 0;
+      onProgress(pending);
+    });
     const offRender =
       scene?.postRender?.addEventListener?.(() => {
         loadedFrames = loadedNow() ? loadedFrames + 1 : 0;

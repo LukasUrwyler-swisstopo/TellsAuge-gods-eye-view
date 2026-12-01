@@ -5,7 +5,7 @@ import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 import { assetTypeLabel, itemCheckKind, selectionState } from '../../../stacMonitor/stacMonitorTool.js';
 
-// Register "STAC-Monitor N" (stacMonitor/stacMonitorTool.js), aufgebaut wie
+// Register "STAC - Item/Asset N" (stacMonitor/stacMonitorTool.js), aufgebaut wie
 // das Tkinter-GUI: 1 Verbindung, 2 Filter, STAC-Funktionen, Item/Asset-Baum,
 // Statistik und Log. Die Arbeit macht die lokale Python-Brücke. Jedes
 // Register hat seinen eigenen Monitor; die Aktionen nennen seine Id.
@@ -59,25 +59,27 @@ async function copy(text) {
       <span>{{ view.loadingHint.label }}</span>
       <span v-if="view.loadingHint.detail" class="stac-loading-detail">{{ view.loadingHint.detail }}</span>
     </div>
+    <!-- Überschrift: welche Collection das Register zeigt (immer PROD, ohne Anmeldung). -->
     <header class="stac-monitor-title">
       <span class="material-symbols-outlined" aria-hidden="true">monitoring</span>
-      <strong>{{ t('STAC-Monitor') }}</strong>
-      <span translate="no">{{ view.status?.collection || 'ch.swisstopo.spezialbefliegungen' }}</span>
+      <div class="stac-monitor-heading">
+        <h2>{{ t('STAC collection') }}: <span translate="no">{{ view.status?.collection || 'ch.swisstopo.spezialbefliegungen' }}</span></h2>
+        <p>{{ t('Items and assets of the special flights of swisstopo (GLAMOS, Rapid Mapping) · PROD, data.geo.admin.ch') }}</p>
+      </div>
       <span class="stac-monitor-bridge" :class="view.ready ? 'is-ok' : 'is-off'">
         {{ view.connecting ? t('Connecting to the local bridge …') : view.ready ? t('Local bridge connected') : t('Local bridge not available') }}
       </span>
     </header>
 
-    <!-- 1 Verbindung -->
+    <!-- 1 Verbindung: die ITEM-Liste lädt die Brücke schon beim Start; "Neu laden" holt den neusten Stand. -->
     <section class="stac-monitor-section">
       <h3>1&nbsp;&nbsp;{{ t('Connection') }}</h3>
       <div class="stac-monitor-row">
-        <!-- Immer PROD (data.geo.admin.ch), ohne Anmeldung; orange = noch zu tun, grün = erledigt. -->
-        <button type="button" :class="view.itemsLoaded ? 'is-done' : 'is-todo'" :disabled="view.busy || !view.ready" @click="act('stacLoadItems')">
-          <span class="material-symbols-outlined" aria-hidden="true">cloud_download</span>{{ t('Load ITEM list') }}
-        </button>
         <button type="button" :disabled="!view.status?.collectionBrowser" @click="openLink(view.status?.collectionBrowser)">
           <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>{{ t('Open STAC Browser') }}
+        </button>
+        <button type="button" :title="t('Reload the ITEM list from STAC (e.g. after a new upload)')" :disabled="view.busy || !view.ready" @click="act('stacLoadItems')">
+          <span class="material-symbols-outlined" aria-hidden="true">refresh</span>{{ t('Reload') }}
         </button>
       </div>
     </section>

@@ -1,3 +1,4 @@
+import { watch } from 'vue';
 import { SceneDirector } from '../scenes/director.js';
 import { initAnnotations } from '../annotations/index.js';
 import { initDrawTool } from '../annotations/drawTool.js';
@@ -13,6 +14,9 @@ import {
   releasePointer,
 } from '../data/inputOwnership.js';
 import { initGeoFileImport } from '../ui/geoFileImport.js';
+import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
+import { initOnlineImport, localImportRoute } from '../import/onlineImport.js';
+import { openLayerGroup } from '../ui/layerPanel/groupState.js';
 import { initDsmDiffTool } from '../geoprocessing/dsmDiffTool.js';
 import { initProfileTool } from '../geoprocessing/profileTool.js';
 import { initMeasureTool } from '../geoprocessing/measureTool.js';
@@ -22,7 +26,7 @@ import { initStacMonitor } from '../stacMonitor/stacMonitorTool.js';
 import { initMapViewers } from './mapViewers.js';
 import { loaderIntroFinished } from './loaderIntro.js';
 import { waitForStartView } from './startViewReady.js';
-import { formatNumber, t } from '../i18n/index.js';
+import { t } from '../i18n/index.js';
 import { useWorkspaceStore } from '../ui/stores/workspace.js';
 import { useDisplayStore } from '../ui/stores/display.js';
 import { applicationPinia } from '../ui/vueRuntime.js';
@@ -225,6 +229,9 @@ export function createApplicationTools({
   // UTILITIES ▸ Import: the person's own GeoJSON/KML/KMZ/GPX files, each its
   // own data source. They live for the page session, so the application
   // lifetime removes them and the drop listeners on the viewer container.
+  // Die lokalen Dateien stehen auch im Contents Pane unter "Importierte
+  // Layer" (import/importedLayers.js); eine neue Datei schaltet ihn ein.
+  const showToast = (text) => styleManager?._showToast?.(text);
   const geoFileImport = initGeoFileImport({
     viewer,
     navigation: styleManager,
@@ -232,8 +239,38 @@ export function createApplicationTools({
     subscribeMapSource: (listener) => mapStackController?.subscribe?.(listener),
     publish: (view) => displayStore.publishGeoImport(view),
     connect: connectDisplay,
+    // Lokale COG (.tif) und COPC (.laz) gehen an "Importierte Layer".
+    route: localImportRoute({ dataManager, toast: showToast }),
   });
   defer(() => geoFileImport?.destroy());
+  // Spiegel der lokalen Dateien: liest dieselbe Ansicht aus dem Store, die
+  // auch das Import-Fenster zeigt (synchron, damit keine Meldung verloren geht).
+  const importedLayers = dataManager.layers.get(IMPORTED_LAYERS_ID)?.module ?? null;
+  if (importedLayers) {
+    let localFileCount = 0;
+    const stopMirror = watch(
+      () => displayStore.geoImport,
+      (view) => {
+        const rows = view?.rows ?? [];
+        importedLayers.setLocalFiles(rows, geoFileImport);
+        if (rows.length > localFileCount && !dataManager.layers.get(IMPORTED_LAYERS_ID)?.enabled) {
+          void dataManager.setEnabled(IMPORTED_LAYERS_ID, true, { origin: 'user' }).catch(() => {});
+          openLayerGroup('group:Imported layers');
+        }
+        localFileCount = rows.length;
+      },
+      { immediate: true, flush: 'sync' },
+    );
+    defer(stopMirror);
+  }
+  // DATEN ▸ Import ▸ Online: COG oder COPC über eine Adresse (Href).
+  const onlineImport = initOnlineImport({
+    dataManager,
+    publish: (view) => displayStore.publishGeo('onlineImport', view),
+    connect: connectDisplay,
+    toast: showToast,
+  });
+  defer(() => onlineImport?.destroy());
   // DATA ▸ Recent Imagery: the box tool claims the pointer like Draw and the
   // panel lives on the right rail, so both belong to the application
   // lifetime. The tileset lets the layer drape while the globe is hidden.
@@ -274,8 +311,9 @@ export function createApplicationTools({
   if (startChrome) {
     // Ladeanzeige (Tell-ASCII-Art) bis das Intro durch und die Startansicht
     // geladen ist: Google 3D am Bundeshaus, ohne grobes Zwischenmodell.
+    // Die Zahl der ladenden Kacheln steht in der Zeile darunter
+    // (app/loaderTileCount.js).
     const loaderStatus = loadingScreen?.querySelector?.('.loader-status');
-    const source = tileset ? 'Google 3D' : t('Terrain');
     defer(
       startChrome({
         loadingScreen,
@@ -283,16 +321,10 @@ export function createApplicationTools({
         dataManager,
         signal,
         intro: loaderIntroFinished(),
-        waitForView: () =>
-          waitForStartView({
-            viewer,
-            tileset,
-            signal,
-            onProgress: (pending) => {
-              if (loaderStatus && pending > 0)
-                loaderStatus.textContent = t('{source}: {count} tiles to go', { source, count: formatNumber(pending) });
-            },
-          }),
+        waitForView: () => {
+          if (loaderStatus) loaderStatus.textContent = t('Loading the display data …');
+          return waitForStartView({ viewer, tileset, signal });
+        },
       }),
     );
   }

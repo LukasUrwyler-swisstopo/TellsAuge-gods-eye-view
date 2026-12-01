@@ -17,15 +17,15 @@ import {
  * @module layers/swissSpecialFlights/flightIndex
  */
 
-// v4: Einträge mit Gebiet (`area`) und Footprint (`footprint`, aus der
-// STAC-Geometrie) für die Auswahllisten der Geoverarbeitung. Ein v3-Stand
-// gilt bis zum Neueinlesen weiter (sofort nutzbar, aber veraltet); v1/v2
-// werden verworfen.
-const STORAGE_KEY = 'gev:ch-spezialbefliegungen-index:v4';
-const PREVIOUS_KEY = 'gev:ch-spezialbefliegungen-index:v3';
+// v5 (Dezember 2026) neu eingelesen; v4 brachte Gebiet (`area`) und
+// Footprint. Ein v4-Stand gilt bis zum Neueinlesen weiter (sofort nutzbar);
+// v1–v3 werden verworfen.
+const STORAGE_KEY = 'gev:ch-spezialbefliegungen-index:v5';
+const PREVIOUS_KEY = 'gev:ch-spezialbefliegungen-index:v4';
 const OUTDATED_KEYS = [
   'gev:ch-spezialbefliegungen-index:v1',
   'gev:ch-spezialbefliegungen-index:v2',
+  'gev:ch-spezialbefliegungen-index:v3',
 ];
 const MAX_AGE_MS = 7 * 86_400_000;
 const REQUEST_TIMEOUT_MS = 30_000;

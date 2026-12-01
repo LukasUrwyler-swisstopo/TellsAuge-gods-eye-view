@@ -93,6 +93,11 @@ const PANEL_GROUPS = [
     label: msg('Temporary layers'),
     ids: ['ch-dsm-diff'],
   },
+  // Daten ▸ Import (lokal und online); die Gruppe steht erst mit einem Import.
+  {
+    label: msg('Imported layers'),
+    ids: ['imported-layers'],
+  },
   {
     label: msg('Movement'),
     parents: [msg('World')],
@@ -595,7 +600,7 @@ export class LayerPanel {
       .filter((row) => !row.heading && layers.get(row.id)?.enabled)
       .map((row) => this._rowViews.get(row.id))
       .filter(Boolean);
-    // Gleiche Namen (z.B. "DOP" bei GLAMOS und Rapid Mapping): mit Gruppe,
+    // Gleiche Namen (z.B. "DOP-8BIT" bei GLAMOS und Rapid Mapping): mit Gruppe,
     // "DOP · Spezialbefliegungen - GLAMOS".
     const counts = new Map();
     for (const view of views) counts.set(view.name, (counts.get(view.name) || 0) + 1);
@@ -841,9 +846,17 @@ export class LayerPanel {
     const stateLabel = t(FEED_STATE_LABEL_KEYS[feedState]);
     // Schweizer Layer: der Datentyp statt Anbieter (layerNames.js).
     const dataType = PANEL_META_KEYS[layer.id];
-    // A layer marks source text that is data rather than a catalog name.
+    // Spezialbefliegungen: dahinter das Jahr der Zeitachse und die Anzahl
+    // Befliegungen ("DSM-Raster (Höhen) - 2025 [20 Befl.]"). A layer marks
+    // source text that is data rather than a catalog name.
+    const flightCount =
+      Number.isInteger(stats.count) && stats.count > 0
+        ? ` [${t('{count} flt.', { count: stats.count })}]`
+        : '';
     const source = dataType
-      ? t(dataType)
+      ? Number.isInteger(stats.year)
+        ? `${t(dataType)} - ${stats.year}${flightCount}`
+        : t(dataType)
       : stats.sourceVerbatim === true && stats.source
         ? stats.source
         : sourceLabel(stats.source || layer.source);

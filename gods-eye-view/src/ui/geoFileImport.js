@@ -28,6 +28,9 @@ function localizedValues(values) {
  *   `publish({rows, hint})` hands the file list and hint to the view that
  *   renders them. `connect(actions)` answers the view's pick and row buttons
  *   and returns their disconnect.
+ *   `route(file, {mayFly})` (optional) takes files another importer reads
+ *   (COG/COPC, import/onlineImport.js `localImportRoute`) and returns a
+ *   promise of their outcome, or null for the files read here.
  * @returns {{destroy: Function, importFiles: Function, list: Function,
  *   setVisible: Function, flyTo: Function, remove: Function,
  *   diagnostics: Function}|null}
@@ -42,6 +45,7 @@ export function initGeoFileImport({
   subscribeMapSource = null,
   publish = () => {},
   connect = () => () => {},
+  route = null,
 }) {
   // A page without the Import control (the Utilities panel omitted, in
   // LayerPanelsView) has no file import.
@@ -245,6 +249,20 @@ export function initGeoFileImport({
     for (const file of list) {
       if (destroyed) break;
       const fileName = String(file?.name || 'file');
+      // COG/COPC read elsewhere; only the first landed file of a batch may fly.
+      const firstLanded = !outcomes.some((o) => o.ok);
+      const routed = route?.(file, {
+        mayFly: () => firstLanded && intent === cameraIntent && autoFlyStillOwns(generation),
+      });
+      if (routed) {
+        setHint(t('Reading {name}…', { name: fileName }));
+        try {
+          outcomes.push(await routed);
+        } catch {
+          outcomes.push({ name: fileName, ok: false, error: t('That file could not be read.') });
+        }
+        continue;
+      }
       if (imports.length >= MAX_IMPORTED_FILES) {
         outcomes.push({
           name: fileName,

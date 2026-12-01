@@ -38,6 +38,7 @@ import { createSwisstopoOverlayLayers } from '../data/swisstopoOverlays.js';
 import { createMeteoswissRadarLayer } from '../layers/meteoswissRadar/index.js';
 import { createSpecialFlightLayers } from '../layers/swissSpecialFlights/index.js';
 import { createDsmDiffLayer } from '../geoprocessing/dsmDiffLayer.js';
+import { createImportedLayers } from '../import/importedLayers.js';
 import { createApplicationStreetLevel } from './layers/streetLevel.js';
 import { createInfrastructureLayers } from '../data/infrastructure.js';
 import { localGeoJsonServices } from './localGeojsonServices.js';
@@ -54,6 +55,8 @@ export const LOCAL_ONLY_LAYER_METADATA = Object.freeze([
   Object.freeze({ id: 'osm-places', disposition: 'local-only' }),
   // Temporäre Resultate der Geoverarbeitung (DSM-DIFF) gelten nur hier.
   Object.freeze({ id: 'ch-dsm-diff', disposition: 'local-only' }),
+  // Importierte Dateien und Online-Daten (Daten ▸ Import) ebenso.
+  Object.freeze({ id: 'imported-layers', disposition: 'local-only' }),
 ]);
 
 /** Serialization metadata for every layer the application catalog constructs. */
@@ -196,6 +199,7 @@ export function createApplicationCatalog({
         createMeteoswissRadarLayer(),
         ...createSpecialFlightLayers(),
         createDsmDiffLayer(),
+        createImportedLayers(),
         ...createInfrastructureLayers(localGeoJsonServices),
         createApplicationCables({ source: sources.cables }),
         createApplicationFirms({

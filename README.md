@@ -48,7 +48,7 @@ Abbildung 2: Höhenprofil bei "Silvretta" 2026 & 2016 (sowie swissALTI3D)
 - **Direkt aus der Cloud:** Die Dateien werden nicht heruntergeladen. Gelesen werden nur die
   nötigen Teile der COGs und COPCs (HTTP-Range).
 - **Geoverarbeitung im Browser:** Höhenprofil über alle Jahre, DSM-Differenz (DoD), Swipe,
-  Messen, Kartenlayout und Export, dazu das Register **STAC-Monitor** zur Kontrolle der
+  Messen, Kartenlayout und Export, dazu das Register **STAC - Item/Asset** zur Kontrolle der
   Collection.
 - **Schweizer Bezugssysteme durchgehend:** Lage in LV95 (EPSG:2056), Höhen in LN02
   (EPSG:5728). Koordinaten lassen sich auch in WGS 84 und LV03 eingeben.
@@ -87,10 +87,13 @@ Zeitleiste (die zeitlich nächste Befliegung; im Live-Modus die jüngste).
 (DTM-Hillshade), swissSURFACE3D-Relief (DSM-Hillshade) und das Niederschlagsradar von
 MeteoSchweiz.
 
-**Basemap-Automatik:** Ist ein Layer der Gruppe *Schweiz › swisstopo* an, wechselt die
-Basemap auf **swisstopo 3D** (wenn die Kamera über der Schweiz ist); sind alle aus, geht es
-zurück auf Google 3D. Punktwolken schalten zusätzlich **Dark Canvas** ein. Eine Wahl von
-Hand setzt nur eine Wahl von Hand wieder zurück.
+**Basemap-Automatik:** Sobald ein Teil der Alpen im Bild ist (Alpennordrand ab Voralpen),
+wechselt die Basemap auf **swisstopo 3D**; ohne Alpen geht es zurück auf Google 3D. Das
+Einschalten eines Layers der Gruppe *Schweiz › swisstopo* schaltet die Basemap nicht um: In
+Bern bleibt so das Google-3D-Modell (z. B. das Bundeshaus) stehen, die Raster liegen auch
+auf Google 3D. Swipe braucht den Globus und wählt swisstopo 3D, solange es aktiv ist.
+Punktwolken schalten **Dark Canvas** ein. Eine Wahl von Hand setzt nur eine Wahl von Hand
+wieder zurück.
 
 ---
 
@@ -101,13 +104,14 @@ Werkzeug schliesst das vorherige.
 
 | Ribbon-Gruppe | Werkzeug | Was es macht |
 |---|---|---|
-| Suche | **Koordinaten** | Koordinaten in WGS 84, LV95 oder LV03 eingeben und hinfliegen |
+| Suche | **STAC - Item/Asset** | Die Collection kontrollieren: Items filtern, Assets prüfen, Links exportieren, herunterladen, hinzoomen |
+| | **Ort / Suche** | Ort oder Adresse suchen |
+| | **Koordinaten** | Koordinaten in WGS 84, LV95 oder LV03 eingeben und hinfliegen |
 | Analyse | **Data-Info** | Einen Datensatz anklicken: Quelle, Stand, Befliegung, Links zum STAC-Item |
 | | **Info-XYZ** | Einen Punkt anklicken: Koordinaten (LV95, WGS 84) und Höhe (LN02) |
 | | **Messen** | Strecke oder Fläche; jeder Wert mit seinem Bezugssystem (siehe [Methoden](#bezugssysteme-und-methoden)) |
 | | **Swipe** | Zwei Bilder links und rechts einer verschiebbaren Linie vergleichen: SWISSIMAGE, nur Basemap oder Befliegungen beliebiger Jahre |
-| Geoprocessing | **STAC-Monitor** | Die Collection kontrollieren: Items laden und filtern, Assets prüfen, Links exportieren, herunterladen |
-| | **Höhenprofil** | Linie zeichnen: Gelände und die DSM aller Jahre entlang der Linie, mit Kennzahlen, PDF und CSV |
+| Geoprocessing | **Höhenprofil** | Linie zeichnen: Gelände und die DSM aller Jahre entlang der Linie, mit Kennzahlen, PDF und CSV |
 | | **DSM-Differenz** | DSM-1 minus DSM-2 zweier Befliegungen (DoD) als temporärer Layer, Export als COG oder TIFF |
 | Create | **Karte erstellen** | Druckbare Karte des Ausschnitts (A4/A3) mit LV95-Koordinatennetz, als PDF |
 | Daten | **Exportieren** | Die Assets aller Befliegungen im Ausschnitt herunterladen oder ein GDAL/PDAL-Skript nur für den Ausschnitt erzeugen |
@@ -149,10 +153,14 @@ DSM-1 minus DSM-2 auf einem gemeinsamen Raster in LV95 («DEM of Difference»).
 - **Export:** COG oder TIFF mit World-File (`.tfw`), beide in LV95.
 - Eine Nachweisgrenze (Level of Detection) ist nicht abgezogen; siehe Wheaton et al. (2010).
 
-### STAC-Monitor
+### STAC - Item/Asset
 
-Das eigene Monitoring-Tool ([`stac-monitor/`](stac-monitor/README.md)) als Register im
-Browser: ITEM-Liste laden, nach Auftrag, Jahr, Gebiet, Asset-Key oder Dateiendung filtern,
+Das eigene Monitoring-Tool STAC-Monitor ([`stac-monitor/`](stac-monitor/README.md)) als
+Register im Browser, mit der Überschrift *STAC-Collection: ch.swisstopo.spezialbefliegungen*.
+Die ITEM-Liste lädt die Brücke schon beim Start von Tell’s Auge, parallel zum Aufbau der
+3D-Ansicht; beim Öffnen ist sie meist schon da, sonst zeigt das Register den Ladefortschritt.
+**Neu laden** holt den neusten Stand (z. B. nach einem Upload). Filter nach Auftrag (Vorgabe:
+Alle), Jahr, Gebiet, Asset-Key oder Dateiendung (Vorgabe: tif/tiff und copc.laz/laz),
 Assets prüfen (HEAD: Status, Grösse, Datum), Links exportieren (STAC-Browser, STAC-JSON,
 Download-Links) und herunterladen. **Zoom to Asset** schaltet den passenden Layer ein, setzt
 die Zeitleiste auf die Befliegung und zoomt hin. Einzelfotos (JPG) öffnen sich in einem
@@ -261,11 +269,12 @@ Bundeshaus in Bern. Ein Neuladen behält die eigene Layer-Wahl, ein geteilter Li
 Zustand (`?welcome=0` startet ohne, `?welcome=1` wendet die Ansicht erneut an).
 
 1. **Daten zeigen:** Im Contents Pane *Schweiz › swisstopo › Spezialbefliegungen - GLAMOS*
-   aufklappen und **DOP** einschalten. Die Basemap wechselt auf swisstopo 3D.
+   aufklappen und **DOP** einschalten. Über den Alpen wechselt die Basemap von selbst auf
+   swisstopo 3D.
 2. **Jahr wählen:** Mit der Zeitleiste unten durch die Jahre gehen; der Layer zeigt jeweils
    alle Befliegungen des Jahres.
 3. **Hinfliegen:** Mit **Koordinaten** eine LV95-Koordinate eingeben, z. B. einen Gletscher,
-   oder über **STAC-Monitor › Zoom to Asset**.
+   oder über **STAC - Item/Asset › Zoom to Asset**.
 4. **Analysieren:** **Höhenprofil** über die Gletscherzunge ziehen und die DSM mehrerer Jahre
    vergleichen, oder mit **DSM-Differenz** den Höhenverlust flächig rechnen.
 5. **Weitergeben:** Profil als PDF, Differenz als COG, Karte über **Karte erstellen**,
@@ -301,8 +310,9 @@ kombinieren, z. B. `bat\TellsAuge.bat --update --fresh`.
 4. **Port suchen:** ab 4173 der erste freie.
 5. **STAC-Brücke starten:** `stac/stac_bridge.py` läuft mit demselben Python auf
    `127.0.0.1` ab Port 4290 und nutzt `stac-monitor/api/stac_api.py`. Der Vite-Server leitet
-   `/stac-bridge` mit einem zufälligen Token dorthin weiter. Ohne Brücke läuft die App normal,
-   nur das Register STAC-Monitor meldet, dass sie fehlt.
+   `/stac-bridge` mit einem zufälligen Token dorthin weiter. Die Brücke lädt sofort die
+   ITEM-Liste der Collection (`--no-preload` an `stac_bridge.py` schaltet das ab). Ohne Brücke
+   läuft die App normal, nur das Register STAC - Item/Asset meldet, dass sie fehlt.
 6. **Server starten:** Der Vite-Server bindet nur an `127.0.0.1`; sobald er antwortet, öffnet
    sich der Browser.
 
@@ -434,7 +444,7 @@ Die App verlangt Node **24.x (≥ 24.14) oder 26.x** (`engines` in
 |---|---|
 | Fenster schliesst sofort / «Python nicht gefunden» | Python ≥ 3.10 installieren. Die Batch-Datei versucht zuerst `py -3`, dann `python` |
 | «Die App fehlt in …\gods-eye-view» | Das Projekt ist unvollständig: neu klonen (siehe [Installation](#installation)) |
-| Register STAC-Monitor: «Die STAC-Brücke läuft nicht» | Über `Tell's Auge` bzw. `bat\TellsAuge.bat` starten (nicht `npm run dev`). Fehlt `requests`, zeigt das Register den Installationsbefehl |
+| Register STAC - Item/Asset: «Die STAC-Brücke läuft nicht» | Über `Tell's Auge` bzw. `bat\TellsAuge.bat` starten (nicht `npm run dev`). Fehlt `requests`, zeigt das Register den Installationsbefehl |
 | Layer der Spezialbefliegungen bleiben leer | Zeitleiste prüfen: nicht jedes Gebiet wird jedes Jahr beflogen. **Data-Info** zeigt, welche Befliegung an einem Punkt liegt |
 | «Port 4173 belegt – versuche nächsten» | Kein Fehler; der Launcher nimmt 4174 usw. Einstellungen im Browser gelten pro Port |
 | Seite bleibt weiss / Fehler nach Update | `--fresh`, im Browser **Ctrl+F5** |

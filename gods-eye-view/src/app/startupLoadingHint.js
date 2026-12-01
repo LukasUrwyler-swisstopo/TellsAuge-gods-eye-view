@@ -1,4 +1,5 @@
 import { formatNumber, t } from '../i18n/index.js';
+import { onTileLoadProgress } from './tileLoadProgress.js';
 
 /**
  * @file Ladehinweis beim Start: blau unter dem Ribbon (#global-loading-status,
@@ -59,12 +60,11 @@ export function showStartupLoadingHint({
     finish();
   };
 
-  const offProgress =
-    source.tileLoadProgressEvent?.addEventListener?.((queued, processing = 0) => {
-      pending = (Number(queued) || 0) + (Number(processing) || 0);
-      paint();
-      check();
-    }) ?? (() => {});
+  const offProgress = onTileLoadProgress(source, (count) => {
+    pending = count;
+    paint();
+    check();
+  });
   const offLoaded = tileset?.allTilesLoaded?.addEventListener?.(() => {
     pending = 0;
     check();

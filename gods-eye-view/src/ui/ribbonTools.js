@@ -23,6 +23,13 @@ export const PANE_TOOLS = Object.freeze(
   new Set(['coordinate-entry', 'measure', 'swipe', 'stac-monitor', 'profile', 'dsm-diff', 'map-layout', 'draw']),
 );
 
+/**
+ * Suche-Werkzeuge: Im Ribbon gewählt, bleibt das Contents Pane aktiv (kein
+ * Wechsel ins Pane "Werkzeuge"); "Koordinaten" erscheint dann als Pop-up
+ * unter dem Ribbon (CommandDockView.vue), "STAC - Item/Asset" als Register.
+ */
+export const STAY_IN_CONTENTS = Object.freeze(new Set(['stac-monitor', 'coordinate-entry']));
+
 /** Reihenfolge der Gruppen wie im Ribbon. */
 export const TOOL_GROUPS = Object.freeze(['search', 'analysis', 'geoprocessing', 'create', 'data', 'share']);
 
@@ -38,7 +45,7 @@ export function useRibbonTools() {
   const globe = useGlobeActionsStore();
   const { probe, dsmDiff, profileTool, measure, swipe, assetExport, coordinateEntry, mapLayout } = storeToRefs(display);
   const { active, tabs } = storeToRefs(workspace);
-  // Ein STAC-Monitor-Register ist vorne (STAC-Monitor 1, 2 …).
+  // Ein Register "STAC - Item/Asset 1, 2 …" ist vorne.
   const stacActive = computed(() => tabs.value.find((tab) => tab.id === active.value)?.kind === 'stac-monitor');
   const context = { display, workspace };
   // Aktiv: der Knopf schaltet es aus; sonst die anderen abwählen und öffnen.
@@ -49,10 +56,21 @@ export function useRibbonTools() {
       return;
     }
     activateTool(id, () => display.act(openAction, arg), context);
-    if (PANE_TOOLS.has(id)) revealToolPane(id);
+    if (PANE_TOOLS.has(id) && !STAY_IN_CONTENTS.has(id)) revealToolPane(id);
   };
 
+  // Suche: "STAC - Item/Asset" zuerst, vor "Ort / Suche" (Vorgabe von Lukas;
+  // im Ribbon steht der Knopf in CommandDockView.vue).
   const search = computed(() => [
+    {
+      id: 'stac-monitor',
+      icon: 'monitoring',
+      label: t('STAC - Item/Asset'),
+      title: t('Items and assets of the STAC collection ch.swisstopo.spezialbefliegungen (PROD)'),
+      pressed: stacActive.value,
+      // Aktiv: zurück zur Karte (openStacMonitor schaltet um).
+      run: () => toggle('stac-monitor', stacActive.value, 'openStacMonitor'),
+    },
     {
       id: 'coordinate-entry',
       icon: 'pin_drop',
@@ -99,17 +117,7 @@ export function useRibbonTools() {
     },
   ]);
 
-  // STAC-Monitor zuerst (Vorgabe von Lukas).
   const geoprocessing = computed(() => [
-    {
-      id: 'stac-monitor',
-      icon: 'monitoring',
-      label: t('STAC-Monitor'),
-      title: t('Monitor the STAC collection ch.swisstopo.spezialbefliegungen (PROD)'),
-      pressed: stacActive.value,
-      // Aktiv: zurück zur Karte (openStacMonitor schaltet um).
-      run: () => toggle('stac-monitor', stacActive.value, 'openStacMonitor'),
-    },
     {
       id: 'profile',
       icon: 'show_chart',
@@ -155,7 +163,7 @@ export function useRibbonTools() {
       icon: 'upload_file',
       label: t('Import'),
       title: t(
-        'Show your own GeoJSON, KML, KMZ or GPX files on the globe (or drop them onto it). File bytes stay on this device; overlays can appear in map screenshots shared with voice.',
+        'Import GeoJSON, KML, KMZ, GPX, COG (.tif) or COPC (.laz) — from this computer or online. Local files stay on this device.',
       ),
       pressed: false,
       // Derselbe Dateidialog wie im Bereich "Werkzeuge" (GeoImport.vue).

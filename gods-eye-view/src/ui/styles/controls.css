@@ -469,13 +469,15 @@ html:not([lang='en']):not(:lang(zh)):not(:lang(ja))
   z-index: 2;
 }
 
-/* Intro (app/loaderIntro.js): Matrix-Regen und die sich aufschichtenden
-   Zeichen auf Canvas im selben Raster wie die ASCII-Art; die Art selbst
-   blendet erst danach ein. Der Titel bleibt darüber. */
+/* Intro (app/loaderIntro.js): ASCII-Globus mit Satelliten, dann der Morph
+   zur Art, auf einem Canvas über dem ganzen Bildschirm (Lage und Grösse
+   setzt das Skript) im selben Raster wie die ASCII-Art. Der Canvas liegt
+   über der Art (die sich im Morph dreht), der Titel darüber. */
 .loader-intro {
   position: absolute;
   top: 0;
   left: 0;
+  z-index: 1;
   pointer-events: none;
 }
 #loading-screen .loader-ascii {
@@ -512,6 +514,19 @@ html:not([lang='en']):not(:lang(zh)):not(:lang(ja))
   letter-spacing: 2px;
   color: var(--text-dim);
   animation: pulse 2s ease-in-out infinite;
+}
+
+/* STAC-Items und Kacheln, die gerade laden (app/loaderStacCount.js,
+   app/loaderTileCount.js). Die Zeilen sind von Anfang an reserviert und die
+   Ziffern gleich breit, damit das Titelfeld beim Zählen nicht springt. */
+.loader-count {
+  min-height: 1.4em;
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent, #00d4ff);
 }
 
 @keyframes pulse {

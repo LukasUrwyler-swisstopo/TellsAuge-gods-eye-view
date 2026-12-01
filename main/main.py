@@ -292,12 +292,13 @@ def start_stac_bridge() -> tuple[subprocess.Popen | None, dict[str, str]]:
     """STAC-Monitor-Brücke (stac_bridge.py) starten, falls der Monitor da ist.
 
     Gibt den Prozess und die Variablen für Vite zurück (Port + Token). Der
-    Token geht nur an Brücke und Vite-Proxy, nie in den Browser. Ohne Brücke
-    läuft die App normal; das Register "STAC-Monitor" meldet es dann.
+    Token geht nur an Brücke und Vite-Proxy, nie in den Browser. Die Brücke
+    lädt sofort die ITEM-Liste (parallel zum Browser). Ohne Brücke läuft die
+    App normal; das Register "STAC - Item/Asset" meldet es dann.
     """
     script = STAC_BRIDGE_SCRIPT
     if not script.is_file() or not STAC_MONITOR_DIR.is_dir():
-        log.info("STAC-Monitor nicht gefunden – Register 'STAC-Monitor' ohne Brücke.")
+        log.info("STAC-Monitor nicht gefunden – Register 'STAC - Item/Asset' ohne Brücke.")
         return None, {}
     try:
         port = find_free_port(STAC_BRIDGE_PORT)

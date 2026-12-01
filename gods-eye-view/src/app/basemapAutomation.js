@@ -1,4 +1,3 @@
-import { SWISSTOPO_OVERLAYS } from '../data/swisstopoOverlays.js';
 import { SPECIAL_FLIGHT_LAYERS } from '../layers/swissSpecialFlights/model.js';
 
 /**
@@ -7,10 +6,12 @@ import { SPECIAL_FLIGHT_LAYERS } from '../layers/swissSpecialFlights/model.js';
  * - Punktwolken (DSM-PointCloud): Dark Canvas an, sobald eine eingeschaltet
  *   wird; aus, wenn keine mehr an ist und die Punktwolken es eingeschaltet
  *   haben.
- * - Layer der Gruppe "swisstopo" (Standard-Befliegungen, GLAMOS, Rapid
- *   Mapping): swisstopo 3D, sobald einer eingeschaltet wird, damit die Daten
- *   auf dem swisstopo-Gelände liegen; Google 3D, wenn keiner mehr an ist und
- *   die Automatik umgeschaltet hat.
+ *
+ * Layer der Gruppe "swisstopo" schalten die Basemap nicht mehr um (Vorgabe
+ * von Lukas, 2026-11-30): in Bern bliebe sonst statt des Google-3D-Modells
+ * des Bundeshauses swisstopo 3D. swisstopo 3D wählt nur noch die Alpen-Regel
+ * (maps/alpsZone.js, maps/basemapControl.js) bzw. Swipe; die Raster liegen
+ * auch auf Google 3D (Imagery auf dem Kachelsatz).
  *
  * Was von Hand gewählt wurde, schaltet nur die Hand zurück
  * (maps/basemapControl.js). Massgebend ist der eingeschwungene Zustand des
@@ -26,12 +27,6 @@ export const POINT_CLOUD_LAYER_IDS = Object.freeze(
     (layer) => layer.id,
   ),
 );
-
-/** Die Ebenen der Gruppe "swisstopo" im Contents Pane. */
-export const SWISSTOPO_LAYER_IDS = Object.freeze([
-  ...SWISSTOPO_OVERLAYS.map((overlay) => overlay.id),
-  ...SPECIAL_FLIGHT_LAYERS.map((layer) => layer.id),
-]);
 
 /**
  * Eine Menge von Layern beobachten.
@@ -99,21 +94,5 @@ export function linkPointCloudDarkCanvas({
     name: 'point cloud dark canvas',
     onActivated: () => basemap.requestAutoDarkCanvas?.(),
     onAllOff: () => basemap.releaseAutoDarkCanvas?.(),
-  });
-}
-
-/** Layer der Gruppe "swisstopo" → swisstopo 3D. */
-export function linkSwisstopoBasemap({
-  dataManager,
-  basemap,
-  layerIds = SWISSTOPO_LAYER_IDS,
-}) {
-  if (!basemap) return () => {};
-  return watchLayerSet({
-    dataManager,
-    layerIds,
-    name: 'swisstopo basemap',
-    onActivated: () => basemap.requestAutoSwiss?.(),
-    onAllOff: () => basemap.releaseAutoSwiss?.(),
   });
 }

@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  POINT_CLOUD_LAYER_IDS,
-  SWISSTOPO_LAYER_IDS,
-  linkPointCloudDarkCanvas,
-  linkSwisstopoBasemap,
-} from './basemapAutomation.js';
+import * as automation from './basemapAutomation.js';
+
+const { POINT_CLOUD_LAYER_IDS, linkPointCloudDarkCanvas } = automation;
 
 /** Layer-Manager als Attrappe: setEnabled meldet "visibility" wie der echte. */
 function fakeDataManager(initial = []) {
@@ -69,26 +66,6 @@ test('die Punktwolken-Ebenen sind die DSM-PointCloud von GLAMOS und Rapid Mappin
   ]);
 });
 
-test('die Gruppe swisstopo: Standard-Befliegungen, GLAMOS und Rapid Mapping inkl. Quick-DOP', () => {
-  assert.deepEqual([...SWISSTOPO_LAYER_IDS].sort(), [
-    'ch-glamos-dop',
-    'ch-glamos-dsm',
-    'ch-glamos-dsm-raster',
-    'ch-glamos-pointcloud',
-    'ch-landeskarte',
-    'ch-rm-dop',
-    'ch-rm-dsm',
-    'ch-rm-dsm-raster',
-    'ch-rm-pointcloud',
-    'ch-rm-qdop',
-    'ch-swissalti3d-relief',
-    'ch-swissimage',
-    'ch-swisssurface3d-relief',
-  ]);
-  // MeteoSchweiz gehört zur Schweiz, nicht zu swisstopo.
-  assert.ok(!SWISSTOPO_LAYER_IDS.includes('ch-meteoswiss-radar'));
-});
-
 test('Dark Canvas geht mit der ersten Punktwolke an und mit der letzten aus', () => {
   const dataManager = fakeDataManager();
   const basemap = fakeBasemap();
@@ -122,40 +99,18 @@ test('ein von Hand eingeschaltetes Dark Canvas bleibt nach den Punktwolken an', 
   }
 });
 
-test('swisstopo-Layer wählen swisstopo 3D, der letzte zurück Google 3D', () => {
+test('swisstopo-Layer schalten die Basemap nicht um (nur die Alpen-Regel wählt swisstopo 3D)', () => {
+  // In Bern bleibt Google 3D mit dem Bundeshaus, auch mit swisstopo-Layern.
+  assert.equal(automation.linkSwisstopoBasemap, undefined);
+  assert.equal(automation.SWISSTOPO_LAYER_IDS, undefined);
   const dataManager = fakeDataManager();
   const basemap = fakeBasemap();
-  const unlink = linkSwisstopoBasemap({ dataManager, basemap });
+  const unlink = linkPointCloudDarkCanvas({ dataManager, basemap });
   try {
-    dataManager.setEnabled('ch-meteoswiss-radar', true);
-    assert.equal(basemap.state.swiss, false, 'MeteoSchweiz schaltet nicht um');
-    dataManager.setEnabled('ch-swissimage', true);
-    assert.equal(basemap.state.swiss, true);
-    dataManager.setEnabled('ch-rm-qdop', true);
-    dataManager.setEnabled('ch-swissimage', false);
-    assert.equal(basemap.state.swiss, true, 'Quick-DOP ist noch an');
-    dataManager.setEnabled('ch-rm-qdop', false);
+    for (const id of ['ch-swissimage', 'ch-glamos-dop', 'ch-rm-qdop', 'ch-glamos-pointcloud'])
+      dataManager.setEnabled(id, true);
     assert.equal(basemap.state.swiss, false);
-  } finally {
-    unlink();
-  }
-});
-
-test('eine Basemap, die von Hand gewählt wurde, bleibt nach den swisstopo-Layern', () => {
-  const dataManager = fakeDataManager();
-  const basemap = fakeBasemap();
-  const unlink = linkSwisstopoBasemap({ dataManager, basemap });
-  try {
-    dataManager.setEnabled('ch-glamos-dop', true);
-    basemap.select('esri-imagery');
-    dataManager.setEnabled('ch-glamos-dop', false);
-    assert.equal(basemap.state.swiss, false);
-    assert.equal(basemap.state.swissAuto, false);
-    // swisstopo 3D von Hand: bleibt auch ohne Layer.
-    basemap.select('swisstopo');
-    dataManager.setEnabled('ch-landeskarte', true);
-    dataManager.setEnabled('ch-landeskarte', false);
-    assert.equal(basemap.state.swiss, true);
+    assert.equal(basemap.state.darkCanvas, true, 'die Punktwolke schaltet nur Dark Canvas');
   } finally {
     unlink();
   }
@@ -165,12 +120,8 @@ test('schon eingeschaltete Layer zählen beim Verbinden mit; gelöst schaltet ni
   const dataManager = fakeDataManager(['ch-glamos-pointcloud']);
   const basemap = fakeBasemap();
   const unlinkDark = linkPointCloudDarkCanvas({ dataManager, basemap });
-  const unlinkSwiss = linkSwisstopoBasemap({ dataManager, basemap });
   assert.equal(basemap.state.darkCanvas, true);
-  assert.equal(basemap.state.swiss, true);
   unlinkDark();
-  unlinkSwiss();
   dataManager.setEnabled('ch-glamos-pointcloud', false);
   assert.equal(basemap.state.darkCanvas, true);
-  assert.equal(basemap.state.swiss, true);
 });

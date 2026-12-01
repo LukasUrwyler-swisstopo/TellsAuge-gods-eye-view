@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { HEIGHT_RAMP, colorizeHeights, heightColor, heightStretch, validTilePart } from './rasterLayer.js';
+import {
+  HEIGHT_RAMP,
+  colorizeHeights,
+  heightColor,
+  heightStretch,
+  validTilePart,
+} from './rasterLayer.js';
 import { SPECIAL_FLIGHT_LAYERS, describeSpecialFlight, flightsOf } from './model.js';
 import { maskImplausibleHeights, openCog, readCogRaster } from '../../data/cogReader.js';
 
@@ -32,11 +38,19 @@ test('DSM-Raster-Ebene findet die Befliegungen mit -dsm-raster.tif', () => {
   assert.equal(flight[raster.product], 'https://x/kry-x-dsm-raster.tif');
 });
 
-test('Farbverlauf: Enden und Mitte, Werte ausserhalb werden begrenzt', () => {
-  assert.deepEqual(heightColor(0), HEIGHT_RAMP[0][1]);
-  assert.deepEqual(heightColor(1), [255, 255, 255]);
+test('Farbverlauf: 6 Klassen dunkelgrün, gelb, rot-orange, violett, blau, hellblau; ausserhalb begrenzt', () => {
+  assert.equal(HEIGHT_RAMP.length, 6);
+  const [green, yellow, orange, violet, blue, light] = HEIGHT_RAMP.map(([, color]) => color);
+  assert.ok(green[1] > green[0] && green[1] > green[2] && green[1] < 120, 'sehr tief: dunkelgrün');
+  assert.ok(yellow[0] > 200 && yellow[1] > 180 && yellow[2] < 100, 'gelb');
+  assert.ok(orange[0] > 200 && orange[1] < 120 && orange[2] < 80, 'rot-orange');
+  assert.ok(violet[0] > violet[1] && violet[2] > violet[1], 'violett');
+  assert.ok(blue[2] > 180 && blue[0] < 100, 'hoch: blau');
+  assert.ok(light[2] > light[1] && light[1] > light[0] && light[0] < 200, 'sehr hoch: hellblau, nicht weiss');
+  assert.deepEqual(heightColor(0), green);
+  assert.deepEqual(heightColor(1), light);
   assert.deepEqual(heightColor(-3), heightColor(0));
-  assert.deepEqual(heightColor(0.5), [161, 67, 0]);
+  assert.deepEqual(heightColor(7), heightColor(1));
 });
 
 test('Streckung 2–98 % ignoriert NoData und Ausreisser', () => {
@@ -63,7 +77,7 @@ test('Einfärben: NoData durchsichtig, tief/hoch an den Enden', () => {
   const rgba = colorizeHeights(Float32Array.from([100, Number.NaN, 200]), { min: 100, max: 200 });
   assert.deepEqual([...rgba.slice(0, 4)], [...HEIGHT_RAMP[0][1], 255]);
   assert.equal(rgba[7], 0, 'NoData stays transparent');
-  assert.deepEqual([...rgba.slice(8, 12)], [255, 255, 255, 255]);
+  assert.deepEqual([...rgba.slice(8, 12)], [...HEIGHT_RAMP.at(-1)[1], 255]);
 });
 
 test('echtes GDAL-Float32 (LZW): Streckung und Farben aus der Datei', async () => {

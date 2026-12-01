@@ -19,6 +19,7 @@ import { worldClock, worldTimeFor } from '../time/worldClock.js';
 import { followWorldTime } from '../time/viewerClock.js';
 import { onLocaleChange, t } from '../i18n/index.js';
 import { flyToStartCamera, startupHasSharedView } from '../camera.js';
+import { showLoaderTileCount } from './loaderTileCount.js';
 
 /** Construct the application globe using the caller's local configuration. */
 export async function createApplicationScene({
@@ -116,6 +117,14 @@ export async function createApplicationScene({
     }
     viewer.scene.globe.show = true;
   }
+  // Titelfeld der Ladeanzeige: wie viele Kacheln gerade laden (schon im Intro).
+  defer(
+    showLoaderTileCount({
+      element: loaderStatus?.parentElement?.querySelector?.('.loader-count-tiles'),
+      source: tileset || viewer.scene.globe,
+      name: tileset ? 'Google 3D' : t('Terrain'),
+    }),
+  );
 
   loaderStatus.textContent = t('Initializing systems...');
 

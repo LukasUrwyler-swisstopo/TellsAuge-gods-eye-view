@@ -18,8 +18,11 @@ export const MAX_IMPORT_POSITIONS = 250_000;
 const MAX_KML_LINKS = 2_000;
 /** Longest plain-text name kept from a file's features. */
 const MAX_IMPORT_NAME_LENGTH = 120;
-/** What the file picker offers. */
-export const GEO_FILE_ACCEPT = '.geojson,.json,.kml,.kmz,.gpx';
+/**
+ * What the file picker offers. COG (.tif, .tiff) und COPC (.laz) liest nicht
+ * dieser Lader, sondern "Importierte Layer" (import/onlineImport.js).
+ */
+export const GEO_FILE_ACCEPT = '.geojson,.json,.kml,.kmz,.gpx,.tif,.tiff,.laz';
 
 const GEOJSON_TYPES = new Set([
   'FeatureCollection',

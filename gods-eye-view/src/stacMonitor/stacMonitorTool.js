@@ -10,15 +10,17 @@ import { useWorkspaceStore } from '../ui/stores/workspace.js';
 import { applicationPinia } from '../ui/vueRuntime.js';
 
 /**
- * @file Register "STAC-Monitor 1, 2 …": das STAC-Monitoring-Tool (stac-monitor/) im
- * Browser, auf Wunsch mehrmals (je Register eigene Filter, Auswahl und
- * Aufträge; die Brücke hält die geladene Collection für alle). Die Arbeit macht die lokale Python-Brücke (../../../stac/stac_bridge.py)
- * mit den Funktionen aus stac-monitor/api/stac_api.py; Zugangsdaten und Proxy
- * bleiben dort. Hier liegen nur Filter, Auswahl und Anzeige.
+ * @file Register "STAC - Item/Asset 1, 2 …": das STAC-Monitoring-Tool
+ * (stac-monitor/) im Browser, auf Wunsch mehrmals (je Register eigene Filter,
+ * Auswahl und Aufträge; die Brücke hält die geladene Collection für alle). Die
+ * Arbeit macht die lokale Python-Brücke (../../../stac/stac_bridge.py) mit den
+ * Funktionen aus stac-monitor/api/stac_api.py; Zugangsdaten und Proxy bleiben
+ * dort. Hier liegen nur Filter, Auswahl und Anzeige.
  *
  * Ablauf wie im Tkinter-GUI, immer auf PROD und ohne Anmeldung (Lesen ist
- * öffentlich): ITEM-Liste laden → filtern → auswählen → prüfen (HEAD), Links exportieren,
- * herunterladen. "Zoom to Asset" ersetzt den angedockten map.geo.admin-Viewer:
+ * öffentlich): Die Brücke lädt die ITEM-Liste schon beim Start von Tell’s
+ * Auge (parallel zur 3D-Ansicht) → filtern → auswählen → prüfen (HEAD), Links
+ * exportieren, herunterladen. "Zoom to Asset" ersetzt den angedockten map.geo.admin-Viewer:
  * die Ebene des Assets einschalten, Zeitachse auf seine Befliegung, Asset in
  * den Vordergrund, Register "Normal", hinzoomen.
  * @module stacMonitor/stacMonitorTool
@@ -40,8 +42,10 @@ const PANEL_GROUP_KEYS = Object.freeze({
 /** So viele Einzelphotos öffnet "Zoom to Asset" auf einmal, je ein Register. */
 export const MAX_PHOTOS = 6;
 
-/** Auftragstyp beim Öffnen: KRY (Präfix der Item-IDs). */
-export const DEFAULT_TYP = 'kry';
+/** Auftragstyp beim Öffnen: Alle (leerer Präfix der Item-IDs). */
+export const DEFAULT_TYP = '';
+/** Dateiendungen beim Öffnen: nur tif/tiff und copc.laz/laz (Vorgabe von Lukas). */
+export const DEFAULT_EXTS = Object.freeze(['.tif', '.tiff', '.copc.laz', '.laz']);
 
 export const EMPTY_FILTERS = Object.freeze({
   year: '',
@@ -267,16 +271,16 @@ export function initStacMonitor({
     let logTimer = null;
     let itemsRequest = 0;
     let lastView = null;
-    const title = () => t('STAC-Monitor {number}', { number });
+    const title = () => t('STAC - Item/Asset {number}', { number });
 
     function fresh() {
       return {
         status: null,
         connecting: true,
         env: ENV,
-        // Vorgabe: Auftragstyp KRY (Kryosphäre), die Suche ist damit vorgefüllt.
+        // Vorgabe: Auftragstyp Alle, nur Raster (tif/tiff) und Punktwolken (copc.laz/laz).
         typ: DEFAULT_TYP,
-        filters: { ...EMPTY_FILTERS, search: DEFAULT_TYP, exts: [] },
+        filters: { ...EMPTY_FILTERS, search: DEFAULT_TYP, exts: [...DEFAULT_EXTS] },
         items: [],
         itemCount: 0,
         assetCount: 0,
@@ -430,7 +434,7 @@ export function initStacMonitor({
     }
 
     // ── Aufträge (Laden, Prüfen, Download) ──
-    async function runJob(kind, path, body, { onResults, onDone } = {}) {
+    async function runJob(kind, path, body, handlers) {
       if (!state || (state.job && !state.job.finished)) return;
       let id;
       try {
@@ -439,6 +443,12 @@ export function initStacMonitor({
         fail(error);
         return;
       }
+      await followJob(id, kind, handlers);
+    }
+
+    /** Einen Auftrag der Brücke bis zum Ende verfolgen, auch einen schon laufenden. */
+    async function followJob(id, kind, { onResults, onDone } = {}) {
+      if (!state) return;
       state.job = { id, kind, done: 0, total: 0, finished: false, current: null };
       present();
       let cursor = 0;
@@ -494,7 +504,7 @@ export function initStacMonitor({
           if (!state) return;
           startLogPolling();
           void pollLog();
-          if (state?.status?.itemsLoaded) void refreshItems({ keepCollapsed: false });
+          syncItems();
         });
       }
       currentId = tabId;
@@ -512,24 +522,46 @@ export function initStacMonitor({
       else void open();
     }
 
-    function loadItems() {
-      // Keine Anmeldung nötig: die STAC-API ist zum Lesen öffentlich.
-      if (!state?.status?.ok) {
-        say(t('The STAC bridge does not answer. Restart Tell’s Auge.'), 'warn');
-        return;
-      }
+    /**
+     * Die Brücke lädt die Collection schon beim Start (stac_bridge.py): läuft
+     * das noch, mitlesen; ist sie da, zeigen; nie geladen oder fehlgeschlagen:
+     * jetzt laden. Einen Knopf "ITEM-Liste laden" braucht es darum nicht.
+     */
+    function syncItems() {
+      const status = state?.status;
+      if (!status?.ok) return;
+      if (status.loadJob) startLoad(() => followJob(status.loadJob, 'load', afterLoad));
+      else if (status.itemsLoaded) void refreshItems({ keepCollapsed: false });
+      else loadItems();
+    }
+
+    /** Laden fertig: die Items der ganzen Collection zeigen. */
+    const afterLoad = {
+      onDone: async () => {
+        state.status = { ...state.status, itemsLoaded: 1 };
+        await refreshItems({ keepCollapsed: false });
+      },
+    };
+
+    function startLoad(run) {
+      if (!state || (state.job && !state.job.finished)) return;
       state.items = [];
       state.loadedSoFar = 0;
       state.selected = new Set();
       state.checkedOnce = false;
       state.filters = { ...state.filters, errors: false, noThumb: false };
       say(t('Loading the item list …'));
-      void runJob('load', '/api/load', { search: state.filters.search }, {
-        onDone: async () => {
-          state.status = { ...state.status, itemsLoaded: 1 };
-          await refreshItems({ keepCollapsed: false });
-        },
-      });
+      void run();
+    }
+
+    /** Ganze Collection (neu) laden; die Brücke lädt nie zweimal zugleich. */
+    function loadItems() {
+      // Keine Anmeldung nötig: die STAC-API ist zum Lesen öffentlich.
+      if (!state?.status?.ok) {
+        say(t('The STAC bridge does not answer. Restart Tell’s Auge.'), 'warn');
+        return;
+      }
+      startLoad(() => runJob('load', '/api/load', {}, afterLoad));
     }
 
     function setFilter(patch = {}) {

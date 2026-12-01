@@ -1,0 +1,563 @@
+import * as Cesium from 'cesium';
+import { formatNumber, t } from '../i18n/index.js';
+import { openCog } from '../data/cogReader.js';
+import { lv95ToWgs84 } from '../data/lv95.js';
+import { NO_IMAGERY_HOST, resolveImageryHost } from '../maps/imageryHost.js';
+import { SWISS_IMAGERY_RANK, addRankedImageryLayer } from '../data/swissImageryOrder.js';
+import { createSingleFlightImageryLayer } from '../layers/swissSpecialFlights/rasterLayer.js';
+import { createSpecialFlightPointCloudLayer, readCopcHeader } from '../layers/swissSpecialFlights/pointCloudLayer.js';
+import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
+
+/**
+ * @file Layer "Importierte Layer" im Contents Pane: alles, was über
+ * Daten ▸ Import hereinkommt, je als Unterzeile (Auge, Name, Papierkorb):
+ * - Online (Href): ein COG (GeoTIFF) oder eine COPC-Punktwolke im Netz,
+ *   gelesen per HTTP-Range wie die Spezialbefliegungen und genauso
+ *   dargestellt (rasterLayer.js, pointCloudLayer.js; Sanduhr bis zum ersten
+ *   Anzeigen). Nur LV95 (EPSG:2056): das Koordinatensystem wird geprüft
+ *   (GeoKeys des COG bzw. WKT der COPC), andere werden abgelehnt.
+ * - Lokal COG/COPC: dieselben Dateien vom eigenen Computer (Dateidialog oder
+ *   Ablegen auf dem Globus). Die Teilabrufe bedient `File.slice()` statt HTTP,
+ *   so wird auch eine grosse Datei nur stückweise gelesen und nicht hochgeladen.
+ * - Lokal Vektor: die Dateien des bisherigen Imports (GeoJSON, KML, KMZ, GPX;
+ *   ui/geoFileImport.js), hier gespiegelt.
+ * Der Layer steht im Contents Pane erst mit einem Import und gilt nur für die
+ * Sitzung (nicht in Links oder im Speicher).
+ * @module import/importedLayers
+ */
+
+export const IMPORTED_LAYERS_ID = 'imported-layers';
+const LV95_EPSG = 2056;
+const COLORS = [
+  [57, 208, 255],
+  [255, 181, 71],
+  [93, 255, 159],
+  [255, 107, 107],
+  [139, 233, 255],
+];
+
+/** Ein Import, der sich nicht zeigen lässt; `message` ist für die Anzeige. */
+export class ImportError extends Error {}
+
+/** Art einer Datei aus ihrem Namen: 'cog', 'copc' oder null. */
+export function fileKind(name) {
+  const path = String(name || '').toLowerCase();
+  if (/\.(copc\.laz|laz)$/.test(path)) return 'copc';
+  if (/\.tiff?$/.test(path)) return 'cog';
+  return null;
+}
+
+/** Art einer Online-Datei aus ihrer Adresse: 'cog', 'copc' oder null. */
+export function importKind(href) {
+  try {
+    return fileKind(new URL(href).pathname);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ein Teilabruf (`Range: bytes=a-b`) aus einer lokalen Datei, als Antwort wie
+ * vom Server (206). Ohne Range die ganze Datei (200).
+ * @param {Blob} file
+ * @param {{headers?: object, signal?: AbortSignal}} [init]
+ */
+export async function fileRangeResponse(file, init = {}) {
+  if (init.signal?.aborted) throw new DOMException('The read was aborted.', 'AbortError');
+  const header = init.headers?.Range ?? init.headers?.range ?? '';
+  const match = /^bytes=(\d+)-(\d*)$/.exec(String(header).trim());
+  if (!match) return new Response(file, { status: 200 });
+  const start = Number(match[1]);
+  const end = Math.min(file.size - 1, match[2] === '' ? file.size - 1 : Number(match[2]));
+  if (start >= file.size || end < start) return new Response(null, { status: 416 });
+  return new Response(file.slice(start, end + 1), {
+    status: 206,
+    headers: { 'Content-Range': `bytes ${start}-${end}/${file.size}` },
+  });
+}
+
+/**
+ * Eine eingegebene Adresse prüfen: vollständig, http(s), COG oder COPC.
+ * @returns {{url: string, kind: 'cog'|'copc'}}
+ * @throws {ImportError}
+ */
+export function checkImportUrl(text) {
+  let url;
+  try {
+    url = new URL(String(text || '').trim());
+  } catch {
+    throw new ImportError(t('Please enter a complete address (https://…).'));
+  }
+  if (!/^https?:$/.test(url.protocol)) throw new ImportError(t('Only http and https addresses can be imported.'));
+  const kind = importKind(url.href);
+  if (!kind) throw new ImportError(t('Unknown file type: COG (.tif, .tiff) or COPC (.copc.laz, .laz).'));
+  return { url: url.href, kind };
+}
+
+/** Ob eine WKT das LV95 (CH1903+ / LV95, EPSG:2056) beschreibt. */
+export function isLv95Wkt(wkt) {
+  const text = String(wkt || '');
+  return /CH1903\+\s*\/\s*LV95/i.test(text) || /"EPSG"\s*,\s*"?2056"?\s*\]/i.test(text) || /ID\["EPSG"\s*,\s*2056\]/i.test(text);
+}
+
+/** LV95-Rechteck [Emin, Nmin, Emax, Nmax] → WGS84 [W, S, O, N], umschliessend. */
+export function lv95BoxToWgs84([east0, north0, east1, north1]) {
+  const corners = [
+    [east0, north0],
+    [east1, north0],
+    [east0, north1],
+    [east1, north1],
+  ].map(([east, north]) => lv95ToWgs84(east, north));
+  const lons = corners.map(([lon]) => lon);
+  const lats = corners.map(([, lat]) => lat);
+  return [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+}
+
+/** Feinste sinnvolle Kachelstufe für eine Pixelgrösse (m) bei Breite `lat`. */
+export function maximumLevelFor(pixelSize, lat) {
+  const level = Math.log2((40_075_016.7 * Math.cos((lat * Math.PI) / 180)) / (256 * Math.max(0.01, pixelSize)));
+  return Math.max(10, Math.min(22, Math.ceil(level) + 1));
+}
+
+/** Lesbare Fehlermeldung zu einem gescheiterten Abruf (CORS, 404 …). */
+function readFailure(error) {
+  const text = String(error?.message || error || '');
+  if (/\b(404|410)\b/.test(text)) return t('The file was not found (HTTP 404).');
+  if (/\b(401|403)\b/.test(text)) return t('Access to the file is not allowed (HTTP 403).');
+  if (/Failed to fetch|NetworkError|Load failed|CORS/i.test(text))
+    return t('The server does not answer or does not allow access from Tell’s Auge (CORS).');
+  if (/not a TIFF|Not a TIFF/i.test(text)) return t('This is not a GeoTIFF.');
+  if (/not tiled/i.test(text)) return t('This GeoTIFF is not a COG (not tiled).');
+  if (/COPC info VLR|VLR not found/i.test(text)) return t('This LAZ file is not a COPC (cloud-optimized point cloud).');
+  if (/NotReadable|NotFound|could not be read/i.test(`${error?.name} ${text}`)) return t('The file could not be read.');
+  return text || t('The file could not be read.');
+}
+
+/** Zeitachse ohne Wirkung: ein Import zeigt immer seine eine Datei. */
+const STILL_CLOCK = Object.freeze({
+  register: () => () => {},
+  hold: () => () => {},
+  subscribe: () => () => {},
+  isLive: () => true,
+  now: () => Date.now(),
+  wallNow: () => Date.now(),
+  seek: () => {},
+  coverageChanged: () => {},
+});
+
+/** Ein Verzeichnis mit genau einem Eintrag (für die Punktwolken-Ebene). */
+const fixedIndex = (entry) =>
+  Object.freeze({
+    entries: () => [entry],
+    status: () => ({ ready: true, loading: false, pagesDone: 0, error: null }),
+    ensure: async () => {},
+    subscribe: () => () => {},
+  });
+
+/**
+ * Der Layer "Importierte Layer".
+ * @param {object} [options] Abhängigkeiten (Tests geben Doubles).
+ */
+export function createImportedLayers({
+  host = resolveImageryHost,
+  fetchImpl = (...args) => globalThis.fetch(...args),
+  open = openCog,
+  readCopc = readCopcHeader,
+  createImagery = createSingleFlightImageryLayer,
+  createPointCloud = createSpecialFlightPointCloudLayer,
+  marks = flightMarks,
+} = {}) {
+  let viewer = null;
+  let mapStack = null;
+  let unsubscribeMap = null;
+  let enabled = false;
+  let counter = 0;
+  /** Online-Importe (COG, COPC), in Importreihenfolge. */
+  let entries = [];
+  /** Lokale Dateien (ui/geoFileImport.js): Zeilen und Schnittstelle. */
+  let files = [];
+  let fileApi = null;
+  /** Beim Ausschalten versteckte lokale Dateien, beim Einschalten wieder an. */
+  const hiddenFiles = new Set();
+  let hostInfo = { collection: null, kind: 'none' };
+  let rowListener = null;
+  const listeners = new Set();
+  /** Eingehängte Rasterebenen je Import-Id. */
+  const owned = new Map();
+  /** Lokale COG/COPC: Pseudo-Adresse → Datei; ihre Teilabrufe liest `File.slice()`. */
+  const localFiles = new Map();
+  let localSeq = 0;
+  const readAny = (url, init) =>
+    localFiles.has(url) ? fileRangeResponse(localFiles.get(url), init) : fetchImpl(url, init);
+
+  const usable = (collection) => collection && !collection.isDestroyed?.();
+  const byId = (id) => entries.find((entry) => entry.id === id) ?? null;
+
+  function changed() {
+    rowListener?.();
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn('[Import] listener failed:', error);
+      }
+    }
+  }
+
+  function detach(id) {
+    const item = owned.get(id);
+    if (!item) return;
+    if (usable(item.collection) && item.collection.contains(item.layer)) item.collection.remove(item.layer, true);
+    else if (!item.layer.isDestroyed?.()) item.layer.destroy?.();
+    owned.delete(id);
+    marks.hideLayer(id);
+  }
+
+  /** Rasterebenen und Punktwolken dem Zustand anpassen. */
+  function sync() {
+    if (!viewer) return;
+    const anyRaster = enabled && entries.some((entry) => entry.kind === 'cog' && entry.visible);
+    hostInfo = anyRaster
+      ? host({ viewer, tileset: mapStack?.getImageryHostTileset?.() }) || { collection: null, kind: 'none' }
+      : { collection: null, kind: 'none' };
+    const collection = usable(hostInfo.collection) ? hostInfo.collection : null;
+    for (const [id, item] of [...owned]) {
+      const entry = byId(id);
+      if (!enabled || !entry?.visible || !collection || item.collection !== collection) detach(id);
+    }
+    entries.forEach((entry, index) => {
+      if (entry.kind === 'copc') {
+        const show = enabled && entry.visible;
+        if (show && !entry.cloudOn) entry.cloud.enable();
+        else if (!show && entry.cloudOn) entry.cloud.disable();
+        entry.cloudOn = show;
+        return;
+      }
+      if (!collection || !enabled || !entry.visible) return;
+      const item = owned.get(entry.id);
+      if (item) {
+        item.layer.alpha = entry.opacity;
+        return;
+      }
+      const layer = createImagery(entry.descriptor, entry.flight, { fetchImpl: readAny });
+      layer.alpha = entry.opacity;
+      // Über den Schweizer Rasterebenen, der jüngste Import zuoberst.
+      addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.survey + 0.6 + index / 1000);
+      owned.set(entry.id, { layer, collection });
+      marks.showLayer(entry.id, [entry.flight], entry.descriptor.color, { mode: 'view' });
+    });
+    viewer.scene?.requestRender?.();
+  }
+
+  /**
+   * Eine Online-Datei importieren (COG oder COPC, LV95).
+   * @param {{url: string, name?: string}} request
+   * @returns {Promise<{id: string, name: string, kind: string, bbox: number[]}>}
+   * @throws {ImportError} mit einer Meldung für die Anzeige.
+   */
+  async function importUrl({ url: text, name = '' } = {}) {
+    const { url, kind } = checkImportUrl(text);
+    const fileName = decodeURIComponent(new URL(url).pathname.split('/').pop() || url);
+    return importSource({ url, kind, fileName, name, origin: 'online' });
+  }
+
+  /**
+   * Eine lokale Datei importieren (COG .tif/.tiff oder COPC .laz, LV95). Die
+   * Datei bleibt auf dem Gerät; gelesen wird nur, was die Ansicht braucht.
+   * @param {File} file
+   * @param {{name?: string}} [options]
+   * @throws {ImportError} mit einer Meldung für die Anzeige.
+   */
+  async function importFile(file, { name = '' } = {}) {
+    const fileName = String(file?.name || 'file');
+    const kind = fileKind(fileName);
+    if (!kind || typeof file?.slice !== 'function')
+      throw new ImportError(t('Unknown file type: COG (.tif, .tiff) or COPC (.copc.laz, .laz).'));
+    localSeq += 1;
+    const url = `local-file://${localSeq}/${encodeURIComponent(fileName)}`;
+    localFiles.set(url, file);
+    try {
+      return await importSource({ url, kind, fileName, name, origin: 'local' });
+    } catch (error) {
+      localFiles.delete(url);
+      throw error;
+    }
+  }
+
+  async function importSource({ url, kind, fileName, name, origin }) {
+    const label = String(name || '').trim().slice(0, 120) || fileName;
+    let bbox;
+    let product;
+    let info;
+    let maximumLevel = 21;
+    if (kind === 'cog') {
+      let cog;
+      try {
+        cog = await open(url, { fetchImpl: readAny });
+      } catch (error) {
+        throw new ImportError(readFailure(error));
+      }
+      if (cog.epsg !== LV95_EPSG)
+        throw new ImportError(
+          cog.epsg
+            ? t('Only LV95 (EPSG:2056) can be shown; this file is EPSG:{code}.', { code: cog.epsg })
+            : t('The file names no coordinate system; only LV95 (EPSG:2056) can be shown.'),
+        );
+      const heights = cog.samples === 1 && cog.bits === 32;
+      if (!heights && cog.bits !== 8)
+        throw new ImportError(t('Only 8-bit images and 32-bit height rasters can be shown.'));
+      product = heights ? 'dsmRaster' : 'dop';
+      bbox = lv95BoxToWgs84([
+        cog.originX,
+        cog.originY - cog.height * cog.pixelSize,
+        cog.originX + cog.width * cog.pixelSize,
+        cog.originY,
+      ]);
+      maximumLevel = maximumLevelFor(cog.pixelSize, (bbox[1] + bbox[3]) / 2);
+      info = `COG · ${heights ? t('heights (Float32)') : `${cog.samples} × ${cog.bits} Bit`} · ${formatNumber(cog.pixelSize, { maximumFractionDigits: 3 })} m · LV95`;
+    } else {
+      let header;
+      try {
+        header = await readCopc(url, readAny);
+      } catch (error) {
+        throw new ImportError(readFailure(error));
+      }
+      if (!header.wkt) throw new ImportError(t('The file names no coordinate system; only LV95 (EPSG:2056) can be shown.'));
+      if (!isLv95Wkt(header.wkt)) throw new ImportError(t('Only LV95 (EPSG:2056) can be shown.'));
+      product = 'pointcloud';
+      bbox = lv95BoxToWgs84([header.min[0], header.min[1], header.max[0], header.max[1]]);
+      info = `COPC · ${t('{points} points', { points: formatNumber(header.points) })} · LV95`;
+    }
+    counter += 1;
+    const id = `import-${counter}`;
+    const color = COLORS[(counter - 1) % COLORS.length];
+    const descriptor = Object.freeze({
+      id,
+      group: 'imp',
+      product,
+      name: label,
+      panelName: label,
+      icon: '⬆',
+      source: `Import · ${origin === 'local' ? fileName : url}`,
+      maximumLevel,
+      color,
+    });
+    const flight = { id, group: 'imp', time: Date.now(), bbox, area: null, footprint: null, [product]: url };
+    const entry = {
+      id,
+      name: label,
+      kind,
+      origin,
+      url,
+      where: origin === 'local' ? fileName : url,
+      info,
+      visible: true,
+      opacity: 1,
+      descriptor,
+      flight,
+      cloud: null,
+      cloudOn: false,
+    };
+    if (kind === 'copc') {
+      entry.cloud = createPointCloud(descriptor, { index: fixedIndex(flight), clock: STILL_CLOCK, fetchImpl: readAny });
+      if (viewer) entry.cloud.init(viewer);
+    }
+    entries = [...entries, entry];
+    sync();
+    changed();
+    return { id, name: label, kind, bbox };
+  }
+
+  function remove(id) {
+    const entry = byId(id);
+    if (!entry) return false;
+    detach(id);
+    if (entry.cloud) {
+      if (entry.cloudOn) entry.cloud.disable();
+      entry.cloud.destroy?.();
+    }
+    entries = entries.filter((item) => item.id !== id);
+    localFiles.delete(entry.url);
+    sync();
+    changed();
+    return true;
+  }
+
+  function update(id, patch = {}) {
+    const entry = byId(id);
+    if (!entry) return false;
+    if (typeof patch.visible === 'boolean') entry.visible = patch.visible;
+    if (Number.isFinite(Number(patch.opacity)) && patch.opacity !== undefined)
+      entry.opacity = Math.min(1, Math.max(0.05, Number(patch.opacity)));
+    sync();
+    changed();
+    return true;
+  }
+
+  /** Zum Import hinfliegen (sein Rechteck mit etwas Rand). */
+  function flyTo(id) {
+    const entry = byId(id);
+    if (!entry || !viewer?.camera) return false;
+    const [west, south, east, north] = entry.flight.bbox;
+    const padX = Math.max(0.002, (east - west) * 0.15);
+    const padY = Math.max(0.002, (north - south) * 0.15);
+    viewer.camera.flyTo({
+      destination: Cesium.Rectangle.fromDegrees(west - padX, south - padY, east + padX, north + padY),
+      duration: 1.5,
+    });
+    return true;
+  }
+
+  /**
+   * Die lokalen Dateien (ui/geoFileImport.js) spiegeln: ihre Zeilen und die
+   * Schnittstelle zum Zeigen und Entfernen.
+   */
+  function setLocalFiles(rows, api) {
+    fileApi = api || fileApi;
+    files = Array.isArray(rows) ? rows : [];
+    for (const id of [...hiddenFiles]) if (!files.some((row) => row.id === id)) hiddenFiles.delete(id);
+    changed();
+  }
+
+  const fileVisible = (row) => row.actions?.find((item) => item.action === 'toggle')?.pressed === 'true';
+
+  /** Ausschalten versteckt auch die lokalen Dateien; Einschalten zeigt sie wieder. */
+  function syncFiles() {
+    if (!fileApi) return;
+    if (!enabled) {
+      for (const row of files)
+        if (fileVisible(row)) {
+          hiddenFiles.add(row.id);
+          fileApi.setVisible(row.id, false);
+        }
+    } else {
+      for (const id of hiddenFiles) fileApi.setVisible(id, true);
+      hiddenFiles.clear();
+    }
+  }
+
+  const count = () => entries.length + files.length;
+
+  return {
+    id: IMPORTED_LAYERS_ID,
+    name: 'Imported layers',
+    icon: '⬆',
+    source: 'Import',
+    updateInterval: 0,
+    /** Im Contents Pane erst mit einem Import. */
+    get showInTogglePanel() {
+      return count() > 0;
+    },
+    init(nextViewer) {
+      viewer = nextViewer;
+      marks.attach(viewer);
+      for (const entry of entries) entry.cloud?.init(viewer);
+    },
+    attachMapStackController(controller) {
+      unsubscribeMap?.();
+      mapStack = controller || null;
+      const off = controller?.subscribe?.(() => {
+        if (enabled) sync();
+      });
+      unsubscribeMap = typeof off === 'function' ? off : null;
+    },
+    enable() {
+      enabled = true;
+      sync();
+      syncFiles();
+    },
+    disable() {
+      enabled = false;
+      sync();
+      syncFiles();
+    },
+    update() {
+      return true;
+    },
+    importUrl,
+    importFile,
+    remove,
+    updateImport: update,
+    flyTo,
+    setLocalFiles,
+    list: () =>
+      entries.map(({ id, name, kind, origin, url, visible, info }) => ({ id, name, kind, origin, url, visible, info })),
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {};
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getParams: () => ({}),
+    setParams: () => false,
+    setRowControlsListener(listener) {
+      rowListener = typeof listener === 'function' ? listener : null;
+    },
+    getRowControls() {
+      if (!count()) return null;
+      // Jüngster COG/COPC-Import zuoberst, darunter die lokalen Vektordateien.
+      const online = [...entries].reverse().map((entry) => {
+        const transparency = Math.round((1 - entry.opacity) * 100);
+        return {
+          id: entry.id,
+          name: entry.name,
+          title: `${entry.info} · ${entry.where}`,
+          visible: entry.visible,
+          visibleLabel: t('Show {name} on the map', { name: entry.name }),
+          removeLabel: t('Remove {name}', { name: entry.name }),
+          slider:
+            entry.kind === 'cog'
+              ? {
+                  id: `transparency:${entry.id}`,
+                  label: t('Transparency'),
+                  ariaLabel: `${entry.name} · ${t('Transparency')}`,
+                  min: 0,
+                  max: 95,
+                  step: 5,
+                  value: transparency,
+                  valueText: `${transparency}%`,
+                }
+              : null,
+          info: `${entry.origin === 'local' ? t('Local file') : t('Online')} · ${entry.info}`,
+          onToggle: () => update(entry.id, { visible: !entry.visible }),
+          onTransparency: (value) => update(entry.id, { opacity: 1 - Number(value) / 100 }),
+          onRemove: () => remove(entry.id),
+        };
+      });
+      const local = files.map((row) => {
+        const visible = fileVisible(row);
+        return {
+          id: `file:${row.id}`,
+          name: row.name,
+          title: row.title,
+          visible,
+          visibleLabel: t('Show {name} on the map', { name: row.name }),
+          removeLabel: t('Remove {name}', { name: row.name }),
+          slider: null,
+          info: t('Local file'),
+          onToggle: () => fileApi?.setVisible(row.id, !visible),
+          onRemove: () => fileApi?.remove(row.id),
+        };
+      });
+      return { sublayers: [...online, ...local] };
+    },
+    getStats() {
+      return {
+        count: count(),
+        lastUpdate: null,
+        source: t('{count} imported', { count: count() }),
+        sourceVerbatim: true,
+        error:
+          enabled && entries.some((entry) => entry.kind === 'cog' && entry.visible) && hostInfo.kind === 'none'
+            ? NO_IMAGERY_HOST
+            : null,
+      };
+    },
+    diagnostics: () => ({ enabled, entries: entries.length, files: files.length, owned: owned.size }),
+    destroy() {
+      for (const entry of [...entries]) remove(entry.id);
+      unsubscribeMap?.();
+      listeners.clear();
+      rowListener = null;
+    },
+  };
+}

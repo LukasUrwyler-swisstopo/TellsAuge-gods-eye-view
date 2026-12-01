@@ -15,6 +15,10 @@
  * so liefert swisstopo z.B. das Quick-DOP ram-2025-05-19t12570000 (Upload
  * 30.11.2026, DEFLATE + Predictor 2).
  *
+ * 16-Bit-Bilder ebenso, gestreckt auf 8 Bit (Streckung je Band vom Aufrufer):
+ * die DOP der ADS-Streifen `…-nrgb-16bit.tif` (GLAMOS, 4 × UInt16 NIR-R-G-B,
+ * LZW, Predictor 1, interne Maske; per `gdalinfo` geprüft).
+ *
  * Höhenraster (DSM-Raster: Float32, LZW, NoData −3.4e38; per Tag-Lesung
  * geprüft) liest `readCogRaster` als Werte statt als Bild: unkomprimiert,
  * LZW oder Deflate, Predictor 1, 2 oder 3, 8/16/32 Bit, ein Band. Alles
@@ -63,6 +67,15 @@ export const COG_BAND_MAPS = Object.freeze({
   nrg: Object.freeze([3, 0, 1]),
 });
 
+/**
+ * Dasselbe für 4-Band-COGs mit NIR als Band 1 (NRGB): die 16-Bit-DOP der
+ * ADS-Streifen (`…-nrgb-16bit.tif`: NIR, Rot, Grün, Blau).
+ */
+export const COG_BAND_MAPS_NRGB = Object.freeze({
+  rgb: Object.freeze([1, 2, 3]),
+  nrg: Object.freeze([0, 1, 2]),
+});
+
 const HEAD_BYTES = 192 * 1024;
 const BLOCK_BYTES = 128 * 1024;
 const TYPE_SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 16: 8, 17: 8, 18: 8 };
@@ -85,8 +98,34 @@ const TAG = Object.freeze({
   sampleFormat: 339,
   pixelScale: 33550,
   tiepoint: 33922,
+  geoKeys: 34735,
   gdalNoData: 42113,
 });
+
+/** GeoKey: EPSG-Code des projizierten bzw. geografischen Systems. */
+const PROJECTED_CS_KEY = 3072;
+const GEOGRAPHIC_CS_KEY = 2048;
+
+/**
+ * EPSG-Code aus dem GeoKeyDirectory (GeoTIFF 1.1, OGC 19-008r4): das
+ * projizierte System, sonst das geografische; null ohne Angabe (oder
+ * "benutzerdefiniert", 32767).
+ * @param {number[]|undefined} keys Werte des Tags 34735 (SHORT).
+ */
+export function epsgFromGeoKeys(keys) {
+  if (!Array.isArray(keys) || keys.length < 4) return null;
+  const count = keys[3];
+  const found = {};
+  for (let i = 0; i < count; i += 1) {
+    const at = 4 + i * 4;
+    if (at + 3 >= keys.length) break;
+    const [id, location, , value] = keys.slice(at, at + 4);
+    // Nur Werte direkt im Verzeichnis (Location 0); die EPSG-Codes stehen so.
+    if (location === 0) found[id] = value;
+  }
+  const code = found[PROJECTED_CS_KEY] ?? found[GEOGRAPHIC_CS_KEY] ?? null;
+  return code && code !== 32767 ? code : null;
+}
 
 async function fetchRange(fetchImpl, url, start, length, signal) {
   const response = await fetchImpl(url, {
@@ -256,6 +295,8 @@ export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a
     sampleFormat: full.sampleFormat,
     compression: full.compression,
     noData: Number.isFinite(noData) ? noData : null,
+    // Koordinatensystem laut GeoKeys (z.B. 2056 für LV95), null ohne Angabe.
+    epsg: epsgFromGeoKeys(directories[0].get(TAG.geoKeys)),
     levels: images.map((image) => ({
       ...image,
       // Pixelgrösse dieser Stufe (Übersichten sind gerundet verkleinert).
@@ -415,20 +456,33 @@ function decodeFourBandTile(parts, level, bands) {
   return rgba;
 }
 
+/** Quellbänder für Rot, Grün, Blau je Bandzahl, Bandwahl und Bandfolge. */
+function bandMap(samples, bands, order) {
+  if (samples === 1) return [0, 0, 0];
+  if (samples !== 4) return COG_BAND_MAPS.rgb;
+  const maps = order === 'nrgb' ? COG_BAND_MAPS_NRGB : COG_BAND_MAPS;
+  return maps[bands] || maps.rgb;
+}
+
 /**
- * 8-Bit-Kachel ohne JPEG (keine, LZW, Deflate; Predictor 1 oder 2; 1, 3 oder
- * 4 Bänder pixelweise verschachtelt) → RGBA, Alpha 255.
+ * Kachel ohne JPEG (keine, LZW, Deflate; Predictor 1 oder 2; 1, 3 oder 4
+ * Bänder pixelweise verschachtelt) als Abtastwerte: 8 Bit als Uint8Array,
+ * 16 Bit (vorzeichenlos) als Uint16Array.
  */
-async function decodeLosslessTile(raw, level, bands) {
-  const { samples, tileWidth, tileHeight } = level;
-  if (level.bits !== 8 || ![1, 3, 4].includes(samples) || (samples > 1 && level.planar !== 1))
+async function decodeLosslessSamples(raw, level, little) {
+  const { samples, tileWidth, tileHeight, bits } = level;
+  if (
+    !(bits === 8 || (bits === 16 && level.sampleFormat === 1)) ||
+    ![1, 3, 4].includes(samples) ||
+    (samples > 1 && level.planar !== 1)
+  )
     throw new Error(
-      `Unsupported COG tile (${samples} × ${level.bits} bit, planar ${level.planar})`,
+      `Unsupported COG tile (${samples} × ${bits} bit, planar ${level.planar})`,
     );
   if (level.predictor !== 1 && level.predictor !== 2)
     throw new Error(`Unsupported COG tile (predictor ${level.predictor})`);
-  const pixels = tileWidth * tileHeight;
-  const length = pixels * samples;
+  const count = tileWidth * tileHeight * samples;
+  const length = (count * bits) / 8;
   const bytes =
     level.compression === 5
       ? decodeTiffLzw(raw, length)
@@ -436,25 +490,88 @@ async function decodeLosslessTile(raw, level, bands) {
         ? raw
         : await inflate(raw);
   if (bytes.length < length) throw new Error('COG tile is truncated');
+  let values = bytes;
+  if (bits === 16) {
+    values = new Uint16Array(count);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, length);
+    for (let i = 0; i < count; i += 1) values[i] = view.getUint16(i * 2, little);
+  }
   if (level.predictor === 2) {
-    // Waagrechte Differenzen je Band: Abstand = Anzahl Bänder.
+    // Waagrechte Differenzen je Band (Abstand = Anzahl Bänder); das
+    // Typed Array rechnet modulo 2^8 bzw. 2^16.
     const rowLength = tileWidth * samples;
     for (let y = 0; y < tileHeight; y += 1) {
       const end = (y + 1) * rowLength;
       for (let i = y * rowLength + samples; i < end; i += 1)
-        bytes[i] = (bytes[i] + bytes[i - samples]) & 0xff;
+        values[i] += values[i - samples];
     }
   }
-  const [r, g, b] =
-    samples === 1 ? [0, 0, 0] : samples === 4 ? COG_BAND_MAPS[bands] || COG_BAND_MAPS.rgb : COG_BAND_MAPS.rgb;
+  return values;
+}
+
+/**
+ * Kachel ohne JPEG → RGBA, Alpha 255. 16-Bit-Werte werden je Quellband
+ * linear von [low, high] auf 0…255 gestreckt (`stretch`, ohne Angabe der
+ * ganze Wertebereich).
+ */
+async function decodeLosslessTile(raw, level, { bands, order, stretch, little }) {
+  const values = await decodeLosslessSamples(raw, level, little);
+  const pixels = level.tileWidth * level.tileHeight;
+  const { samples } = level;
+  const [r, g, b] = bandMap(samples, bands, order);
   const rgba = new Uint8ClampedArray(pixels * 4);
+  if (level.bits === 8) {
+    for (let p = 0, s = 0, o = 0; p < pixels; p += 1, s += samples, o += 4) {
+      rgba[o] = values[s + r];
+      rgba[o + 1] = values[s + g];
+      rgba[o + 2] = values[s + b];
+      rgba[o + 3] = 255;
+    }
+    return rgba;
+  }
+  const low = stretch?.low ?? new Array(samples).fill(0);
+  const high = stretch?.high ?? new Array(samples).fill(65535);
+  const factor = (band) => 255 / Math.max(1, high[band] - low[band]);
+  const [lr, lg, lb] = [low[r], low[g], low[b]];
+  const [fr, fg, fb] = [factor(r), factor(g), factor(b)];
+  // Uint8ClampedArray kappt auf 0…255 und rundet.
   for (let p = 0, s = 0, o = 0; p < pixels; p += 1, s += samples, o += 4) {
-    rgba[o] = bytes[s + r];
-    rgba[o + 1] = bytes[s + g];
-    rgba[o + 2] = bytes[s + b];
+    rgba[o] = (values[s + r] - lr) * fr;
+    rgba[o + 1] = (values[s + g] - lg) * fg;
+    rgba[o + 2] = (values[s + b] - lb) * fb;
     rgba[o + 3] = 255;
   }
   return rgba;
+}
+
+/**
+ * Die Abtastwerte einer Bildkachel ohne JPEG lesen, z.B. für eine Streckung.
+ * @returns {Promise<{values: Uint8Array|Uint16Array, valid: Uint8Array|null}|null>}
+ *   `values` pixelweise verschachtelt, `valid` je Pixel 1/0 aus der Maske
+ *   (null ohne Maske); null für eine leere (nicht gespeicherte) Kachel.
+ */
+export async function readCogSamples(cog, levelIndex, tileX, tileY, { fetchImpl = (...a) => globalThis.fetch(...a), signal } = {}) {
+  const level = cog.levels[levelIndex];
+  if (level.compression === 7) throw new Error('JPEG-compressed COG tiles have no raw samples');
+  const across = Math.ceil(level.width / level.tileWidth);
+  const index = tileY * across + tileX;
+  const size = level.counts[index];
+  if (!size) return null;
+  const [raw, maskBits] = await Promise.all([
+    fetchRange(fetchImpl, cog.url, level.offsets[index], size, signal),
+    readMaskBits(cog, level, index, fetchImpl, signal),
+  ]);
+  const values = await decodeLosslessSamples(raw, level, cog.little);
+  let valid = null;
+  if (maskBits) {
+    valid = new Uint8Array(level.tileWidth * level.tileHeight);
+    const rowBytes = Math.ceil(level.tileWidth / 8);
+    if (maskBits.length)
+      for (let y = 0; y < level.tileHeight; y += 1)
+        for (let x = 0; x < level.tileWidth; x += 1)
+          valid[y * level.tileWidth + x] = (maskBits[y * rowBytes + (x >> 3)] >> (7 - (x & 7))) & 1;
+  }
+  return { values, valid };
 }
 
 /** 1-/3-Band-Kachel über den JPEG-Decoder des Browsers. */
@@ -471,14 +588,24 @@ async function decodeBrowserTile(parts, level) {
  * Eine Kachel einer Stufe laden und als RGBA dekodieren (Alpha aus der Maske).
  * JPEG: 1- und 3-Band-Kacheln brauchen `createImageBitmap` und
  * `OffscreenCanvas` (Browser); 4-Band-Kacheln (RGBN) dekodiert
- * `jpegDecoder.js`. Verlustfreie 8-Bit-Kacheln: `decodeLosslessTile`.
+ * `jpegDecoder.js`. Verlustfreie 8- und 16-Bit-Kacheln: `decodeLosslessTile`.
  * @param {object} [options]
  * @param {'rgb'|'nrg'} [options.bands] Bandzuordnung für 4-Band-COGs
  *   (`COG_BAND_MAPS`); ohne Wirkung bei 1- und 3-Band-COGs.
+ * @param {'rgbn'|'nrgb'} [options.order] Bandfolge eines 4-Band-COGs:
+ *   RGBN (Mosaike) oder NRGB (16-Bit-DOP der ADS-Streifen).
+ * @param {{low: number[], high: number[]}|null} [options.stretch] Streckung
+ *   je Quellband für 16-Bit-Bilder.
  * @returns {Promise<Uint8ClampedArray|null>} tileWidth x tileHeight x 4, oder
  *   null für eine leere (nicht gespeicherte) Kachel.
  */
-export async function readCogTile(cog, levelIndex, tileX, tileY, { fetchImpl = (...a) => globalThis.fetch(...a), signal, bands = 'rgb' } = {}) {
+export async function readCogTile(
+  cog,
+  levelIndex,
+  tileX,
+  tileY,
+  { fetchImpl = (...a) => globalThis.fetch(...a), signal, bands = 'rgb', order = 'rgbn', stretch = null } = {},
+) {
   const level = cog.levels[levelIndex];
   const across = Math.ceil(level.width / level.tileWidth);
   const index = tileY * across + tileX;
@@ -493,7 +620,8 @@ export async function readCogTile(cog, levelIndex, tileX, tileY, { fetchImpl = (
       : null,
   ]);
   let rgba;
-  if (level.compression !== 7) rgba = await decodeLosslessTile(tile, level, bands);
+  if (level.compression !== 7)
+    rgba = await decodeLosslessTile(tile, level, { bands, order, stretch, little: cog.little });
   else {
     // Abgekürzte JPEG-Ströme: Tabellen (ohne ihr EOI) vor die Kachel (ohne SOI).
     const tables = level.jpegTables;

@@ -14,6 +14,7 @@ import {
   stacItemBrowserUrl,
 } from '../../probe/probeModel.js';
 import { sharedSpecialFlightIndex } from './flightIndex.js';
+import { flightMarks } from './flightMarks.js';
 import { assetInfoRows, fetchAssetInfo } from './itemInfo.js';
 import {
   SPECIAL_FLIGHTS_COLLECTION,
@@ -88,10 +89,17 @@ void main() {
   gl_Position = czm_modelViewProjectionRelativeToEye * p;
   gl_PointSize = ${POINT_SIZE.toFixed(1)};
 }`;
+// Farbton verschieben (Regler "Farbton"): Drehung um die Grauachse (Rodrigues),
+// Helligkeit und Sättigung bleiben ungefähr; 0 lässt die Farben unverändert.
 const FRAGMENT_SHADER = `
+uniform float u_hue;
 in vec4 v_color;
 void main() {
-  out_FragColor = v_color;
+  const vec3 k = vec3(0.57735027);
+  vec3 c = v_color.rgb;
+  float ca = cos(u_hue);
+  vec3 shifted = c * ca + cross(k, c) * sin(u_hue) + k * dot(k, c) * (1.0 - ca);
+  out_FragColor = vec4(clamp(shifted, 0.0, 1.0), v_color.a);
 }`;
 
 /**
@@ -147,6 +155,24 @@ const rangeGetter = (url, fetchImpl) => async (begin, end) => {
     throw new Error(`Point cloud request failed (${response.status})`);
   return new Uint8Array(await response.arrayBuffer());
 };
+
+/**
+ * Nur den Kopf einer COPC-Datei lesen (Import "Online"): Ausdehnung im
+ * eigenen Bezugssystem, das Koordinatensystem als WKT (oder null) und die
+ * Punktzahl.
+ * @returns {Promise<{min: number[], max: number[], wkt: string|null, points: number, hasColor: boolean}>}
+ */
+export async function readCopcHeader(url, fetchImpl = (...args) => globalThis.fetch(...args)) {
+  const { Copc } = await loadToolkit();
+  const copc = await Copc.create(rangeGetter(url, fetchImpl));
+  return {
+    min: copc.header.min,
+    max: copc.header.max,
+    wkt: typeof copc.wkt === 'string' && copc.wkt ? copc.wkt : null,
+    points: Number(copc.header.pointCount) || 0,
+    hasColor: copc.header.pointDataRecordFormat >= 7,
+  };
+}
 
 /** LV95 + Gebrauchshöhe -> ECEF (WGS84). */
 function lv95ToCartesian(east, north, height, result) {
@@ -377,8 +403,11 @@ async function nearestPointOnRay(cloud, ray, { maxDistance, pixelAngle }) {
   return { ...best, nodesRead: nodes.length };
 }
 
-/** Einen Knoten laden und als Punkt-Primitive aufbauen. */
-async function buildNodePrimitive(cloud, key) {
+/**
+ * Einen Knoten laden und als Punkt-Primitive aufbauen.
+ * @param {{u_hue: number}} shading Uniforms der Ebene (gemeinsam, live gelesen).
+ */
+async function buildNodePrimitive(cloud, key, shading) {
   const node = cloud.nodes[key];
   const view = await cloud.Copc.loadPointDataView(cloud.getter, cloud.copc, node, {
     lazPerf: cloud.lazPerf,
@@ -444,15 +473,19 @@ async function buildNodePrimitive(cloud, key) {
     primitiveType: Cesium.PrimitiveType.POINTS,
     boundingSphere: Cesium.BoundingSphere.fromVertices(positions),
   });
+  const appearance = new Cesium.Appearance({
+    translucent: false,
+    closed: false,
+    renderState: { depthTest: { enabled: true }, depthMask: true },
+    vertexShaderSource: VERTEX_SHADER,
+    fragmentShaderSource: FRAGMENT_SHADER,
+  });
+  // Cesium liest `appearance.uniforms` je Bild: der Regler wirkt sofort auf
+  // alle Knoten der Ebene, ohne sie neu aufzubauen.
+  appearance.uniforms = shading;
   const primitive = new Cesium.Primitive({
     geometryInstances: new Cesium.GeometryInstance({ geometry }),
-    appearance: new Cesium.Appearance({
-      translucent: false,
-      closed: false,
-      renderState: { depthTest: { enabled: true }, depthMask: true },
-      vertexShaderSource: VERTEX_SHADER,
-      fragmentShaderSource: FRAGMENT_SHADER,
-    }),
+    appearance,
     asynchronous: false,
     allowPicking: false,
     compressVertices: false,
@@ -485,6 +518,9 @@ export function createSpecialFlightPointCloudLayer(
   let lastError = null;
   let lastErrorAt = 0;
   let hint = '';
+  /** Farbton-Verschiebung in Grad (Regler "Farbton"), als Uniform an alle Knoten. */
+  let hue = 0;
+  const shading = { u_hue: 0 };
   let timer = null;
   let refining = false;
   let releaseFollow = null;
@@ -525,6 +561,11 @@ export function createSpecialFlightPointCloudLayer(
       viewer.scene.primitives.remove(markers);
       markers = null;
     }
+    // Sanduhren beim ersten Laden je Asset (flightMarks.js); die Übersicht
+    // zeigt weiter die eigenen Punkte unten.
+    if (enabled && yearFlights.length)
+      flightMarks.showLayer(descriptor.id, yearFlights, descriptor.color, { mode: 'explicit' });
+    else flightMarks.hideLayer(descriptor.id);
     if (!enabled || !yearFlights.length) return;
     markers = viewer.scene.primitives.add(new Cesium.PointPrimitiveCollection());
     const [r, g, b] = descriptor.color;
@@ -690,7 +731,10 @@ export function createSpecialFlightPointCloudLayer(
           continue;
         loading.add(item.id);
         const builtFor = year;
-        buildNodePrimitive(item.cloud, item.key)
+        // Sanduhr (flightMarks.js), bis die ersten Punkte des Assets stehen.
+        const flight = item.cloud.flight;
+        flightMarks.loading(descriptor.id, flight, 1);
+        buildNodePrimitive(item.cloud, item.key, shading)
           .then((entry) => {
             // Inzwischen ausgeschaltet oder anderes Jahr: verwerfen.
             if (!enabled || builtFor !== year || loaded.has(item.id)) {
@@ -700,10 +744,14 @@ export function createSpecialFlightPointCloudLayer(
             viewer.scene.primitives.add(entry.primitive);
             loaded.set(item.id, entry);
             totalPoints += entry.points;
+            flightMarks.report(descriptor.id, flight.id, 'shown');
             viewer.scene.requestRender?.();
           })
           .catch(noteError)
-          .finally(() => loading.delete(item.id));
+          .finally(() => {
+            loading.delete(item.id);
+            flightMarks.loading(descriptor.id, flight, -1);
+          });
       }
     } catch (error) {
       noteError(error);
@@ -733,6 +781,7 @@ export function createSpecialFlightPointCloudLayer(
     updateInterval: 0,
     init(nextViewer) {
       viewer = nextViewer;
+      flightMarks.attach(viewer);
     },
     enable() {
       enabled = true;
@@ -781,7 +830,21 @@ export function createSpecialFlightPointCloudLayer(
     update() {
       return true;
     },
+    getParams() {
+      return { hue };
+    },
+    setParams(params = {}) {
+      if (params.hue === undefined) return false;
+      const value = Number(params.hue);
+      if (!Number.isFinite(value)) return false;
+      hue = Math.max(-180, Math.min(180, Math.round(value)));
+      shading.u_hue = (hue * Math.PI) / 180;
+      viewer?.scene?.requestRender?.();
+      return true;
+    },
     getRowControls() {
+      // Nur der Farbton-Regler und, wo nötig, ein kurzer Hinweis (Laden des
+      // Verzeichnisses, keine Daten, hineinzoomen); das Jahr steht im Kommentar.
       const status = index.status();
       let info;
       if (!status.ready && status.loading)
@@ -789,29 +852,28 @@ export function createSpecialFlightPointCloudLayer(
           pages: status.pagesDone,
         });
       else if (!flights.length) info = t('No flights with this product');
-      else {
-        const years = [
-          ...new Set(flights.map((flight) => new Date(flight.time).getUTCFullYear())),
-        ];
-        info =
-          t('Year {year} · {count} flights · data {first}–{last}', {
-            year,
-            count: yearFlights.length,
-            first: years[0],
-            last: years.at(-1),
-          }) +
-          (hint
-            ? ` · ${hint}`
-            : ` · ${t('{points} points loaded', {
-                points: totalPoints.toLocaleString(),
-              })}`);
-      }
-      return { info };
+      else if (hint) info = hint;
+      return {
+        slider: {
+          id: 'hue',
+          label: t('Hue'),
+          ariaLabel: `${descriptor.name} · ${t('Hue')}`,
+          min: -180,
+          max: 180,
+          step: 10,
+          value: hue,
+          valueText: `${hue > 0 ? '+' : ''}${hue}°`,
+          params: (value) => ({ hue: Number(value) }),
+        },
+        info,
+      };
     },
     getStats() {
       const status = index.status();
       return {
         count: enabled ? yearFlights.length : 0,
+        // Jahr der Zeitachse, hinter dem Datentyp ("DSM-PointCloud - 2025").
+        year: enabled ? year : null,
         lastUpdate: yearFlights.length ? new Date(yearFlights.at(-1).time) : null,
         loading: enabled && ((status.loading && !status.ready) || loading.size > 0),
         error: enabled ? (status.ready ? recentError() : status.error) : null,

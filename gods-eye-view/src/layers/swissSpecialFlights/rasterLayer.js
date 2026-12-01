@@ -15,6 +15,7 @@ import {
   stacItemBrowserUrl,
 } from '../../probe/probeModel.js';
 import { sharedSpecialFlightIndex } from './flightIndex.js';
+import { flightMarks } from './flightMarks.js';
 import { assetInfoRows, fetchAssetInfo } from './itemInfo.js';
 import {
   ORTHO_PRODUCTS,
@@ -41,12 +42,12 @@ import {
  * sich Befliegungen desselben Jahres, liegt die jüngere oben.
  *
  * Unterhalb von Stufe 10 wäre ein Gletscher nur wenige Pixel gross; dort
- * zeigt die Ebene stattdessen einen Farbpunkt je Befliegung, damit man die
- * Daten auf der Schweizer Karte findet.
+ * bleiben die Kacheln leer und flightMarks.js zeigt einen Farbpunkt je
+ * Befliegung, damit man die Daten auf der Schweizer Karte findet. Bis eine
+ * Befliegung zum ersten Mal gezeigt wird, steht dort eine Sanduhr.
  *
- * Orthofotos (DOP, Quick-DOP) haben den Umschalter "Anzeige: RGB | NRG".
- * NRG zeigt 4-Band-Mosaike (RGBN) als Falschfarben-Infrarot (NIR, Rot, Grün);
- * 3-Band-Mosaike bleiben dabei RGB.
+ * Orthofotos (DOP-8BIT, Quick-DOP) zeigen RGB, auch die 4-Band-Mosaike
+ * (RGBN).
  *
  * Überlappen sich Befliegungen, kann Data-Info eine davon in den Vordergrund
  * holen ("Asset in den Vordergrund", `runProbeAction('front', id)`); sie wird
@@ -62,9 +63,6 @@ export function paintOrder(flights, frontId = null) {
     ...flights.filter((flight) => flight.id === frontId),
   ];
 }
-
-/** Bandwahl der Orthofotos (`cogReader.js`, COG_BAND_MAPS). */
-const BAND_MODES = Object.freeze(['rgb', 'nrg']);
 
 const TILE_SIZE = 256;
 const MARKER_BELOW_LEVEL = 10;
@@ -92,17 +90,17 @@ function getCog(url, fetchImpl) {
 }
 
 /**
- * Farbverlauf der Höhen (hypsometrisch: tief grün, über Gelb und Braun bis
- * Weiss), als [Anteil, [R, G, B]].
+ * Farbverlauf der Höhen in 6 Klassen (Vorgabe von Lukas), von tief nach
+ * hoch: dunkelgrün, gelb, rot-orange, violett, blau, hellblau (nicht weiss);
+ * dazwischen stufenlos. Als [Anteil, [R, G, B]].
  */
 export const HEIGHT_RAMP = Object.freeze([
-  [0, [0, 97, 71]],
-  [0.15, [16, 122, 47]],
-  [0.3, [232, 215, 125]],
-  [0.5, [161, 67, 0]],
-  [0.7, [130, 30, 30]],
-  [0.85, [161, 161, 161]],
-  [1, [255, 255, 255]],
+  [0, [18, 86, 44]],
+  [0.2, [236, 208, 58]],
+  [0.4, [232, 92, 38]],
+  [0.6, [142, 68, 172]],
+  [0.8, [46, 96, 214]],
+  [1, [158, 214, 250]],
 ]);
 
 /** Farbe für den Anteil `share` (0 = tief, 1 = hoch). */
@@ -209,11 +207,10 @@ function getStretch(cog, fetchImpl) {
   return pending;
 }
 
-function getTile(cog, levelIndex, tileX, tileY, fetchImpl, bands = 'rgb') {
-  // Die Bandwahl wirkt nur auf 4-Band-COGs; 3-Band-Kacheln teilen sich den Cache.
+function getTile(cog, levelIndex, tileX, tileY, fetchImpl) {
+  // Orthofotos immer RGB (auch die 4-Band-RGBN-Mosaike).
   const heights = isHeightCog(cog);
-  const mode = heights ? 'heights' : cog.samples === 4 ? bands : 'rgb';
-  const key = `${cog.url}|${levelIndex}|${tileX}|${tileY}|${mode}`;
+  const key = `${cog.url}|${levelIndex}|${tileX}|${tileY}`;
   let pending = tiles.get(key);
   if (pending) {
     tiles.delete(key);
@@ -228,10 +225,7 @@ function getTile(cog, levelIndex, tileX, tileY, fetchImpl, bands = 'rgb') {
           readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl }).then(maskImplausibleHeights),
           getStretch(cog, fetchImpl),
         ]).then(([values, stretch]) => colorizeHeights(values, stretch))
-      : readCogTile(cog, levelIndex, tileX, tileY, {
-          fetchImpl,
-          bands: mode,
-        })
+      : readCogTile(cog, levelIndex, tileX, tileY, { fetchImpl })
   ).catch(
     (error) => {
       tiles.delete(key);
@@ -319,86 +313,40 @@ async function heightRows(cog, point, fetchImpl) {
   return rows;
 }
 
-const mercatorY = (latDeg) =>
-  Math.log(Math.tan(Math.PI / 4 + (latDeg * Math.PI) / 360));
-
-/** Farbpunkte je Befliegung für die Übersicht (kleine Massstäbe). */
-function paintMarkers(flights, bounds, color) {
-  const rgba = new Uint8ClampedArray(TILE_SIZE * TILE_SIZE * 4);
-  const [west, south, east, north] = bounds;
-  const top = mercatorY(north);
-  const bottom = mercatorY(south);
-  for (const flight of flights) {
-    const lon = (flight.bbox[0] + flight.bbox[2]) / 2;
-    const lat = (flight.bbox[1] + flight.bbox[3]) / 2;
-    const cx = Math.round(((lon - west) / (east - west)) * TILE_SIZE);
-    const cy = Math.round(((top - mercatorY(lat)) / (top - bottom)) * TILE_SIZE);
-    for (let dy = -2; dy <= 2; dy += 1) {
-      for (let dx = -2; dx <= 2; dx += 1) {
-        const px = cx + dx;
-        const py = cy + dy;
-        if (px < 0 || py < 0 || px >= TILE_SIZE || py >= TILE_SIZE) continue;
-        const o = (py * TILE_SIZE + px) * 4;
-        rgba[o] = color[0];
-        rgba[o + 1] = color[1];
-        rgba[o + 2] = color[2];
-        rgba[o + 3] = 255;
-      }
-    }
-  }
-  return rgba;
-}
-
 /**
- * Eine Bildkachel des Jahresmosaiks malen.
+ * Eine Bildkachel des Jahresmosaiks malen. Alle Befliegungen der Kachel
+ * laden gleichzeitig (COG-Kopf, dann ihre COG-Kacheln); gemalt wird danach
+ * in der Malreihenfolge (die jüngste bzw. die gewählte oben). Früher lud eine
+ * Befliegung nach der anderen – bei vielen Befliegungen in der Nähe (die
+ * Vorauswahl ist wegen Platzhalter-bboxen grosszügig) der Hauptgrund für
+ * langsames Erscheinen.
+ * `report(flight, 'shown' | 'failed')` meldet, wenn eine Befliegung Pixel
+ * beiträgt bzw. nicht lesbar ist (Sanduhr, flightMarks.js).
  * @returns {Promise<Uint8ClampedArray|null>} RGBA oder null (nichts zu zeigen).
  */
-async function paintMosaicTile({ flights, product, color, x, y, level, fetchImpl, onError, bands = 'rgb' }) {
+async function paintMosaicTile({ flights, product, x, y, level, fetchImpl, onError, report = null }) {
   const bounds = mercatorTileBounds(x, y, level);
-  if (level < MARKER_BELOW_LEVEL) {
-    const marked = flights.filter((flight) => bboxIntersects(flight.bbox, bounds));
-    return marked.length ? paintMarkers(marked, bounds, color) : null;
-  }
-  // Grosszügige Vorauswahl; die echte Ausdehnung prüft der COG-Kopf unten.
+  // Grobe Stufen bleiben leer: die Übersicht zeigt flightMarks.js als Punkte
+  // (in die Kachel gemalt, würde Cesium sie beim Hineinzoomen vergrössern).
+  if (level < MARKER_BELOW_LEVEL) return null;
+  // Grosszügige Vorauswahl; die echte Ausdehnung prüft der COG-Kopf.
   const candidates = flights.filter((flight) =>
     bboxIntersects(paddedFlightBbox(flight), bounds),
   );
   if (!candidates.length) return null;
 
   const lattice = mercatorTileLattice(x, y, level, TILE_SIZE, 8);
-  const { step, nodes, eastAt, northAt } = lattice;
-  // LV95-Koordinate jedes Pixels, einmal für alle Befliegungen.
-  const east = new Float64Array(TILE_SIZE * TILE_SIZE);
-  const north = new Float64Array(TILE_SIZE * TILE_SIZE);
-  for (let py = 0; py < TILE_SIZE; py += 1) {
-    const r = Math.floor(py / step);
-    const fy = (py - r * step) / step;
-    for (let px = 0; px < TILE_SIZE; px += 1) {
-      const c = Math.floor(px / step);
-      const fx = (px - c * step) / step;
-      const i00 = r * nodes + c;
-      const i01 = i00 + nodes;
-      const i = py * TILE_SIZE + px;
-      east[i] =
-        (eastAt[i00] * (1 - fx) + eastAt[i00 + 1] * fx) * (1 - fy) +
-        (eastAt[i01] * (1 - fx) + eastAt[i01 + 1] * fx) * fy;
-      north[i] =
-        (northAt[i00] * (1 - fx) + northAt[i00 + 1] * fx) * (1 - fy) +
-        (northAt[i01] * (1 - fx) + northAt[i01 + 1] * fx) * fy;
-    }
-  }
   const tilePixelSize = (lattice.eastMax - lattice.eastMin) / TILE_SIZE;
-  const rgba = new Uint8ClampedArray(TILE_SIZE * TILE_SIZE * 4);
-  let painted = false;
 
-  // Ältere zuerst: die jüngste Befliegung des Jahres liegt oben.
-  for (const flight of candidates) {
+  /** Kopf und COG-Kacheln einer Befliegung für diese Kachel, oder null. */
+  async function loadFlight(flight) {
     let cog;
     try {
       cog = await getCog(flight[product], fetchImpl);
     } catch (error) {
       onError?.(error);
-      continue;
+      report?.(flight, 'failed');
+      return null;
     }
     const cogEast = cog.originX + cog.width * cog.pixelSize;
     const cogSouth = cog.originY - cog.height * cog.pixelSize;
@@ -406,7 +354,9 @@ async function paintMosaicTile({ flights, product, color, x, y, level, fetchImpl
     const e1 = Math.min(lattice.eastMax, cogEast);
     const n0 = Math.max(lattice.northMin, cogSouth);
     const n1 = Math.min(lattice.northMax, cog.originY);
-    if (e0 >= e1 || n0 >= n1) continue;
+    if (e0 >= e1 || n0 >= n1) return null;
+    // Für dieses Asset lädt eine Kachel: Sanduhr, bis es Pixel zeigt.
+    report?.(flight, 'requested');
 
     // Stufe passend zur Kachelauflösung; bei zu vielen COG-Kacheln gröber.
     let levelIndex = chooseCogLevel(cog.levels, tilePixelSize);
@@ -427,43 +377,102 @@ async function paintMosaicTile({ flights, product, color, x, y, level, fetchImpl
     const across = tx1 - tx0 + 1;
     const loaded = await Promise.all(
       Array.from({ length: across * (ty1 - ty0 + 1) }, (_, index) =>
-        getTile(
-          cog,
-          levelIndex,
-          tx0 + (index % across),
-          ty0 + Math.floor(index / across),
-          fetchImpl,
-          bands,
-        ).catch((error) => {
-          onError?.(error);
-          return null;
-        }),
+        getTile(cog, levelIndex, tx0 + (index % across), ty0 + Math.floor(index / across), fetchImpl).catch(
+          (error) => {
+            onError?.(error);
+            return null;
+          },
+        ),
       ),
     );
+    return { cog, stage, tx0, tx1, ty0, ty1, across, loaded };
+  }
+
+  const loads = await Promise.all(candidates.map(loadFlight));
+  if (!loads.some(Boolean)) return null;
+
+  // LV95-Koordinate jedes Pixels, einmal für alle Befliegungen.
+  const { step, nodes, eastAt, northAt } = lattice;
+  const east = new Float64Array(TILE_SIZE * TILE_SIZE);
+  const north = new Float64Array(TILE_SIZE * TILE_SIZE);
+  for (let py = 0; py < TILE_SIZE; py += 1) {
+    const r = Math.floor(py / step);
+    const fy = (py - r * step) / step;
+    for (let px = 0; px < TILE_SIZE; px += 1) {
+      const c = Math.floor(px / step);
+      const fx = (px - c * step) / step;
+      const i00 = r * nodes + c;
+      const i01 = i00 + nodes;
+      const i = py * TILE_SIZE + px;
+      east[i] =
+        (eastAt[i00] * (1 - fx) + eastAt[i00 + 1] * fx) * (1 - fy) +
+        (eastAt[i01] * (1 - fx) + eastAt[i01 + 1] * fx) * fy;
+      north[i] =
+        (northAt[i00] * (1 - fx) + northAt[i00 + 1] * fx) * (1 - fy) +
+        (northAt[i01] * (1 - fx) + northAt[i01 + 1] * fx) * fy;
+    }
+  }
+  const rgba = new Uint8ClampedArray(TILE_SIZE * TILE_SIZE * 4);
+  let painted = false;
+  // Ältere zuerst: die jüngste Befliegung des Jahres liegt oben.
+  loads.forEach((load, k) => {
+    if (!load) return;
+    const { cog, stage, tx0, tx1, ty0, ty1, across, loaded } = load;
+    let contributed = false;
     for (let i = 0; i < east.length; i += 1) {
       const col = Math.floor((east[i] - cog.originX) / stage.pixelSize);
       const row = Math.floor((cog.originY - north[i]) / stage.pixelSizeY);
-      if (col < 0 || row < 0 || col >= stage.width || row >= stage.height)
-        continue;
+      if (col < 0 || row < 0 || col >= stage.width || row >= stage.height) continue;
       const tx = Math.floor(col / stage.tileWidth);
       const ty = Math.floor(row / stage.tileHeight);
       if (tx < tx0 || tx > tx1 || ty < ty0 || ty > ty1) continue;
       const data = loaded[(ty - ty0) * across + (tx - tx0)];
       if (!data) continue;
-      const source =
-        ((row - ty * stage.tileHeight) * stage.tileWidth +
-          (col - tx * stage.tileWidth)) *
-        4;
+      const source = ((row - ty * stage.tileHeight) * stage.tileWidth + (col - tx * stage.tileWidth)) * 4;
       if (!data[source + 3]) continue;
       const target = i * 4;
       rgba[target] = data[source];
       rgba[target + 1] = data[source + 1];
       rgba[target + 2] = data[source + 2];
       rgba[target + 3] = 255;
-      painted = true;
+      contributed = true;
     }
-  }
+    if (contributed) {
+      painted = true;
+      report?.(candidates[k], 'shown');
+    }
+  });
   return painted ? rgba : null;
+}
+
+/**
+ * Die Befliegungen im Bild zuerst: ihre COG-Köpfe (beim DSM-Raster auch die
+ * Streckung) gleich beim Einschalten holen, gleichzeitig, damit die ersten
+ * Kacheln nicht darauf warten. Höchstens `limit` Befliegungen.
+ */
+function prefetchFlights(flights, product, viewer, fetchImpl, { limit = 24 } = {}) {
+  let view = null;
+  try {
+    view = viewer?.camera?.computeViewRectangle?.();
+  } catch {
+    view = null;
+  }
+  if (!view) return;
+  const box = [
+    Cesium.Math.toDegrees(view.west),
+    Cesium.Math.toDegrees(view.south),
+    Cesium.Math.toDegrees(view.east),
+    Cesium.Math.toDegrees(view.north),
+  ];
+  // Ein sehr grosser Ausschnitt (ganze Schweiz): nichts vorab, die Übersicht
+  // zeigt ohnehin nur Punkte.
+  if (box[2] - box[0] > 3) return;
+  for (const flight of flights.filter((entry) => bboxIntersects(paddedFlightBbox(entry), box)).slice(-limit))
+    void getCog(flight[product], fetchImpl)
+      .then((cog) => (isHeightCog(cog) ? getStretch(cog, fetchImpl) : null))
+      .catch(() => {
+        /* meldet der Kachelabruf */
+      });
 }
 
 const defaultCanvas = (width, height) => {
@@ -474,7 +483,7 @@ const defaultCanvas = (width, height) => {
 };
 
 /** Cesium-ImageryProvider für das Mosaik eines Jahres. */
-function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, onError, bands = 'rgb' }) {
+function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, onError }) {
   // Volle Kachelgrösse auch für leere Kacheln (siehe Radar-Provider).
   const empty = createCanvas(TILE_SIZE, TILE_SIZE);
   let west = Infinity;
@@ -508,13 +517,12 @@ function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, on
         rgba = await paintMosaicTile({
           flights,
           product: descriptor.product,
-          color: descriptor.color,
           x,
           y,
           level,
           fetchImpl,
           onError,
-          bands,
+          report: (flight, state) => flightMarks.report(descriptor.id, flight.id, state),
         });
       } catch (error) {
         onError?.(error);
@@ -537,13 +545,12 @@ function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, on
  * @param {object} flight Eintrag des Befliegungsverzeichnisses.
  */
 export function createSingleFlightImageryLayer(descriptor, flight, {
-  bands = 'rgb',
   fetchImpl = (...args) => globalThis.fetch(...args),
   createCanvas = defaultCanvas,
   onError,
 } = {}) {
   return new Cesium.ImageryLayer(
-    createMosaicProvider({ descriptor, flights: [flight], createCanvas, fetchImpl, onError, bands }),
+    createMosaicProvider({ descriptor, flights: [flight], createCanvas, fetchImpl, onError }),
   );
 }
 
@@ -563,15 +570,14 @@ export function createSpecialFlightRasterLayer(
   let unsubscribeMap = null;
   let enabled = false;
   let opacity = 1;
-  /** Orthofotos (DOP, Quick-DOP) schalten zwischen RGB und NRG um. */
+  /** Orthofotos (DOP-8BIT, Quick-DOP): Bänder in Data-Info. */
   const ortho = ORTHO_PRODUCTS.includes(descriptor.product);
   /** DSM-Raster: Höhenwerte (Float32, LN02) eingefärbt. */
   const heights = descriptor.product === 'dsmRaster';
-  let bands = 'rgb';
   /** Befliegung im Vordergrund (Data-Info), sonst die jüngste. */
   let frontId = null;
   let hostInfo = { collection: null, kind: 'none' };
-  let owned = null; // { layer, collection, year, count, bands, front }
+  let owned = null; // { layer, collection, year, count, front }
   /** Befliegungen der Ebene, und für welches Verzeichnis sie gelten. */
   let flights = [];
   let flightsFrom = null;
@@ -630,18 +636,18 @@ export function createSpecialFlightRasterLayer(
         owned.collection !== hostInfo.collection ||
         owned.year !== year ||
         owned.count !== yearFlights.length ||
-        owned.bands !== bands ||
         owned.front !== frontId)
     )
       detach();
     if (wanted && !owned) {
+      // Die Befliegungen im Bild zuerst (COG-Köpfe vorab, gleichzeitig).
+      prefetchFlights(yearFlights, descriptor.product, viewer, fetchImpl);
       const layer = new Cesium.ImageryLayer(
         createMosaicProvider({
           descriptor,
           flights: paintOrder(yearFlights, frontId),
           createCanvas,
           fetchImpl,
-          bands,
           onError: (error) => {
             lastError = error?.message || 'Special flight raster unavailable';
             lastErrorAt = Date.now();
@@ -655,11 +661,13 @@ export function createSpecialFlightRasterLayer(
         collection: hostInfo.collection,
         year,
         count: yearFlights.length,
-        bands,
         front: frontId,
       };
       lastError = null;
     }
+    // Übersichtspunkte und Sanduhren (flightMarks.js) für die gezeigten Befliegungen.
+    if (wanted) flightMarks.showLayer(descriptor.id, yearFlights, descriptor.color, { mode: 'view' });
+    else flightMarks.hideLayer(descriptor.id);
     viewer.scene?.requestRender?.();
   }
 
@@ -684,6 +692,7 @@ export function createSpecialFlightRasterLayer(
     updateInterval: 0,
     init(nextViewer) {
       viewer = nextViewer;
+      flightMarks.attach(viewer);
     },
     attachMapStackController(controller) {
       unsubscribeMap?.();
@@ -737,7 +746,7 @@ export function createSpecialFlightRasterLayer(
       return true;
     },
     getParams() {
-      return ortho ? { opacity, bands } : { opacity };
+      return { opacity };
     },
     setParams(params = {}) {
       let applied = false;
@@ -748,20 +757,18 @@ export function createSpecialFlightRasterLayer(
         if (owned) owned.layer.alpha = opacity;
         applied = true;
       }
+      // Ein früher gespeichertes "Anzeige: RGB | NRG": angenommen, Orthofotos
+      // zeigen aber immer RGB.
       if (params.bands !== undefined) {
-        if (!ortho || !BAND_MODES.includes(params.bands)) return false;
-        if (bands !== params.bands) {
-          bands = params.bands;
-          // Neue Kacheln in der gewählten Bandzuordnung (eigener Provider).
-          if (enabled) sync();
-        }
+        if (!ortho || !['rgb', 'nrg'].includes(params.bands)) return false;
         applied = true;
       }
       if (applied) viewer?.scene?.requestRender?.();
       return applied;
     },
     getRowControls() {
-      const percent = Math.round(opacity * 100);
+      // Nur ein Hinweis, wo nötig (Verzeichnis wird eingelesen, keine Daten);
+      // Jahr und Anzahl Befliegungen stehen im Kommentar (layerPanel.js).
       const status = index.status();
       let info;
       if (!status.ready && status.loading)
@@ -769,61 +776,18 @@ export function createSpecialFlightRasterLayer(
           pages: status.pagesDone,
         });
       else if (!flights.length) info = t('No flights with this product');
-      else {
-        const years = [
-          ...new Set(flights.map((flight) => new Date(flight.time).getUTCFullYear())),
-        ];
-        info = t('Year {year} · {count} flights · data {first}–{last}', {
-          year,
-          count: yearFlights.length,
-          first: years[0],
-          last: years.at(-1),
-        });
-      }
+      // Ohne Deckkraft-Regler (Vorgabe für die swisstopo-Ebenen); die
+      // Deckkraft bleibt über setParams einstellbar.
       return {
-        slider: {
-          id: 'opacity',
-          label: t('Opacity'),
-          ariaLabel: `${descriptor.name} · ${t('Opacity')}`,
-          min: 5,
-          max: 100,
-          step: 5,
-          value: percent,
-          valueText: `${percent}%`,
-          params: (value) => ({ opacity: Number(value) / 100 }),
-        },
-        // "Anzeige: RGB | NRG" (nur Orthofotos).
-        segmented: ortho
-          ? {
-              id: 'bands',
-              label: t('Display:'),
-              ariaLabel: `${descriptor.name} · ${t('Display:')}`,
-              options: [
-                {
-                  id: 'bands-rgb',
-                  label: 'RGB',
-                  title: t('Red, green, blue (true colour)'),
-                  active: bands === 'rgb',
-                  params: { bands: 'rgb' },
-                },
-                {
-                  id: 'bands-nrg',
-                  label: 'NRG',
-                  title: t(
-                    'Near infrared, red, green (false colour); 3-band images stay RGB',
-                  ),
-                  active: bands === 'nrg',
-                  params: { bands: 'nrg' },
-                },
-              ],
-            }
-          : null,
-        // DSM-Raster: Farbskala der Höhen (je Befliegung gestreckt).
+        // DSM-Raster: die 6 Klassen der Farbskala (je Befliegung gestreckt).
         legend: heights
           ? [
-              [0.1, t('low')],
-              [0.5, t('medium')],
-              [0.9, t('high')],
+              [0, t('very low')],
+              [0.2, t('low')],
+              [0.4, t('medium')],
+              [0.6, t('medium-high')],
+              [0.8, t('high')],
+              [1, t('very high')],
             ].map(([share, label]) => ({
               label,
               color: `rgb(${heightColor(share).join(',')})`,
@@ -842,6 +806,8 @@ export function createSpecialFlightRasterLayer(
       const status = index.status();
       return {
         count: enabled ? yearFlights.length : 0,
+        // Jahr der Zeitachse, hinter dem Datentyp ("DSM-Raster (Höhen) - 2025").
+        year: enabled ? year : null,
         lastUpdate: yearFlights.length ? new Date(yearFlights.at(-1).time) : null,
         loading: enabled && status.loading && !status.ready,
         error:
@@ -913,8 +879,8 @@ export function createSpecialFlightRasterLayer(
                     label: t('Bands'),
                     value:
                       cog.samples === 4
-                        ? `RGBN (4 × 8 Bit) · ${bands === 'nrg' ? 'NRG' : 'RGB'}`
-                        : `RGB (${cog.samples} × 8 Bit)`,
+                        ? `RGBN (4 × ${cog.bits} Bit) · RGB`
+                        : `RGB (${cog.samples} × ${cog.bits} Bit)`,
                   },
                 ]
               : []),

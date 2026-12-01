@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSpecialFlightIndex } from './flightIndex.js';
 
-const V3 = 'gev:ch-spezialbefliegungen-index:v3';
 const V4 = 'gev:ch-spezialbefliegungen-index:v4';
+const V5 = 'gev:ch-spezialbefliegungen-index:v5';
 
 function memoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -16,9 +16,9 @@ function memoryStorage(initial = {}) {
   };
 }
 
-test('Verzeichnis v4: ein v3-Stand gilt sofort, wird aber mit Gebiet und Footprint neu eingelesen', async () => {
+test('Verzeichnis v5: ein v4-Stand gilt sofort, wird aber neu eingelesen (Gebiet, Footprint, 16-Bit-DOP)', async () => {
   const old = { id: 'kry-2025-09-06t11260000', group: 'kry', time: Date.UTC(2025, 8, 6), bbox: [8, 46, 8.1, 46.1], dsmRaster: 'https://x/r.tif' };
-  const storage = memoryStorage({ [V3]: JSON.stringify({ builtAt: Date.UTC(2026, 10, 27), entries: [old] }) });
+  const storage = memoryStorage({ [V4]: JSON.stringify({ builtAt: Date.UTC(2026, 10, 27), entries: [old] }) });
   const feature = {
     id: 'kry-2025-09-06t11260000',
     bbox: [8, 46, 8.1, 46.1],
@@ -37,7 +37,7 @@ test('Verzeichnis v4: ein v3-Stand gilt sofort, wird aber mit Gebiet und Footpri
     return { ok: true, json: async () => ({ features: url.includes('datetime=2025-') ? [feature] : [], links: [] }) };
   };
   const index = createSpecialFlightIndex({ fetchImpl, storage, now: () => Date.UTC(2026, 10, 28) });
-  assert.equal(index.entries().length, 1, 'the v3 entries are usable at once');
+  assert.equal(index.entries().length, 1, 'the v4 entries are usable at once');
   assert.equal(index.entries()[0].area, undefined);
   const done = new Promise((resolve) => index.subscribe(() => !index.status().loading && resolve()));
   await index.ensure();
@@ -45,6 +45,6 @@ test('Verzeichnis v4: ein v3-Stand gilt sofort, wird aber mit Gebiet und Footpri
   assert.ok(requests > 0, 'the old state is read again');
   assert.equal(index.entries()[0].area, 'WEISSMIES');
   assert.equal(index.entries()[0].footprint.length, 1);
-  assert.equal(storage.has(V3), false, 'v3 is removed');
-  assert.equal(JSON.parse(storage.get(V4)).entries[0].area, 'WEISSMIES');
+  assert.equal(storage.has(V4), false, 'v4 is removed');
+  assert.equal(JSON.parse(storage.get(V5)).entries[0].area, 'WEISSMIES');
 });

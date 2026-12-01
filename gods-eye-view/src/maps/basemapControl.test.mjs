@@ -278,7 +278,7 @@ test('Dark Canvas der Punktwolken geht mit ihnen aus, eines von Hand nicht', asy
   }
 });
 
-test('swisstopo-Layer: swisstopo 3D automatisch, danach zurück auf Google 3D', async () => {
+test('Anforderung (Swipe): swisstopo 3D automatisch, danach zurück auf Google 3D', async () => {
   const { control, controller, tick } = setup({ position: BERN });
   try {
     await tick();
@@ -295,7 +295,7 @@ test('swisstopo-Layer: swisstopo 3D automatisch, danach zurück auf Google 3D', 
   }
 });
 
-test('swisstopo-Layer ausserhalb der Schweiz: swisstopo 3D greift beim Einfliegen', async () => {
+test('Anforderung (Swipe) ausserhalb der Schweiz: swisstopo 3D greift beim Einfliegen', async () => {
   const { control, controller, tick } = setup({ position: PARIS });
   try {
     await tick();

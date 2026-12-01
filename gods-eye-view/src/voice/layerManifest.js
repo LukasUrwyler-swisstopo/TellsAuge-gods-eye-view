@@ -115,7 +115,7 @@ const layers = [
   },
   {
     id: 'ch-glamos-dop',
-    aliases: ['glamos orthophoto', 'glacier orthophoto', 'gletscher orthofoto'],
+    aliases: ['glamos orthophoto', 'glacier orthophoto', 'gletscher orthofoto', 'glamos dop 8 bit'],
     context: false,
     noQuery: 'raster mosaic overlay; no countable records',
   },
@@ -160,6 +160,12 @@ const layers = [
     aliases: ['dsm diff', 'dsm difference', 'elevation change', 'hoehendifferenz'],
     context: false,
     noQuery: 'temporary raster result of the DSM difference tool; no countable records',
+  },
+  {
+    id: 'imported-layers',
+    aliases: ['imported layers', 'imports', 'importierte layer'],
+    context: false,
+    noQuery: 'imported files and online COG or COPC data of this session; no countable records',
   },
   {
     id: 'sea-marks',

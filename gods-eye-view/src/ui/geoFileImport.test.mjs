@@ -59,7 +59,7 @@ class FakeElement {
   }
 }
 
-function setup({ load, navigation, flyToSource, subscribeMapSource } = {}) {
+function setup({ load, navigation, flyToSource, subscribeMapSource, route } = {}) {
   const els = {
     'geo-import-button': new FakeElement('button', 'geo-import-button'),
   };
@@ -111,6 +111,7 @@ function setup({ load, navigation, flyToSource, subscribeMapSource } = {}) {
     document,
     ...(navigation ? { navigation } : {}),
     ...(subscribeMapSource ? { subscribeMapSource } : {}),
+    ...(route ? { route } : {}),
     flyToSource: flyToSource || ((_viewer, ds) => flights.push(ds)),
     publish: (view) => {
       shown = view;
@@ -178,6 +179,42 @@ test('a pick imports each file', async () => {
     t.tool.list().map((f) => f.name),
     ['a.geojson', 'b.kml'],
   );
+});
+
+test('a route takes COG/COPC files; only the first landed file of a batch may fly', async () => {
+  const routed = [];
+  const t = setup({
+    route: (f, { mayFly }) => {
+      if (!/\.(tif|laz)$/.test(f.name)) return null;
+      routed.push({ name: f.name, fly: mayFly() });
+      return Promise.resolve(
+        f.name.startsWith('bad') ? { name: f.name, ok: false, error: 'Only LV95.' } : { name: f.name, ok: true, id: 'x' },
+      );
+    },
+  });
+  const outcomes = await t.tool.importFiles([
+    file('bad.tif'),
+    file('dop.tif'),
+    file('a.geojson'),
+    file('cloud.copc.laz'),
+  ]);
+  assert.deepEqual(
+    t.loads.map((l) => l.file.name),
+    ['a.geojson'],
+    'only the vector file reaches the loader',
+  );
+  assert.deepEqual(routed, [
+    { name: 'bad.tif', fly: true },
+    { name: 'dop.tif', fly: true },
+    { name: 'cloud.copc.laz', fly: false },
+  ]);
+  assert.equal(t.flights.length, 0, 'the routed file flew, not the GeoJSON after it');
+  assert.equal(rows(t).length, 1, 'routed files are not listed here');
+  assert.deepEqual(
+    outcomes.map((o) => o.ok),
+    [false, true, true, true],
+  );
+  assert.match(t.shown().hint, /^Added 3 files\. bad\.tif: Only LV95\./);
 });
 
 test('file names are published as given, for the view to show as text', async () => {

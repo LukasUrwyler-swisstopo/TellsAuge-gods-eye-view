@@ -13,7 +13,9 @@
  *   `…-qdop-rgb-mosaic.tif`  Quick-DOP (Rapid Mapping; eigene Ebene); auch
  *                            `…-qdop-rgbn-mosaic.tif`, sobald es sie gibt
  *   `…-pointcloud.copc.laz`  Punktwolke (COPC)
- * Gibt es ein Produkt als RGB und RGBN, gilt RGBN (es zeigt beides).
+ * Gibt es ein Produkt als RGB und RGBN, gilt RGBN (es zeigt beides). Die
+ * 16-Bit-DOP der ADS-Streifen (`…-nrgb-16bit.tif`) zeigt keine Ebene: zu
+ * gross und zu langsam für die Darstellung.
  *
  * Zeit: Je Ebene werden immer ALLE Befliegungen eines Jahres gemeinsam
  * gezeigt; das Jahr folgt der Zeitleiste (das Jahr der zeitlich nächsten
@@ -36,13 +38,14 @@ export const SPECIAL_FLIGHT_GROUPS = Object.freeze({
   ram: 'Spezialbefliegungen - Rapid Mapping',
 });
 
-/** Produkte, die als Orthofoto zwischen RGB und NRG umschalten. */
+/** Orthofoto-Produkte (8-Bit-Mosaike, RGB; Bänder in Data-Info). */
 export const ORTHO_PRODUCTS = Object.freeze(['dop', 'qdop']);
 
 /**
  * Je Auftrag: DSM-Hillshade (Schummerung), DSM-Raster (Höhenwerte Float32,
- * LN02), DSM-PointCloud, DOP; Rapid Mapping zusätzlich Quick-DOP. Die Ids
- * der Hillshade-Ebenen (ch-*-dsm) bleiben wegen gespeicherter Zustände.
+ * LN02), DSM-PointCloud, DOP-8BIT (Mosaike); Rapid Mapping zusätzlich
+ * Quick-DOP. Die Ids der Hillshade-Ebenen (ch-*-dsm) und der DOP-Ebenen
+ * (ch-*-dop) bleiben wegen gespeicherter Zustände.
  * @type {ReadonlyArray<{id:string,group:'kry'|'ram',product:'hillshade'|'dsmRaster'|'dop'|'qdop'|'pointcloud',name:string,panelName:string,icon:string,source:string,maximumLevel:number,color:number[]}>}
  */
 export const SPECIAL_FLIGHT_LAYERS = Object.freeze([
@@ -83,8 +86,8 @@ export const SPECIAL_FLIGHT_LAYERS = Object.freeze([
     id: 'ch-glamos-dop',
     group: 'kry',
     product: 'dop',
-    name: 'GLAMOS DOP',
-    panelName: 'DOP',
+    name: 'GLAMOS DOP-8BIT',
+    panelName: 'DOP-8BIT',
     icon: '📷',
     source: 'swisstopo · GLAMOS · RGB-Mosaik',
     maximumLevel: 21,
@@ -127,8 +130,8 @@ export const SPECIAL_FLIGHT_LAYERS = Object.freeze([
     id: 'ch-rm-dop',
     group: 'ram',
     product: 'dop',
-    name: 'RM DOP',
-    panelName: 'DOP',
+    name: 'RM DOP-8BIT',
+    panelName: 'DOP-8BIT',
     icon: '📷',
     source: 'swisstopo · Rapid Mapping · RGB-Mosaik',
     maximumLevel: 21,

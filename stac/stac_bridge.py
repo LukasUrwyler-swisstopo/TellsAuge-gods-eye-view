@@ -50,6 +50,7 @@ HOST = "127.0.0.1"
 DEFAULT_PORT = 4290
 MAX_BODY_BYTES = 16 * 1024 * 1024
 MAX_GLOBE_ITEMS = 40
+LOADED_SO_FAR_RE = re.compile(r"bisher (\d+) Items")
 
 log = logging.getLogger("gev-stac-bridge")
 
@@ -136,6 +137,13 @@ def asset_matches(href: str, key: str, exts: List[str], terms: List[str]) -> boo
 
 def is_thumb(key: str, aval: Dict) -> bool:
     return api.is_thumbnail_asset(key) or api.is_thumbnail_asset(aval.get("href", ""))
+
+
+def hidden_asset(key: str, aval: Dict) -> bool:
+    """Assets, die die Liste nicht zeigt (Vorgabe von Lukas): Vorschaubilder
+    (thumbnail.jpg) und die 16-Bit-DOP der ADS-Streifen (…-nrgb-16bit.tif,
+    zu gross und zu langsam für die Darstellung in Tell’s Auge)."""
+    return is_thumb(key, aval) or key.lower().endswith("-nrgb-16bit.tif")
 
 
 def lacks_description(key: str, aval: Dict) -> bool:
@@ -226,6 +234,9 @@ class MonitorState:
         self.items: List[Dict] = []
         self.asset_info: Dict[str, Dict[str, Dict]] = {}
         self.jobs: Dict[str, Job] = {}
+        # Laden der Collection (beim Start vorgeladen, sonst per Register);
+        # höchstens eines zugleich, die Items gelten für alle Register.
+        self.load_job: Optional[Job] = None
         self.log_lines: collections.deque = collections.deque(maxlen=600)
         self.log_seq = 0
 
@@ -269,6 +280,23 @@ class MonitorState:
         return job
 
     # ── Laden ──
+    def start_load(self) -> Job:
+        """Ganze Collection laden; läuft schon ein Laden, dieses zurückgeben."""
+        with self.lock:
+            if self.load_job is None or self.load_job.finished:
+                self.load_job = self.start_job("load", self.run_load, "")
+            return self.load_job
+
+    def load_state(self) -> Dict:
+        """Für /api/status: laufendes Laden (Job-Id) bzw. Fehler des letzten."""
+        job = self.load_job
+        if job is None:
+            return {"loadJob": None, "loadError": None}
+        if not job.finished:
+            # Zwischenstand (Ladeanzeige von Tell’s Auge, app/loaderStacCount.js)
+            return {"loadJob": job.id, "loadError": None, "loadedSoFar": job.done}
+        return {"loadJob": None, "loadError": job.error}
+
     def run_load(self, job: Job, search: str) -> None:
         with self.lock:
             self.items = []
@@ -289,6 +317,10 @@ class MonitorState:
         def log_fn(text):
             if job.cancel.is_set():
                 raise Cancelled()
+            # "Paginierung … bisher N Items geladen" (stac_api) als Zwischenstand
+            match = LOADED_SO_FAR_RE.search(str(text))
+            if match:
+                job.done = int(match.group(1))
             self.add_log(text)
 
         try:
@@ -343,10 +375,13 @@ class MonitorState:
             items = [it for it in items if needle in api.stac_item_area(it).lower()]
         exts, terms = f["exts"], ([f["term"]] if f["term"] else [])
         narrowing = bool(exts or terms or f["errors"] or f["noDesc"])
+        # Vorschaubilder und 16-Bit-DOP nicht listen (hidden_asset); nur der
+        # Filter "nur Thumbnail" zeigt die Vorschaubilder.
+        listed = (lambda k, v: True) if f["onlyThumb"] else (lambda k, v: not hidden_asset(k, v))
         out = []
         for it in items:
             iid = it.get("id", "")
-            assets = it.get("assets", {})
+            assets = {k: v for k, v in it.get("assets", {}).items() if listed(k, v)}
             if narrowing:
                 keys = [k for k, v in assets.items()
                         if asset_matches(v.get("href", ""), k, exts, terms)
@@ -356,6 +391,8 @@ class MonitorState:
                     continue
             else:
                 keys = list(assets.keys())
+                if not keys:
+                    continue
             if f["noThumb"] and (item_has_thumbnail(it) or NO_THUMB_EXCLUDE_SUBSTR in iid.lower()):
                 continue
             if f["onlyThumb"] and not item_only_thumbnail(it):
@@ -730,7 +767,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self.send_json(200, {"ok": True, "item": item})
             elif method == "POST" and path == "/api/load":
-                job = state.start_job("load", state.run_load, str(data.get("search") or "").strip())
+                # Immer die ganze Collection (die Items gelten für alle Register).
+                job = state.start_load()
                 self.send_json(200, {"ok": True, "job": job.id})
             elif method == "POST" and path == "/api/items":
                 filters = state.parse_filters(data.get("filters") or {})
@@ -779,6 +817,7 @@ class Handler(BaseHTTPRequestHandler):
             "collection": api.COLLECTION_ID if api else None,
             "env": state.env,
             "itemsLoaded": len(state.items),
+            **state.load_state(),
             "auftragstypen": [[label, prefix] for label, prefix in api.AUFTRAGSTYPEN.items()] if api else [],
             "extPresets": [[label, exts] for label, exts in api.EXT_PRESETS] if api else [],
             "defaultFolder": default_folder(),
@@ -794,6 +833,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Lokale Brücke zum STAC-Monitor")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--no-preload", action="store_true",
+                        help="ITEM-Liste nicht beim Start laden (erst beim Öffnen des Registers)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO,
                         format="%(asctime)s [stac-bridge] %(message)s", datefmt="%H:%M:%S")
@@ -808,6 +849,11 @@ def main() -> int:
         log.error("Port %d nicht verfügbar: %s", args.port, exc)
         return 1
     log.info("STAC-Brücke bereit auf http://%s:%d (Monitor: %s)", HOST, args.port, MONITOR_DIR)
+    if api is not None and not args.no_preload:
+        # ITEM-Liste gleich beim Start laden, parallel zum Browser, der die
+        # 3D-Ansicht aufbaut: das Register findet die Items dann schon vor.
+        server.state.add_log("[Laden] Vorladen beim Start …")
+        server.state.start_load()
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:

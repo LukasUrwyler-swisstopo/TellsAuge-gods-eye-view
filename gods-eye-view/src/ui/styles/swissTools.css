@@ -2,6 +2,7 @@
    Die Knöpfe im Ribbon und die Statusleiste zeigt nur das Layout ArcGIS Pro
    (arcgis.css); in den anderen Layouts bleiben sie ausgeblendet. */
 
+#stac-monitor-toggle,
 #coordinate-entry-toggle,
 #cursor-readout {
   display: none;
@@ -31,6 +32,26 @@
   outline: 1px solid #ff6b6b;
 }
 .coordinate-entry .draw-export-foot {
+  margin: 10px -12px -10px;
+}
+
+/* Dialog "Online-Daten importieren": unter der Ribbon-Gruppe "Daten"
+   (OnlineImportDialog.vue). */
+.draw-export.online-import {
+  top: 140px;
+  left: auto;
+  right: 220px;
+  transform: none;
+  width: min(460px, calc(100vw - 24px));
+}
+.online-import input[type='url'] {
+  width: 100%;
+}
+.online-import input[aria-invalid='true'] {
+  border-color: #ff6b6b;
+  outline: 1px solid #ff6b6b;
+}
+.online-import .draw-export-foot {
   margin: 10px -12px -10px;
 }
 
