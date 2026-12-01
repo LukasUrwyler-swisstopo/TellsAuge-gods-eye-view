@@ -17,6 +17,9 @@ import LayerContextSection from './panels/LayerContextSection.vue';
 import LayerPanes from './panels/LayerPanes.vue';
 import UiButton from '../kit/UiButton.vue';
 import { cockpitEntryFace } from '../cockpitPresentation.js';
+import { useArcgisTheme } from '../arcgisTheme.js';
+import { useLayerPanesStore } from '../stores/layerPanes.js';
+import { liveContextsFor } from '../layerContextFacts.js';
 
 // ContextControls presents the mode switch and the nearby sites search and
 // publishes them; until it does, the panel shows its initial markup.
@@ -29,6 +32,16 @@ const { panel: bhotePanel } = storeToRefs(useBhoteKoshiPanelStore());
 // The Scene runtime chip SceneControls presents while a scene plays.
 const { panel: scenePanel } = storeToRefs(useSceneStore());
 const sceneRuntime = computed(() => scenePanel.value?.runtime ?? '');
+
+// Tell’s Auge (Layout ArcGIS Pro): Kontakte, Raummissionen und Radio kommen
+// nur mit einem passenden Layer dazu (ui/layerContextFacts.js), ein aktiver
+// Modus bleibt sichtbar. Die übrigen Layouts zeigen sie wie bisher immer.
+const arcgis = useArcgisTheme();
+const { view: panes } = storeToRefs(useLayerPanesStore());
+const live = computed(() => liveContextsFor((panes.value?.layers || []).map((layer) => layer.id)));
+const showContacts = computed(() => !arcgis.value || live.value.contacts || Boolean(ctx.value?.flightsActive));
+const showMissions = computed(() => !arcgis.value || live.value.missions || Boolean(ctx.value?.missionsActive));
+const showRadio = computed(() => !arcgis.value || live.value.radio);
 </script>
 
 <template>
@@ -46,17 +59,27 @@ const sceneRuntime = computed(() => scenePanel.value?.runtime ?? '');
         <div class="cyber-panel-body ui-scroll" data-rail-scroller>
         <!-- Layout ArcGIS Pro: Kontext der gewählten Layer (Basemap zuerst). -->
         <LayerContextSection />
+        <!-- Tell’s Auge: weitere Kontexte als aufklappbarer Abschnitt. -->
+        <component :is="arcgis ? 'details' : 'div'" id="context-live" class="context-live" :hidden="!(showContacts || showMissions)" :open="arcgis || undefined">
+        <summary v-if="arcgis" class="layer-context-head context-live-head">
+          <span class="material-symbols-outlined layer-context-glyph" aria-hidden="true">radar</span>
+          <span class="layer-context-title">
+            <span class="layer-context-name">{{ t('Live context') }}</span>
+            <span class="layer-context-group">{{ showContacts && showMissions ? t('Contacts and space missions') : showContacts ? t('Nearest aircraft, vessels and sites') : t('Launches and orbital objects') }}</span>
+          </span>
+          <span class="material-symbols-outlined layer-context-chevron" aria-hidden="true">expand_more</span>
+        </summary>
         <div class="global-context-modes" role="tablist" :aria-label="t('Context mode')">
-          <button id="global-context-flights-btn" class="context-mode-button" v-class-toggle="{ active: ctx?.flightsActive }" type="button" role="tab" tabindex="0" :aria-selected="String(ctx?.flightsActive ?? false)" :aria-disabled="ctx && String(ctx.busy)" :aria-busy="ctx && String(ctx.busy)" aria-controls="context-flights-view" :aria-label="t('CONTACTS')" :title="t('Cycles the nearest contacts of whatever type you select — planes, vessels, installations. Satellites track independently.')">
+          <button id="global-context-flights-btn" :hidden="!showContacts" class="context-mode-button" v-class-toggle="{ active: ctx?.flightsActive }" type="button" role="tab" tabindex="0" :aria-selected="String(ctx?.flightsActive ?? false)" :aria-disabled="ctx && String(ctx.busy)" :aria-busy="ctx && String(ctx.busy)" aria-controls="context-flights-view" :aria-label="t('CONTACTS')" :title="t('Cycles the nearest contacts of whatever type you select — planes, vessels, installations. Satellites track independently.')">
             <span class="material-symbols-outlined" aria-hidden="true">radar</span>
             <span>{{ t('CONTACTS') }}</span>
           </button>
-          <button id="global-context-missions-btn" class="context-mode-button" v-class-toggle="{ active: ctx?.missionsActive }" type="button" role="tab" tabindex="0" :aria-selected="String(ctx?.missionsActive ?? false)" :aria-disabled="ctx && String(ctx.busy)" :aria-busy="ctx && String(ctx.busy)" aria-controls="context-missions-view">
+          <button id="global-context-missions-btn" :hidden="!showMissions" class="context-mode-button" v-class-toggle="{ active: ctx?.missionsActive }" type="button" role="tab" tabindex="0" :aria-selected="String(ctx?.missionsActive ?? false)" :aria-disabled="ctx && String(ctx.busy)" :aria-busy="ctx && String(ctx.busy)" aria-controls="context-missions-view">
             <span class="material-symbols-outlined" aria-hidden="true">rocket_launch</span>
             <span>{{ t('SPACE MISSIONS') }}</span>
           </button>
         </div>
-        <div id="context-mode-standby" class="context-mode-standby" :hidden="ctx?.enabled">
+        <div id="context-mode-standby" class="context-mode-standby" :hidden="ctx?.enabled || arcgis">
           <strong>{{ t('SELECT CONTEXT') }}</strong>
           <span>{{ t('CONTACTS — nearest planes · vessels · sites') }}<br>{{ t('SPACE MISSIONS — launches & orbital assets') }}</span>
         </div>
@@ -77,7 +100,8 @@ const sceneRuntime = computed(() => scenePanel.value?.runtime ?? '');
             <MissionDetail />
           </div>
         </section>
-        <RadioPanel />
+        </component>
+        <RadioPanel :hidden="!showRadio" />
         </div>
     </RailPanel>
     <!-- Layout ArcGIS Pro: ein Register je eingeschaltetem Layer. -->

@@ -604,11 +604,13 @@ export class LayerPanel {
     // "DOP · Spezialbefliegungen - GLAMOS".
     const counts = new Map();
     for (const view of views) counts.set(view.name, (counts.get(view.name) || 0) + 1);
+    // `group`: übersetzte Gruppe des Contents Pane (für das Register "Kontext").
     const named = views.map((view) => {
       const group = PANEL_ORDER[PANEL_POSITIONS.get(view.id)]?.label;
+      const withGroup = { ...view, group: group ? t(group) : '' };
       return counts.get(view.name) > 1 && group
-        ? { ...view, name: `${view.name} · ${t(group)}` }
-        : view;
+        ? { ...withGroup, name: `${view.name} · ${t(group)}` }
+        : withGroup;
     });
     const current = () => this._generation === generation;
     store.publish({

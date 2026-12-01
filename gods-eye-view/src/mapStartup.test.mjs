@@ -64,7 +64,7 @@ async function standaloneStartup(Cesium, credentials, fetchImpl) {
     document: {
       getElementById: () => ({ querySelector: () => ({}) }),
     },
-    resolveLocale: () => 'en',
+    resolveAppLocale: () => 'en',
     setLocale() {},
     getLocale: () => 'en',
     onLocaleChange: () => () => {},

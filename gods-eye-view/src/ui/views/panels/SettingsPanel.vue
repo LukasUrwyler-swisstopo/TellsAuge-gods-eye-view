@@ -2,7 +2,7 @@
 import { storeToRefs } from 'pinia';
 import { computed, ref } from 'vue';
 import { formatDate, formatNumber, t } from '../../../i18n/index.js';
-import { LOCALES, LOCALE_NAMES } from '../../../i18n/locale.js';
+import { LOCALE_NAMES, OFFERED_LOCALES } from '../../../i18n/locale.js';
 import { EXAGGERATION_RANGE } from '../../../settings/appSettings.js';
 import { hemisphereDegrees } from '../../../coordinates/cursorReadout.js';
 import RailPanel from '../../rail/RailPanel.vue';
@@ -66,7 +66,8 @@ const CATEGORIES = computed(() => [
 ]);
 
 // ── Allgemein ──
-const locales = computed(() => LOCALES.map((code) => ({ code, name: LOCALE_NAMES[code] ?? code })));
+// Nur Deutsch und Englisch (OFFERED_LOCALES).
+const locales = computed(() => OFFERED_LOCALES.map((code) => ({ code, name: LOCALE_NAMES[code] ?? code })));
 const keysAvailable = computed(() => keyView.value?.available !== false && Boolean(keyControls.value));
 const keyCounts = computed(() => {
   const rows = keyView.value?.rows ?? [];

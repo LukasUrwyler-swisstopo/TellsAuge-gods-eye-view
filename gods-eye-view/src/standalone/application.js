@@ -6,7 +6,7 @@ import { createStandaloneScene } from './scene.js';
 import { createStandaloneControls } from './controls.js';
 import { createStandaloneData } from './data.js';
 import { createStandaloneTools } from './tools.js';
-import { resolveLocale, applyDocumentLanguage } from '../i18n/locale.js';
+import { resolveAppLocale, applyDocumentLanguage } from '../i18n/locale.js';
 import {
   applyDocumentTranslations,
   getLocale,
@@ -37,7 +37,8 @@ export function createStandaloneApplication({
   // scripts execute after parsing, so the DOM is ready here: the views
   // translate as they render, and the page's static data-i18n* markup (the
   // loading screen) is translated here and after every language switch.
-  const activeLocale = resolveLocale();
+  // Tell’s Auge: nur Deutsch/Englisch, ohne gespeicherte Wahl Deutsch.
+  const activeLocale = resolveAppLocale();
   setLocale(activeLocale);
   applyDocumentLanguage(document, activeLocale);
   // Views render the page's markup; wiring reads it.

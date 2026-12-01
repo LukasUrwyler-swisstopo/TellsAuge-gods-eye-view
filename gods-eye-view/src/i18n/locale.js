@@ -24,6 +24,22 @@ export const LOCALES = Object.freeze([
   'zh-Hant',
 ]);
 
+/**
+ * Tell’s Auge bietet nur Deutsch und Englisch an (in dieser Reihenfolge in der
+ * Sprachauswahl). Die übrigen Kataloge bleiben im Code, werden aber weder
+ * gelistet noch beim Start gewählt.
+ */
+export const OFFERED_LOCALES = Object.freeze(['de', 'en']);
+
+/** Startsprache, solange niemand eine andere gewählt hat. */
+export const START_LOCALE = 'de';
+
+/** Eine angebotene Sprache zum Tag, sonst null ('de-CH' → 'de', 'fr' → null). */
+export function offeredLocale(candidate) {
+  const normalized = normalizeLocale(candidate);
+  return OFFERED_LOCALES.includes(normalized) ? normalized : null;
+}
+
 /** Each locale named in its own language, for the selector. */
 export const LOCALE_NAMES = Object.freeze({
   en: 'English',
@@ -133,6 +149,19 @@ export function resolveLocale({
     if (normalized) return normalized;
   }
   return DEFAULT_LOCALE;
+}
+
+/**
+ * Startsprache von Tell’s Auge: ?lang= → gespeicherte Wahl → Deutsch. Nur
+ * Deutsch und Englisch zählen; die Browsersprache entscheidet nicht mit, eine
+ * früher gespeicherte andere Sprache (z. B. 'fr') fällt auf Deutsch zurück.
+ */
+export function resolveAppLocale({ location = globalThis.location, storage } = {}) {
+  return (
+    offeredLocale(queryLocale(location)) ??
+    offeredLocale(readStoredLocale(storage)) ??
+    START_LOCALE
+  );
 }
 
 /** Set <html lang> and <html dir>. */

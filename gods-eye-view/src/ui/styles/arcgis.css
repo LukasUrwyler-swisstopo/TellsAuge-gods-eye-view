@@ -1790,6 +1790,198 @@
       padding-top: 4px;
     }
 
+    /* ── Register "Kontext": je Layer ein Abschnitt (LayerContextSection.vue),
+       weitere Kontexte (#context-live) nur mit passendem Layer ── */
+    #layer-context {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 0 0 6px;
+      padding-bottom: 0;
+      border-bottom: 0;
+      font: 12px/1.35 var(--agp-font);
+      color: var(--agp-text);
+    }
+    #layer-context .layer-context-intro {
+      margin: 2px 0 2px;
+      line-height: 1.45;
+      color: var(--agp-text-dim);
+    }
+    #layer-context .layer-context-bar {
+      display: flex;
+      justify-content: flex-end;
+      gap: 4px;
+    }
+    :is(#layer-context, #context-live) .layer-context-item,
+    #context-live {
+      margin: 0;
+      padding: 0;
+      border: 1px solid var(--agp-line);
+      border-radius: 4px;
+      background: #262626;
+    }
+    :is(#layer-context .layer-context-item, #context-live)[open] {
+      background: #242424;
+    }
+    #context-live {
+      margin: 0 10px 6px;
+    }
+    :is(#layer-context, #context-live) .layer-context-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 34px;
+      padding: 4px 8px;
+      cursor: pointer;
+      list-style: none;
+      user-select: none;
+    }
+    :is(#layer-context, #context-live) .layer-context-head::-webkit-details-marker {
+      display: none;
+    }
+    :is(#layer-context, #context-live) .layer-context-head:hover {
+      background: var(--agp-hover);
+    }
+    :is(#layer-context .layer-context-item, #context-live)[open] > .layer-context-head {
+      border-bottom: 1px solid var(--agp-line);
+    }
+    :is(#layer-context, #context-live) .layer-context-glyph {
+      flex: 0 0 20px;
+      text-align: center;
+      font-size: 18px;
+      color: var(--agp-blue);
+    }
+    #layer-context .layer-context-emoji {
+      font-size: 15px;
+    }
+    :is(#layer-context, #context-live) .layer-context-title {
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+      min-width: 0;
+    }
+    :is(#layer-context, #context-live) .layer-context-name {
+      font: 600 13px/1.25 var(--agp-font);
+      overflow-wrap: anywhere;
+    }
+    :is(#layer-context, #context-live) .layer-context-group {
+      font-size: 11px;
+      color: var(--agp-text-dim);
+    }
+    #layer-context .layer-context-badge {
+      padding: 1px 7px;
+      border-radius: 9px;
+      background: #353535;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+    :is(#layer-context, #context-live) .layer-context-chevron {
+      font-size: 18px;
+      color: var(--agp-text-dim);
+      transition: transform 0.15s ease;
+    }
+    :is(#layer-context .layer-context-item, #context-live)[open] > .layer-context-head .layer-context-chevron {
+      transform: rotate(180deg);
+    }
+    #layer-context .layer-context-body {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px 10px;
+    }
+    #layer-context .layer-context-about {
+      margin: 0;
+      line-height: 1.45;
+    }
+    #layer-context .layer-context-subhead {
+      margin: 6px 0 0;
+      padding-bottom: 3px;
+      border-bottom: 1px solid #3a3a3a;
+      font: 600 11px/1.3 var(--agp-font);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--agp-text-dim);
+    }
+    #layer-context .layer-context-facts {
+      display: grid;
+      grid-template-columns: minmax(84px, 34%) minmax(0, 1fr);
+      gap: 3px 10px;
+      margin: 0;
+    }
+    #layer-context .layer-context-facts:empty {
+      display: none;
+    }
+    #layer-context .layer-context-facts dt {
+      color: var(--agp-text-dim);
+    }
+    #layer-context .layer-context-facts dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    #layer-context :is(.layer-context-meta, .layer-context-source) {
+      margin: 0;
+      font-size: 11px;
+      color: #bdbdbd;
+    }
+    #layer-context .layer-context-more summary {
+      cursor: pointer;
+      font-size: 11px;
+      color: #bdbdbd;
+    }
+    #layer-context .layer-context-more[open] summary {
+      display: none;
+    }
+    #layer-context .layer-context-tools {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    #layer-context :is(.layer-context-tool, .layer-context-settings, .layer-context-bar-button) {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 24px;
+      padding: 1px 8px;
+      background: #353535;
+      border: 1px solid var(--agp-line);
+      border-radius: 3px;
+      color: var(--agp-text);
+      font: 11px var(--agp-font);
+      text-transform: none;
+      cursor: pointer;
+    }
+    #layer-context .layer-context-bar-button {
+      background: transparent;
+      color: var(--agp-text-dim);
+    }
+    #layer-context :is(.layer-context-tool, .layer-context-settings, .layer-context-bar-button):hover {
+      background: var(--agp-hover);
+      color: var(--agp-text);
+    }
+    #layer-context .layer-context-tool.active {
+      background: var(--agp-blue-fill);
+      border-color: var(--agp-blue);
+    }
+    #layer-context :is(.layer-context-tool, .layer-context-settings, .layer-context-bar-button) .material-symbols-outlined {
+      font-size: 15px;
+    }
+    #layer-context :is(.layer-context-tool, .layer-context-settings) .material-symbols-outlined {
+      color: var(--agp-blue);
+    }
+    #layer-context .layer-context-settings {
+      align-self: flex-start;
+      margin-top: 4px;
+    }
+    #context-live > :not(summary) {
+      margin-inline: 8px;
+    }
+    #context-live > .global-context-modes {
+      margin-top: 8px;
+    }
+    :is(#context-live, #radio-panel, #context-mode-standby, .context-mode-button)[hidden] {
+      display: none !important;
+    }
+
     /* ── Allgemeine Bedienelemente in den Panes ── */
     :is(#left-panel-stack, #right-context-rail, #command-dock) {
       :is(button, select, input, textarea, label, p, span, div, h2, h3, strong, output, li) {
