@@ -25,8 +25,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   atmosphere: true,
   /** Karte: Sonnenlicht und Schattenwurf zur Zeit der Zeitachse. */
   lighting: false,
-  /** Karte: Gelände verdeckt Objekte dahinter (Punkte, Linien, Beschriftungen). */
-  depthTest: true,
+  /**
+   * Karte: Gelände verdeckt Objekte dahinter (Punkte, Linien, Beschriftungen).
+   * Aus: das swisstopo-Gelände (swissALTI3D, älterer Stand) liegt z. B. über
+   * abgeschmolzenen Gletschern und würde neuere Punktwolken verdecken.
+   */
+  depthTest: false,
   /** Koordinaten: WGS 84 als Dezimalgrad ('dd') oder Grad/Minuten/Sekunden ('dms'). */
   coordinateFormat: 'dd',
   /** Daten: Sanduhren, solange Assets der Spezialbefliegungen laden. */

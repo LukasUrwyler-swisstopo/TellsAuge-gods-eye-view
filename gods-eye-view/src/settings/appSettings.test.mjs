@@ -48,12 +48,13 @@ function viewerDouble() {
   };
 }
 
-test('Vorgaben: Detailstufe Hoch, Auflösung Scharf, Gelände verdeckt Objekte', () => {
+test('Vorgaben: Detailstufe Hoch, Auflösung Scharf, Gelände verdeckt nichts', () => {
   assert.deepEqual(readStoredSettings(memoryStorage()), DEFAULT_SETTINGS);
   assert.equal(DEFAULT_SETTINGS.quality, 'high');
   assert.equal(DEFAULT_SETTINGS.resolution, 'sharp');
-  assert.equal(DEFAULT_SETTINGS.depthTest, true);
+  assert.equal(DEFAULT_SETTINGS.depthTest, false);
   const viewer = viewerDouble();
+  viewer.scene.globe.depthTestAgainstTerrain = true;
   applySceneSettings(viewer, DEFAULT_SETTINGS);
   assert.equal(viewer.scene.verticalExaggeration, 1);
   assert.equal(viewer.scene.globe.maximumScreenSpaceError, 1.33);
@@ -63,7 +64,7 @@ test('Vorgaben: Detailstufe Hoch, Auflösung Scharf, Gelände verdeckt Objekte',
   assert.equal(viewer.scene.fog.enabled, true);
   assert.equal(viewer.scene.skyAtmosphere.show, true);
   assert.equal(viewer.shadows, false);
-  assert.equal(viewer.scene.globe.depthTestAgainstTerrain, true);
+  assert.equal(viewer.scene.globe.depthTestAgainstTerrain, false);
 });
 
 test('Prüfung: Bereiche, Auswahlwerte, Typen; Defektes fällt auf die Vorgabe', () => {
