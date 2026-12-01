@@ -227,6 +227,14 @@ export function layerKeyRequirementTooltip(layer = {}) {
   );
 }
 
+/** Anzahl Befliegungen und Jahr eines Layers der Spezialbefliegungen, sonst null. */
+export function flightCountOf(layer) {
+  const stats = layer?.stats || {};
+  return PANEL_META_KEYS[layer?.id] && Number.isInteger(stats.year) && Number.isInteger(stats.count) && stats.count > 0
+    ? { count: stats.count, year: stats.year }
+    : null;
+}
+
 function formatCount(n) {
   if (n >= 1000)
     return `${formatNumber(n / 1000, {
@@ -648,6 +656,8 @@ export class LayerPanel {
       count: row.count ? presentLayerCount(layer.stats) : null,
       toggle,
       meta: this._buildMetaText(layer),
+      // Spezialbefliegungen: Anzahl Befliegungen und Jahr (Register "Kontext").
+      flightCount: flightCountOf(layer),
       controls: row.controls ? this._presentControls(row, layer) : null,
     };
   }
@@ -848,16 +858,13 @@ export class LayerPanel {
     const stateLabel = t(FEED_STATE_LABEL_KEYS[feedState]);
     // Schweizer Layer: der Datentyp statt Anbieter (layerNames.js).
     const dataType = PANEL_META_KEYS[layer.id];
-    // Spezialbefliegungen: dahinter das Jahr der Zeitachse und die Anzahl
-    // Befliegungen ("DSM-Raster (Höhen) - 2025 [20 Befl.]"). A layer marks
-    // source text that is data rather than a catalog name.
-    const flightCount =
-      Number.isInteger(stats.count) && stats.count > 0
-        ? ` [${t('{count} flt.', { count: stats.count })}]`
-        : '';
+    // Spezialbefliegungen: dahinter das Jahr der Zeitachse ("DSM-Raster
+    // (Höhen) - 2025"); die Anzahl Befliegungen steht im Register "Kontext"
+    // (flightCount in _presentRow). A layer marks source text that is data
+    // rather than a catalog name.
     const source = dataType
       ? Number.isInteger(stats.year)
-        ? `${t(dataType)} - ${stats.year}${flightCount}`
+        ? `${t(dataType)} - ${stats.year}`
         : t(dataType)
       : stats.sourceVerbatim === true && stats.source
         ? stats.source

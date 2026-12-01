@@ -3767,7 +3767,6 @@
   "very low": "sehr tief",
   "very high": "sehr hoch",
   "medium-high": "mittel-hoch",
-  "{count} flt.": "{count} Befl.",
   "STAC – items loading: {count}": "STAC – Items am Laden: {count}",
   "STAC – items loaded: {count}": "STAC – Items geladen: {count}",
   "STAC – item list not loaded": "STAC – ITEM-Liste nicht geladen",
@@ -4017,5 +4016,7 @@
   "Live context": "Live-Kontext",
   "Contacts and space missions": "Kontakte und Raummissionen",
   "Nearest aircraft, vessels and sites": "Nächste Flugzeuge, Schiffe und Standorte",
-  "Launches and orbital objects": "Starts und Orbit-Objekte"
+  "Launches and orbital objects": "Starts und Orbit-Objekte",
+  "Survey flights": "Befliegungen",
+  "{count} in {year}": "{count} im Jahr {year}"
 }

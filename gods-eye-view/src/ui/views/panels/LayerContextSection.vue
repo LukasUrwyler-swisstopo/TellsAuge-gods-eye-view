@@ -6,7 +6,7 @@ import { useArcgisTheme } from '../../arcgisTheme.js';
 import { useLayerPanesStore } from '../../stores/layerPanes.js';
 import { useRibbonTools } from '../../ribbonTools.js';
 import { basemapSources, layerSources } from '../../../probe/layerSources.js';
-import { LIVE_CONTEXT_TEXT, basemapContextFacts, layerContextFacts } from '../../layerContextFacts.js';
+import { LIVE_CONTEXT_TEXT, basemapContextFacts, contextIcon, layerContextFacts } from '../../layerContextFacts.js';
 
 // Register "Kontext" (Layout ArcGIS Pro): je eingeschaltetem Layer ein
 // aufklappbarer Abschnitt, in der Reihenfolge des Contents Pane, zuerst die
@@ -110,9 +110,13 @@ const layers = computed(() =>
       id: layer.id,
       name: layer.name,
       group: layer.group || '',
-      icon: layer.icon || '',
+      icon: contextIcon(layer.id, layer.icon || ''),
       meta: layer.meta,
       count: layer.count && !layer.count.empty ? layer.count.text : '',
+      // Spezialbefliegungen: Anzahl Befliegungen des Jahres (ui/layerPanel.js).
+      flights: layer.flightCount
+        ? t('{count} in {year}', { count: layer.flightCount.count, year: String(layer.flightCount.year) })
+        : '',
       legend: layer.controls?.legend || [],
       info: layer.controls?.info?.text || '',
       settings: currentSettings(layer.controls),
@@ -175,12 +179,13 @@ function openLayerPane(id) {
 
     <details v-for="layer in layers" :key="layer.id" class="layer-context-item" :data-context-layer="layer.id" :open="isOpen(layer.id)" @toggle="onToggle(layer.id, $event)">
       <summary class="layer-context-head">
-        <span class="layer-context-glyph layer-context-emoji" aria-hidden="true">{{ layer.icon }}</span>
+        <span v-if="layer.icon.glyph" class="material-symbols-outlined layer-context-glyph" :class="{ 'layer-context-glyph--fill': layer.icon.fill }" aria-hidden="true">{{ layer.icon.glyph }}</span>
+        <span v-else class="layer-context-glyph layer-context-emoji" aria-hidden="true">{{ layer.icon.text }}</span>
         <span class="layer-context-title">
           <span class="layer-context-name">{{ layer.name }}</span>
           <span v-if="layer.group" class="layer-context-group">{{ layer.group }}</span>
         </span>
-        <span v-if="layer.count" class="layer-context-badge" :title="t('Shown')">{{ layer.count }}</span>
+        <span v-if="layer.count" class="layer-context-badge" :title="layer.flights ? `${t('Survey flights')}: ${layer.flights}` : t('Shown')">{{ layer.count }}</span>
         <span class="material-symbols-outlined layer-context-chevron" aria-hidden="true">expand_more</span>
       </summary>
       <div class="layer-context-body">
@@ -190,7 +195,8 @@ function openLayerPane(id) {
         <h5 class="layer-context-subhead">{{ t('Current state') }}</h5>
         <dl class="layer-context-facts">
           <template v-if="layer.meta"><dt>{{ t('State') }}</dt><dd>{{ layer.meta }}</dd></template>
-          <template v-if="layer.count"><dt>{{ t('Shown') }}</dt><dd>{{ layer.count }}</dd></template>
+          <template v-if="layer.flights"><dt>{{ t('Survey flights') }}</dt><dd>{{ layer.flights }}</dd></template>
+          <template v-else-if="layer.count"><dt>{{ t('Shown') }}</dt><dd>{{ layer.count }}</dd></template>
           <template v-for="row in layer.settings" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></template>
         </dl>
         <p v-if="layer.info" class="layer-context-meta">{{ layer.info }}</p>

@@ -1851,8 +1851,21 @@
       font-size: 18px;
       color: var(--agp-blue);
     }
+    /* Layer-Symbole (Emojis) einfarbig blau wie die Ribbon-Icons: Farbemojis
+       lassen sich nicht mit `color` färben; die Glyphe bleibt unsichtbar und
+       ihr deckungsgleicher Schatten zeichnet die Form in Blau. */
     #layer-context .layer-context-emoji {
       font-size: 15px;
+      color: transparent;
+      text-shadow: 0 0 0 var(--agp-blue);
+    }
+    /* Layer-Symbole gefüllt; Reliefschattierungen bleiben Umriss (FILL 0). */
+    #layer-context .layer-context-glyph--fill {
+      font-variation-settings:
+        'FILL' 1,
+        'wght' 400,
+        'GRAD' 0,
+        'opsz' 20;
     }
     :is(#layer-context, #context-live) .layer-context-title {
       display: flex;

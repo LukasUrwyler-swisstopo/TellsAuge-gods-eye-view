@@ -7,13 +7,17 @@ import { readFileSync } from 'node:fs';
 import { createPinia } from 'pinia';
 import { createApp, nextTick } from 'vue';
 import {
+  CONTEXT_GLYPHS,
   CONTEXT_TOOLS,
   FACT_LABELS,
   LIVE_CONTEXTS,
+  OUTLINE_LAYERS,
   basemapContextFacts,
+  contextIcon,
   layerContextFacts,
   liveContextsFor,
 } from './layerContextFacts.js';
+import { flightCountOf } from './layerPanel.js';
 import { useLayerPanesStore } from './stores/layerPanes.js';
 import ContextView from './views/ContextView.vue';
 
@@ -69,6 +73,27 @@ test('Werkzeuge: nur Ribbon-Werkzeuge, die es gibt; unbekannte Layer bleiben lee
   assert.deepEqual(layerContextFacts('no-such-layer'), { about: '', order: '', facts: [], tools: [], live: null });
   assert.ok(basemapContextFacts('swisstopo').length > 0);
   assert.deepEqual(basemapContextFacts('unknown'), []);
+});
+
+test('Symbole: Material Symbols in Blau, Hillshade als Umriss, Raster gefüllt', () => {
+  const html = read('../../index.html');
+  const subset = new Set(/icon_names=([a-z0-9_,]+)/.exec(html)[1].split(','));
+  for (const glyph of Object.values(CONTEXT_GLYPHS)) assert.ok(subset.has(glyph), `${glyph} in icon_names`);
+  assert.match(html, /Material\+Symbols\+Outlined:opsz,wght,FILL,GRAD@20,400,0\.\.1,0/, 'Achse FILL 0..1 geladen');
+  assert.deepEqual(contextIcon('ch-glamos-dsm', '🏔️'), { glyph: 'landscape', fill: false });
+  assert.deepEqual(contextIcon('ch-glamos-dsm-raster', '⛰️'), { glyph: 'landscape', fill: true });
+  assert.deepEqual(contextIcon('ch-swissalti3d-relief', '⛰️'), { glyph: 'landscape', fill: false });
+  assert.deepEqual(contextIcon('ch-rm-dop', '📷'), { glyph: 'photo_camera', fill: true });
+  assert.deepEqual(contextIcon('ch-rm-dsm-diff', '±'), { text: '±' });
+  for (const id of OUTLINE_LAYERS) assert.match(read('./layerPanel.js'), new RegExp(`'${id}'`), id);
+});
+
+test('Contents Pane: keine Anzahl Befliegungen mehr in der Zeile, aber für den Kontext', () => {
+  const panel = read('./layerPanel.js');
+  assert.doesNotMatch(panel, /\{count\} flt\./);
+  assert.deepEqual(flightCountOf({ id: 'ch-rm-dsm-raster', stats: { year: 2025, count: 2 } }), { count: 2, year: 2025 });
+  assert.equal(flightCountOf({ id: 'ch-rm-dsm-raster', stats: { year: 2025, count: 0 } }), null);
+  assert.equal(flightCountOf({ id: 'flights', stats: { year: 2025, count: 9 } }), null);
 });
 
 test('weitere Kontexte kommen mit passenden Layern dazu', () => {

@@ -264,3 +264,53 @@ const BASEMAP_FACTS = {
 export function basemapContextFacts(basemapId) {
   return [...(BASEMAP_FACTS[basemapId] ?? [])];
 }
+
+/**
+ * Symbole im Register "Kontext": statt der Farbemojis der Layer dasselbe
+ * Motiv als Material Symbol, blau wie die Werkzeuge im Ribbon. Gefüllt; die
+ * Reliefschattierungen (Hillshade) als Umriss, damit sie sich vom
+ * DSM-Raster (gleiches Motiv, gefüllt) unterscheiden. Ohne Eintrag bleibt
+ * das Zeichen des Layers (blau eingefärbt).
+ */
+export const CONTEXT_GLYPHS = Object.freeze({
+  '📷': 'photo_camera',
+  '⛰️': 'landscape',
+  '🏔️': 'landscape',
+  '🌲': 'forest',
+  '✨': 'auto_awesome',
+  '⚡': 'bolt',
+  '🗺️': 'map',
+  '🌧️': 'rainy',
+  '⬆': 'upload_file',
+  '✈️': 'flight',
+  '🎖️': 'military_tech',
+  '📡': 'cell_tower',
+  '🚀': 'rocket_launch',
+  '🛰️': 'satellite_alt',
+  '🛰': 'satellite_alt',
+  '🔥': 'local_fire_department',
+  '📹': 'videocam',
+  '🚗': 'directions_car',
+  '🚌': 'directions_bus',
+  '🚲': 'pedal_bike',
+  '🚫': 'block',
+  '🌋': 'volcano',
+  '🌬': 'air',
+});
+
+/** Reliefschattierungen: Symbol als Umriss. */
+export const OUTLINE_LAYERS = Object.freeze([
+  'ch-glamos-dsm',
+  'ch-rm-dsm',
+  'ch-swissalti3d-relief',
+  'ch-swisssurface3d-relief',
+]);
+
+/**
+ * Symbol eines Layers im Register "Kontext": `{glyph, fill}` (Material
+ * Symbol) oder `{text}` (das eigene Zeichen, z. B. "±").
+ */
+export function contextIcon(layerId, icon = '') {
+  const glyph = CONTEXT_GLYPHS[String(icon).trim()];
+  return glyph ? { glyph, fill: !OUTLINE_LAYERS.includes(layerId) } : { text: icon };
+}
