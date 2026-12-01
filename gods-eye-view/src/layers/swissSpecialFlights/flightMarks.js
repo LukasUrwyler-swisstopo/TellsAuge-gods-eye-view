@@ -175,6 +175,8 @@ export function createFlightMarks({ raf = (fn) => globalThis.requestAnimationFra
   let ctx = null;
   let frame = 0;
   let offRender = null;
+  /** Einstellungen ▸ Daten: Sanduhren zeigen (die Übersichtspunkte bleiben). */
+  let hourglassesOn = true;
   const scratch = new Cesium.Cartesian3();
   const toCamera = new Cesium.Cartesian3();
   const normal = new Cesium.Cartesian3();
@@ -269,6 +271,7 @@ export function createFlightMarks({ raf = (fn) => globalThis.requestAnimationFra
           level,
         });
         if (kind === 'hourglass') {
+          if (!hourglassesOn) continue;
           hourglasses.push(center);
           askHeight(flight, lon, lat);
         } else if (kind === 'dot') drawDot(ctx, center.x, center.y, entry.color);
@@ -337,6 +340,12 @@ export function createFlightMarks({ raf = (fn) => globalThis.requestAnimationFra
     },
     isLoading: (layerId, flightId) => (loading.get(`${layerId}|${flightId}`) || 0) > 0,
     isShown: (layerId, flightId) => Boolean(layers.get(layerId)?.shown.has(flightId)),
+    /** Sanduhren zeigen oder nicht (Einstellungen); die Punkte bleiben. */
+    setHourglassesEnabled(on) {
+      hourglassesOn = on !== false;
+      schedule();
+    },
+    hourglassesEnabled: () => hourglassesOn,
     destroy() {
       if (frame) globalThis.cancelAnimationFrame?.(frame);
       frame = 0;

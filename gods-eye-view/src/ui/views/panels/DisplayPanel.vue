@@ -48,8 +48,10 @@ const allocationOptions = computed(() => [
 </script>
 
 <template>
-<!-- Post-processing toggles (top-right) -->
-<div id="pp-toggles" v-panel-state="'pp-toggles'" class="panel-collapsible collapsed ui-scroll" data-panel-id="pp-toggles">
+<!-- Post-processing toggles (top-right). In Tell’s Auge ausgeblendet: die
+     Einstellungen stehen im Register "Einstellungen" ▸ Anzeige & Effekte
+     (SettingsPanel.vue); die Bindungen hier bleiben bestehen. -->
+<div id="pp-toggles" hidden v-panel-state="'pp-toggles'" class="panel-collapsible collapsed ui-scroll" data-panel-id="pp-toggles">
   <div class="compact pp-header-row">
     <span class="pp-header-label">{{ t('DISPLAY') }}</span>
     <span class="panel-divider" aria-hidden="true"></span>

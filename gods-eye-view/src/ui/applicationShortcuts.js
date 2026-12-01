@@ -1,5 +1,6 @@
 // Die Tasten 1–6 für die Darstellungsstile entfallen: Tell’s Auge kennt nur
-// "Normal" (visualStylePolicy.js).
+// "Normal" (visualStylePolicy.js). Ebenso die Taste V ("Clean View"): Sie
+// blendete die Bedienelemente aus, und das Tell’s-Auge-Layout fiel dabei auseinander.
 
 /**
  * Bind the application's existing bubbling keyboard shortcuts.
@@ -26,7 +27,6 @@ export function bindApplicationShortcuts({
     const key = event.key.toLowerCase();
     if (key === 'h') actions.toggleHud();
     if (key === 'o') actions.toggleOrbit();
-    if (key === 'v') actions.toggleCleanView();
     if (key === 'f') actions.toggleLayers();
     if (key === 'd') actions.cycleDetection();
     if (key === 'c') actions.toggleCctv();

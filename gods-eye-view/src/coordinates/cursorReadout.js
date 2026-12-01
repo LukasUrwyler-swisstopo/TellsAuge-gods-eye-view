@@ -27,9 +27,29 @@ export function swissNumber(value, digits = 1) {
   return `${value < 0 ? '−' : ''}${grouped}${fraction ? `.${fraction}` : ''}`;
 }
 
-/** Grad mit Himmelsrichtung, z.B. 46.94812° N. */
-export function hemisphereDegrees(value, positive, negative, digits = 5) {
-  return `${Math.abs(value).toFixed(digits)}° ${value >= 0 ? positive : negative}`;
+/**
+ * Format der WGS-84-Angaben (Einstellungen ▸ Koordinaten): 'dd' Dezimalgrad
+ * (46.94812° N) oder 'dms' Grad, Minuten, Sekunden (46° 56′ 53.2″ N).
+ */
+let wgs84Format = 'dd';
+export function setCoordinateFormat(format) {
+  wgs84Format = format === 'dms' ? 'dms' : 'dd';
+}
+export const coordinateFormat = () => wgs84Format;
+
+/** Grad, Minuten, Sekunden (Sekunden auf 0.1), z.B. 46° 56′ 53.2″. */
+export function dmsText(value) {
+  const tenths = Math.round(Math.abs(value) * 36000);
+  const degrees = Math.floor(tenths / 36000);
+  const minutes = Math.floor((tenths % 36000) / 600);
+  const seconds = (tenths % 600) / 10;
+  return `${degrees}° ${String(minutes).padStart(2, '0')}′ ${seconds.toFixed(1).padStart(4, '0')}″`;
+}
+
+/** Grad mit Himmelsrichtung, z.B. 46.94812° N (bzw. 46° 56′ 53.2″ N). */
+export function hemisphereDegrees(value, positive, negative, digits = 5, format = wgs84Format) {
+  const side = value >= 0 ? positive : negative;
+  return format === 'dms' ? `${dmsText(value)} ${side}` : `${Math.abs(value).toFixed(digits)}° ${side}`;
 }
 
 /**

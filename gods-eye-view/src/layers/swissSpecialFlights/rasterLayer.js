@@ -86,6 +86,20 @@ const CREDIT = '© swisstopo (Spezialbefliegungen, geo.admin.ch)';
 const cogs = new Map();
 const tiles = new Map();
 
+/**
+ * Einstellungen ▸ Daten ▸ Zwischenspeicher leeren: COG-Köpfe, dekodierte
+ * Kacheln und Höhenstreckungen vergessen (Speicher frei, geänderte Dateien
+ * werden neu gelesen).
+ * @returns {number} Anzahl verworfener Einträge.
+ */
+export function clearSpecialFlightCaches() {
+  const count = cogs.size + tiles.size + stretches.size;
+  cogs.clear();
+  tiles.clear();
+  stretches.clear();
+  return count;
+}
+
 function getCog(url, fetchImpl) {
   let pending = cogs.get(url);
   if (!pending) {

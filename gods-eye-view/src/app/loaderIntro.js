@@ -301,10 +301,11 @@ function createBatch(fonts) {
 /**
  * Das Intro abspielen.
  * @param {HTMLElement|null} loadingScreen #loading-screen
- * @param {{orbitMs?: number, morphMs?: number, fadeMs?: number}} [options]
+ * @param {{orbitMs?: number, morphMs?: number, fadeMs?: number, enabled?: boolean}} [options]
+ *   `enabled: false` (Einstellungen ▸ Allgemein): ohne Intro, gleich die Tell-Art.
  * @returns {{done: Promise<void>, stop: () => void}}
  */
-export function playLoaderIntro(loadingScreen, { orbitMs = 5000, morphMs = 5000, fadeMs = 450 } = {}) {
+export function playLoaderIntro(loadingScreen, { orbitMs = 5000, morphMs = 5000, fadeMs = 450, enabled = true } = {}) {
   // index.html verbirgt die Art von Anfang an (`is-intro`), damit sie vor dem
   // Intro nicht aufblitzt; ohne Intro wird sie gleich gezeigt.
   const skip = () => {
@@ -314,7 +315,7 @@ export function playLoaderIntro(loadingScreen, { orbitMs = 5000, morphMs = 5000,
   const stage = loadingScreen?.querySelector?.('.loader-stage');
   const pre = stage?.querySelector?.('.loader-ascii');
   const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-  if (!stage || !pre || reduced || typeof requestAnimationFrame !== 'function') return skip();
+  if (!enabled || !stage || !pre || reduced || typeof requestAnimationFrame !== 'function') return skip();
   const lines = pre.textContent.split('\n');
   const rows = lines.length;
   const cols = Math.max(...lines.map((line) => line.length));

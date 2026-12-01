@@ -144,6 +144,18 @@ export function createSpecialFlightIndex({
       pagesDone,
       error,
     }),
+    /** Stand des Verzeichnisses (Einstellungen ▸ Daten): Anzahl und Zeitpunkt. */
+    summary: () => ({ count: entries.length, builtAt: builtAt || null, loading: Boolean(loading), pagesDone, error }),
+    /**
+     * Sofort neu einlesen (Einstellungen ▸ Daten), auch wenn der Stand frisch
+     * ist; bis dahin gilt der bisherige.
+     */
+    refresh() {
+      if (!loading) builtAt = 0;
+      this.ensure();
+      // Erst fertig, wenn das neue Verzeichnis steht (ensure() kehrt sonst sofort zurück).
+      return loading ?? Promise.resolve();
+    },
     /**
      * Das Verzeichnis bereitstellen: sofort, wenn es gemerkt ist; sonst nach
      * dem ersten Einlesen. Ein altes Verzeichnis wird im Hintergrund erneuert.

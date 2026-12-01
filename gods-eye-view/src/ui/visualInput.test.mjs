@@ -80,18 +80,23 @@ test('Zifferntasten wählen keinen Stil mehr (Tell’s Auge: nur Normal)', () =>
 
 test('letter shortcuts retain uppercase handling and existing actions', () => {
   const f = shortcuts();
-  for (const key of ['H', 'o', 'V', 'f', 'D', 'c']) f.press(key);
+  for (const key of ['H', 'o', 'f', 'D', 'c']) f.press(key);
   assert.deepEqual(
     f.calls,
     [
       'toggleHud',
       'toggleOrbit',
-      'toggleCleanView',
       'toggleLayers',
       'cycleDetection',
       'toggleCctv',
     ].map((name) => [name]),
   );
+});
+
+test('V blendet die Bedienelemente nicht mehr aus (Clean View entfällt)', () => {
+  const f = shortcuts();
+  for (const key of ['v', 'V']) f.press(key);
+  assert.deepEqual(f.calls, []);
 });
 
 for (const tag of ['INPUT', 'SELECT', 'TEXTAREA']) {

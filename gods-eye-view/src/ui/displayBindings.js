@@ -63,7 +63,6 @@ export class DisplayBindings {
           this._syncShareState();
         },
         toggleOrbit: () => this._toggleOrbit(),
-        toggleCleanView: () => this.toggleCleanView(),
         toggleLayers: () =>
           document.getElementById('data-panel').classList.toggle('active'),
         cycleDetection: () => {

@@ -12,6 +12,7 @@ import SceneShotList from './SceneShotList.vue';
 import CctvPanel from './panels/CctvPanel.vue';
 import StreetLevelPanel from './panels/StreetLevelPanel.vue';
 import ToolCatalog from './panels/ToolCatalog.vue';
+import SettingsPanel from './panels/SettingsPanel.vue';
 import UiSelect from '../kit/UiSelect.js';
 
 // Scene sharing (src/scenes/sharing.js) offers its authoring bar and presents
@@ -50,14 +51,19 @@ async function importChosen(event) {
     <div class="utilities-tools"><ToolCatalog /></div>
   </RailPanel>
 
+  <!-- Einstellungen: dritter Tab links (statt "Erstellung"), nach Kategorie;
+       enthält auch Sprache, API-Schlüssel und die Anzeige-Einstellungen. -->
+  <SettingsPanel />
+
   <!-- CCTV Coverage Panel -->
   <CctvPanel />
 
   <!-- Street Level Panel (moved into #right-context-rail at runtime) -->
   <StreetLevelPanel />
 
-  <!-- Scene Director Panel -->
-  <RailPanel id="scene-panel" start-collapsed v-class-toggle="{ running: scene?.running, 'has-shots': scene?.hasShots }" :title="t('AUTHORING')" :hint="t('Create and edit scenes')" scroll>
+  <!-- Scene Director Panel: in Tell’s Auge ausgeblendet (passt nicht zum Web-GIS,
+       ersetzt durch "Einstellungen"); die Szenen-Logik bleibt verbunden. -->
+  <RailPanel id="scene-panel" hidden start-collapsed v-class-toggle="{ running: scene?.running, 'has-shots': scene?.hasShots }" :title="t('AUTHORING')" :hint="t('Create and edit scenes')" scroll>
       <p class="scene-step-heading">{{ t('SCENE') }}</p>
       <div class="scene-controls">
         <UiSelect class="gev-field" id="scene-select" :aria-label="t('Scene')" :disabled="off('select')" @update:model-value="scenes.act('selectScene', $event)"><SceneOptions /></UiSelect>

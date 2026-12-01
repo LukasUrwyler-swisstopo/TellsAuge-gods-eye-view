@@ -16,6 +16,7 @@ import {
 import { initGeoFileImport } from '../ui/geoFileImport.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { initOnlineImport, localImportRoute } from '../import/onlineImport.js';
+import { initAppSettings } from '../settings/settingsController.js';
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
 import { initDsmDiffTool } from '../geoprocessing/dsmDiffTool.js';
 import { initProfileTool } from '../geoprocessing/profileTool.js';
@@ -276,6 +277,15 @@ export function createApplicationTools({
     toast: showToast,
   });
   defer(() => onlineImport?.destroy());
+  // Register "Einstellungen": Karte, Koordinaten, Daten (settings/).
+  const appSettings = initAppSettings({
+    viewer,
+    publish: (view) => displayStore.publishGeo('appSettings', view),
+    connect: connectDisplay,
+    subscribeMapSource: (listener) => mapStackController?.subscribe?.(listener),
+    toast: showToast,
+  });
+  defer(() => appSettings?.destroy());
   // DATA ▸ Recent Imagery: the box tool claims the pointer like Draw and the
   // panel lives on the right rail, so both belong to the application
   // lifetime. The tileset lets the layer drape while the globe is hidden.
