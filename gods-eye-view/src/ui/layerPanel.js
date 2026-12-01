@@ -80,7 +80,7 @@ const PANEL_GROUPS = [
   {
     label: msg('Special flights - Rapid Mapping'),
     parents: [msg('Switzerland'), msg('swisstopo')],
-    ids: ['ch-rm-dsm', 'ch-rm-dsm-raster', 'ch-rm-pointcloud', 'ch-rm-dop', 'ch-rm-qdop'],
+    ids: ['ch-rm-dsm', 'ch-rm-dsm-raster', 'ch-rm-dsm-diff', 'ch-rm-pointcloud', 'ch-rm-dop', 'ch-rm-qdop'],
   },
   {
     label: msg('MeteoSchweiz'),

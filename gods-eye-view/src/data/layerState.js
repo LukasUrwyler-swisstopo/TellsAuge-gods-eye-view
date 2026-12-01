@@ -683,6 +683,11 @@ export const LAYER_STATE_REGISTRY = Object.freeze([
     disposition: 'enabled-only',
   }),
   Object.freeze({
+    id: 'ch-rm-dsm-diff',
+    token: '0e',
+    disposition: 'enabled-only',
+  }),
+  Object.freeze({
     id: 'ch-rm-dsm-raster',
     token: '0d',
     disposition: 'enabled-only',

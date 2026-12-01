@@ -14,6 +14,7 @@
   ["ch-meteoswiss-radar", "01"],
   ["ch-rm-dop", "08"],
   ["ch-rm-dsm", "09"],
+  ["ch-rm-dsm-diff", "0e"],
   ["ch-rm-dsm-raster", "0d"],
   ["ch-rm-pointcloud", "0a"],
   ["ch-rm-qdop", "0b"],

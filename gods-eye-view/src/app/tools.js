@@ -171,6 +171,11 @@ export function createApplicationTools({
   // Exportieren; STAC-Monitor als eigenes Register. Jedes Werkzeug meldet
   // seinen Zustand in einen eigenen Slot des Display-Stores.
   const toast = (text) => styleManager?._showToast?.(text);
+  // Ebenen mit kurzen Meldungen (z. B. DOP-8BIT: NRG bei 3-Band-DOP).
+  for (const entry of dataManager.layers.values()) entry.module?.setNotifier?.(toast);
+  defer(() => {
+    for (const entry of dataManager.layers.values()) entry.module?.setNotifier?.(null);
+  });
   const geoPublisher = (slot) => (view) => displayStore.publishGeo(slot, view);
   const geoTools = [
     initMeasureTool({

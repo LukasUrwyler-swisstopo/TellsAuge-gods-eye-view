@@ -13,6 +13,8 @@
  *   `…-qdop-rgb-mosaic.tif`  Quick-DOP (Rapid Mapping; eigene Ebene); auch
  *                            `…-qdop-rgbn-mosaic.tif`, sobald es sie gibt
  *   `…-pointcloud.copc.laz`  Punktwolke (COPC)
+ *   `…-dsm-diff.tif`         DSM-Differenz (nur Rapid Mapping; Float32, Δh in
+ *                            m, neu − alt: + Ablagerung, − Abtrag)
  * Gibt es ein Produkt als RGB und RGBN, gilt RGBN (es zeigt beides). Die
  * 16-Bit-DOP der ADS-Streifen (`…-nrgb-16bit.tif`) zeigt keine Ebene: zu
  * gross und zu langsam für die Darstellung.
@@ -44,9 +46,9 @@ export const ORTHO_PRODUCTS = Object.freeze(['dop', 'qdop']);
 /**
  * Je Auftrag: DSM-Hillshade (Schummerung), DSM-Raster (Höhenwerte Float32,
  * LN02), DSM-PointCloud, DOP-8BIT (Mosaike); Rapid Mapping zusätzlich
- * Quick-DOP. Die Ids der Hillshade-Ebenen (ch-*-dsm) und der DOP-Ebenen
- * (ch-*-dop) bleiben wegen gespeicherter Zustände.
- * @type {ReadonlyArray<{id:string,group:'kry'|'ram',product:'hillshade'|'dsmRaster'|'dop'|'qdop'|'pointcloud',name:string,panelName:string,icon:string,source:string,maximumLevel:number,color:number[]}>}
+ * DSM-DIFF (unter DSM-Raster) und Quick-DOP. Die Ids der Hillshade-Ebenen
+ * (ch-*-dsm) und der DOP-Ebenen (ch-*-dop) bleiben wegen gespeicherter Zustände.
+ * @type {ReadonlyArray<{id:string,group:'kry'|'ram',product:'hillshade'|'dsmRaster'|'dsmDiff'|'dop'|'qdop'|'pointcloud',name:string,panelName:string,icon:string,source:string,maximumLevel:number,color:number[]}>}
  */
 export const SPECIAL_FLIGHT_LAYERS = Object.freeze([
   Object.freeze({
@@ -116,6 +118,17 @@ export const SPECIAL_FLIGHT_LAYERS = Object.freeze([
     color: [255, 159, 26],
   }),
   Object.freeze({
+    id: 'ch-rm-dsm-diff',
+    group: 'ram',
+    product: 'dsmDiff',
+    name: 'RM DSM-DIFF',
+    panelName: 'DSM-DIFF',
+    icon: '±',
+    source: 'swisstopo · Rapid Mapping · DSM-DIFF (Float32, Δh neu − alt)',
+    maximumLevel: 18,
+    color: [255, 159, 26],
+  }),
+  Object.freeze({
     id: 'ch-rm-pointcloud',
     group: 'ram',
     product: 'pointcloud',
@@ -153,12 +166,13 @@ export const SPECIAL_FLIGHT_LAYERS = Object.freeze([
 /**
  * Das Produkt eines Assets nach seinem Namen (wie `describeSpecialFlight`),
  * oder null für Assets ohne eigene Ebene (Thumbnail, KML, Fotos …).
- * @returns {'hillshade'|'dsmRaster'|'pointcloud'|'qdop'|'dop'|null}
+ * @returns {'hillshade'|'dsmRaster'|'dsmDiff'|'pointcloud'|'qdop'|'dop'|null}
  */
 export function assetProduct(name) {
   const key = String(name || '');
   if (key.endsWith('-dsm-hillshade.tif')) return 'hillshade';
   if (key.endsWith('-dsm-raster.tif')) return 'dsmRaster';
+  if (key.endsWith('-dsm-diff.tif')) return 'dsmDiff';
   if (key.endsWith('pointcloud.copc.laz')) return 'pointcloud';
   // Quick-DOP zuerst: "-qdop-rgb-mosaic.tif" endet auch auf "-rgb-mosaic.tif".
   if (/-qdop-rgbn?-mosaic\.tif$/.test(key)) return 'qdop';
@@ -304,8 +318,9 @@ export function footprintIntersects(rings, box) {
 
 /**
  * Ein STAC-Item auf das reduzieren, was die Ebenen brauchen.
- * @returns {{id:string,group:string,time:number,bbox:number[],area:string|null,footprint:number[][]|null,hillshade:string|null,dsmRaster:string|null,dop:string|null,qdop:string|null,pointcloud:string|null}|null}
- *   null, wenn das Item keines der dargestellten Produkte hat.
+ * @returns {{id:string,group:string,time:number,bbox:number[],area:string|null,footprint:number[][]|null,hillshade:string|null,dsmRaster:string|null,dsmDiff:string|null,dop:string|null,qdop:string|null,pointcloud:string|null}|null}
+ *   null, wenn das Item keines der dargestellten Produkte hat. `dsmDiff`
+ *   zeigt nur Rapid Mapping (nur dort gibt es eine Ebene dafür).
  */
 export function describeSpecialFlight(item) {
   const id = String(item?.id || '');
@@ -322,6 +337,7 @@ export function describeSpecialFlight(item) {
     return null;
   let hillshade = null;
   let dsmRaster = null;
+  let dsmDiff = null;
   let pointcloud = null;
   const mosaic = { rgb: null, rgbn: null };
   const quick = { rgb: null, rgbn: null };
@@ -332,6 +348,8 @@ export function describeSpecialFlight(item) {
     if (name.endsWith('-dsm-hillshade.tif')) hillshade = href;
     // Höhenwerte (Float32, LN02) für DSM-Differenz und Höhenprofil.
     else if (name.endsWith('-dsm-raster.tif')) dsmRaster = href;
+    // Differenz neu − alt (Rapid Mapping, z. B. Blatten 2025).
+    else if (name.endsWith('-dsm-diff.tif')) dsmDiff = href;
     else if (name.endsWith('pointcloud.copc.laz')) pointcloud = href;
     else if (name.endsWith('-qdop-rgbn-mosaic.tif')) quick.rgbn = href;
     else if (name.endsWith('-qdop-rgb-mosaic.tif')) quick.rgb = href;
@@ -341,7 +359,7 @@ export function describeSpecialFlight(item) {
   // RGBN zeigt auch RGB; es gilt vor dem 3-Band-Mosaik.
   const dop = mosaic.rgbn || mosaic.rgb;
   const qdop = quick.rgbn || quick.rgb;
-  if (!hillshade && !dsmRaster && !pointcloud && !dop && !qdop) return null;
+  if (!hillshade && !dsmRaster && !dsmDiff && !pointcloud && !dop && !qdop) return null;
   return {
     id,
     group,
@@ -351,6 +369,7 @@ export function describeSpecialFlight(item) {
     footprint: flightFootprint(item.geometry),
     hillshade,
     dsmRaster,
+    dsmDiff,
     dop,
     qdop,
     pointcloud,

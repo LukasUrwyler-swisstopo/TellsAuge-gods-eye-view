@@ -132,6 +132,12 @@ const layers = [
     noQuery: 'raster mosaic overlay; no countable records',
   },
   {
+    id: 'ch-rm-dsm-diff',
+    aliases: ['rapid mapping dsm diff', 'rapid mapping height difference'],
+    context: false,
+    noQuery: 'raster mosaic overlay; no countable records',
+  },
+  {
     id: 'ch-rm-dop',
     aliases: ['rapid mapping orthophoto', 'rapid mapping mosaic'],
     context: false,

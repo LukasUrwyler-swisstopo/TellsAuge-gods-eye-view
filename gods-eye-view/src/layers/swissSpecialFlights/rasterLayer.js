@@ -14,6 +14,8 @@ import {
   stacItemApiUrl,
   stacItemBrowserUrl,
 } from '../../probe/probeModel.js';
+// DSM-DIFF (Rapid Mapping): dieselbe Symbologie wie die temporären DSM-DIFF.
+import { DEFAULT_DIFF_OPACITY, diffColor, diffLegend } from '../../geoprocessing/dsmDiffLayer.js';
 import { sharedSpecialFlightIndex } from './flightIndex.js';
 import { flightMarks } from './flightMarks.js';
 import { assetInfoRows, fetchAssetInfo } from './itemInfo.js';
@@ -46,8 +48,16 @@ import {
  * Befliegung, damit man die Daten auf der Schweizer Karte findet. Bis eine
  * Befliegung zum ersten Mal gezeigt wird, steht dort eine Sanduhr.
  *
- * Orthofotos (DOP-8BIT, Quick-DOP) zeigen RGB, auch die 4-Band-Mosaike
- * (RGBN).
+ * Orthofotos (DOP-8BIT, Quick-DOP) zeigen RGB. DOP-8BIT kann auf NRG
+ * (Falschfarben-Infrarot) umschalten; das geht nur mit den 4-Band-Mosaiken
+ * (`…-rgbn-mosaic.tif`, ab 2026). Die 3-Band-Mosaike (`…-rgb-mosaic.tif`, bis
+ * und mit 2025) bleiben dabei RGB, mit einer kurzen Meldung und einem Hinweis
+ * in der Zeile.
+ *
+ * DSM-DIFF (Rapid Mapping, `…-dsm-diff.tif`, Float32 Δh = neu − alt) zeigt
+ * dieselben festen Klassen wie die temporären DSM-DIFF der Geoprocessing-
+ * Werkzeuge (geoprocessing/dsmDiffLayer.js): |Δh| < 1 m durchsichtig, Rot =
+ * tiefer (Abtrag), Grün = höher (Ablagerung), Deckkraft 85 %.
  *
  * Überlappen sich Befliegungen, kann Data-Info eine davon in den Vordergrund
  * holen ("Asset in den Vordergrund", `runProbeAction('front', id)`); sie wird
@@ -173,6 +183,31 @@ export function validTilePart(values, stage, tileX, tileY) {
 /** Höhenraster (Float32) statt Bild (8 Bit)? */
 const isHeightCog = (cog) => cog.samples === 1 && cog.bits === 32;
 
+/**
+ * Höhendifferenzen jenseits ±1000 m sind keine (z. B. NoData, in einer
+ * Übersicht mitgemittelt): durchsichtig wie NoData.
+ */
+export function maskImplausibleDiffs(values) {
+  const out = values instanceof Float32Array ? values : Float32Array.from(values);
+  for (let i = 0; i < out.length; i += 1) if (!(Math.abs(out[i]) <= 1000)) out[i] = Number.NaN;
+  return out;
+}
+
+/** Δh-Werte als RGBA in den Klassen der DSM-DIFF (`diffColor`). */
+export function colorizeDiffs(values) {
+  const rgba = new Uint8ClampedArray(values.length * 4);
+  for (let i = 0; i < values.length; i += 1) {
+    const color = diffColor(values[i]);
+    if (!color) continue;
+    const o = i * 4;
+    rgba[o] = color[0];
+    rgba[o + 1] = color[1];
+    rgba[o + 2] = color[2];
+    rgba[o + 3] = 255;
+  }
+  return rgba;
+}
+
 const stretches = new Map();
 function getStretch(cog, fetchImpl) {
   let pending = stretches.get(cog.url);
@@ -207,10 +242,21 @@ function getStretch(cog, fetchImpl) {
   return pending;
 }
 
-function getTile(cog, levelIndex, tileX, tileY, fetchImpl) {
-  // Orthofotos immer RGB (auch die 4-Band-RGBN-Mosaike).
+/** Ob ein DOP-Mosaik 4 Bänder hat (RGBN, ab 2026): am Dateinamen erkennbar. */
+export function isFourBandDop(href) {
+  return /-rgbn-mosaic\.tif$/i.test(String(href || ''));
+}
+
+/**
+ * Eine dekodierte COG-Kachel als RGBA (gemerkt). `style` 'diff': Δh in den
+ * Klassen der DSM-DIFF statt der gestreckten Höhenfarben.
+ */
+function getTile(cog, levelIndex, tileX, tileY, fetchImpl, bands = 'rgb', style = null) {
   const heights = isHeightCog(cog);
-  const key = `${cog.url}|${levelIndex}|${tileX}|${tileY}`;
+  const diff = heights && style === 'diff';
+  // NRG nur mit 4 Bändern; ein 3-Band-COG zeigt dabei RGB (dieselbe Kachel).
+  const nrg = !heights && bands === 'nrg' && cog.samples === 4;
+  const key = `${cog.url}|${levelIndex}|${tileX}|${tileY}${nrg ? '|nrg' : ''}${diff ? '|diff' : ''}`;
   let pending = tiles.get(key);
   if (pending) {
     tiles.delete(key);
@@ -218,14 +264,18 @@ function getTile(cog, levelIndex, tileX, tileY, fetchImpl) {
     return pending;
   }
   pending = (
-    heights
+    diff
+      ? readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl }).then((values) =>
+          colorizeDiffs(maskImplausibleDiffs(values)),
+        )
+      : heights
       ? // DSM-Raster: Höhen lesen und je Befliegung gestreckt einfärben.
         Promise.all([
           // Fehlerhafte Übersichten (NoData mitgemittelt): unplausible Höhen weg.
           readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl }).then(maskImplausibleHeights),
           getStretch(cog, fetchImpl),
         ]).then(([values, stretch]) => colorizeHeights(values, stretch))
-      : readCogTile(cog, levelIndex, tileX, tileY, { fetchImpl })
+      : readCogTile(cog, levelIndex, tileX, tileY, { fetchImpl, bands: nrg ? 'nrg' : 'rgb' })
   ).catch(
     (error) => {
       tiles.delete(key);
@@ -240,9 +290,10 @@ function getTile(cog, levelIndex, tileX, tileY, fetchImpl) {
 /**
  * Ob ein COG an einem LV95-Punkt wirklich Daten hat: innerhalb seines
  * Rechtecks und, laut Maske der gröbsten Übersicht, nicht im leeren Rand.
- * Lässt sich die Maske nicht lesen, gilt das Rechteck.
+ * Lässt sich die Maske nicht lesen, gilt das Rechteck. Beim DSM-DIFF
+ * (`style` 'diff') zählt jeder Wert, auch |Δh| < 1 m (durchsichtig gemalt).
  */
-async function cogCoversPoint(cog, east, north, fetchImpl) {
+async function cogCoversPoint(cog, east, north, fetchImpl, style = null) {
   if (
     east < cog.originX ||
     north > cog.originY ||
@@ -263,6 +314,10 @@ async function cogCoversPoint(cog, east, north, fetchImpl) {
   const tx = Math.floor(col / stage.tileWidth);
   const ty = Math.floor(row / stage.tileHeight);
   try {
+    if (style === 'diff') {
+      const values = maskImplausibleDiffs(await readCogRaster(cog, levelIndex, tx, ty, { fetchImpl }));
+      return Number.isFinite(values[(row - ty * stage.tileHeight) * stage.tileWidth + (col - tx * stage.tileWidth)]);
+    }
     const data = await getTile(cog, levelIndex, tx, ty, fetchImpl);
     if (!data) return false;
     return (
@@ -313,6 +368,31 @@ async function heightRows(cog, point, fetchImpl) {
   return rows;
 }
 
+/** Data-Info des DSM-DIFF: Δh (neu − alt) am Punkt in voller Auflösung. */
+async function diffRows(cog, point, fetchImpl) {
+  const rows = [];
+  try {
+    const stage = cog.levels[0];
+    const col = Math.floor((point.east - cog.originX) / stage.pixelSize);
+    const row = Math.floor((cog.originY - point.north) / stage.pixelSizeY);
+    let value = Number.NaN;
+    if (col >= 0 && row >= 0 && col < stage.width && row < stage.height) {
+      const tx = Math.floor(col / stage.tileWidth);
+      const ty = Math.floor(row / stage.tileHeight);
+      const values = maskImplausibleDiffs(await readCogRaster(cog, 0, tx, ty, { fetchImpl }));
+      value = values[(row - ty * stage.tileHeight) * stage.tileWidth + (col - tx * stage.tileWidth)];
+    }
+    const text = Number.isFinite(value)
+      ? `${value > 0 ? '+' : ''}${formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`
+      : t('No data');
+    rows.push({ label: t('Δh (new − old)'), value: text });
+  } catch {
+    /* Wert nicht lesbar: die übrigen Angaben genügen */
+  }
+  rows.push({ label: t('Values'), value: t('Float32, height difference in m (new minus old), below ±1 m transparent') });
+  return rows;
+}
+
 /**
  * Eine Bildkachel des Jahresmosaiks malen. Alle Befliegungen der Kachel
  * laden gleichzeitig (COG-Kopf, dann ihre COG-Kacheln); gemalt wird danach
@@ -324,7 +404,7 @@ async function heightRows(cog, point, fetchImpl) {
  * beiträgt bzw. nicht lesbar ist (Sanduhr, flightMarks.js).
  * @returns {Promise<Uint8ClampedArray|null>} RGBA oder null (nichts zu zeigen).
  */
-async function paintMosaicTile({ flights, product, x, y, level, fetchImpl, onError, report = null }) {
+async function paintMosaicTile({ flights, product, x, y, level, fetchImpl, onError, report = null, bands = 'rgb' }) {
   const bounds = mercatorTileBounds(x, y, level);
   // Grobe Stufen bleiben leer: die Übersicht zeigt flightMarks.js als Punkte
   // (in die Kachel gemalt, würde Cesium sie beim Hineinzoomen vergrössern).
@@ -337,6 +417,7 @@ async function paintMosaicTile({ flights, product, x, y, level, fetchImpl, onErr
 
   const lattice = mercatorTileLattice(x, y, level, TILE_SIZE, 8);
   const tilePixelSize = (lattice.eastMax - lattice.eastMin) / TILE_SIZE;
+  const style = product === 'dsmDiff' ? 'diff' : null;
 
   /** Kopf und COG-Kacheln einer Befliegung für diese Kachel, oder null. */
   async function loadFlight(flight) {
@@ -377,7 +458,7 @@ async function paintMosaicTile({ flights, product, x, y, level, fetchImpl, onErr
     const across = tx1 - tx0 + 1;
     const loaded = await Promise.all(
       Array.from({ length: across * (ty1 - ty0 + 1) }, (_, index) =>
-        getTile(cog, levelIndex, tx0 + (index % across), ty0 + Math.floor(index / across), fetchImpl).catch(
+        getTile(cog, levelIndex, tx0 + (index % across), ty0 + Math.floor(index / across), fetchImpl, bands, style).catch(
           (error) => {
             onError?.(error);
             return null;
@@ -437,10 +518,9 @@ async function paintMosaicTile({ flights, product, x, y, level, fetchImpl, onErr
       rgba[target + 3] = 255;
       contributed = true;
     }
-    if (contributed) {
-      painted = true;
-      report?.(candidates[k], 'shown');
-    }
+    if (contributed) painted = true;
+    // DSM-DIFF: auch eine ganz durchsichtige Kachel (|Δh| < 1 m) ist gezeigt.
+    if (contributed || (style === 'diff' && loaded.some(Boolean))) report?.(candidates[k], 'shown');
   });
   return painted ? rgba : null;
 }
@@ -469,7 +549,8 @@ function prefetchFlights(flights, product, viewer, fetchImpl, { limit = 24 } = {
   if (box[2] - box[0] > 3) return;
   for (const flight of flights.filter((entry) => bboxIntersects(paddedFlightBbox(entry), box)).slice(-limit))
     void getCog(flight[product], fetchImpl)
-      .then((cog) => (isHeightCog(cog) ? getStretch(cog, fetchImpl) : null))
+      // Streckung nur für die Höhenfarben des DSM-Rasters (DSM-DIFF: feste Klassen).
+      .then((cog) => (product === 'dsmRaster' && isHeightCog(cog) ? getStretch(cog, fetchImpl) : null))
       .catch(() => {
         /* meldet der Kachelabruf */
       });
@@ -483,7 +564,7 @@ const defaultCanvas = (width, height) => {
 };
 
 /** Cesium-ImageryProvider für das Mosaik eines Jahres. */
-function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, onError }) {
+function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, onError, bands = 'rgb' }) {
   // Volle Kachelgrösse auch für leere Kacheln (siehe Radar-Provider).
   const empty = createCanvas(TILE_SIZE, TILE_SIZE);
   let west = Infinity;
@@ -522,6 +603,7 @@ function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, on
           level,
           fetchImpl,
           onError,
+          bands,
           report: (flight, state) => flightMarks.report(descriptor.id, flight.id, state),
         });
       } catch (error) {
@@ -569,9 +651,22 @@ export function createSpecialFlightRasterLayer(
   let mapStack = null;
   let unsubscribeMap = null;
   let enabled = false;
-  let opacity = 1;
+  /** DSM-DIFF (Rapid Mapping): Klassen und Deckkraft wie die temporären DSM-DIFF. */
+  const diff = descriptor.product === 'dsmDiff';
+  let opacity = diff ? DEFAULT_DIFF_OPACITY : 1;
   /** Orthofotos (DOP-8BIT, Quick-DOP): Bänder in Data-Info. */
   const ortho = ORTHO_PRODUCTS.includes(descriptor.product);
+  /** DOP-8BIT: Anzeige RGB oder NRG (NRG nur bei 4-Band-Mosaiken, ab 2026). */
+  const switchable = descriptor.product === 'dop';
+  let bands = 'rgb';
+  /** Kurze Meldung (Toast der App, `setNotifier`); einmal je Jahr der Zeitachse. */
+  let notify = null;
+  let notifiedYear = null;
+  const threeBand = (flight) => !isFourBandDop(flight[descriptor.product]);
+  /** NRG gewählt, aber Befliegungen des Jahres haben nur 3 Bänder (bis 2025). */
+  const nrgBlocked = () => switchable && bands === 'nrg' && yearFlights.some(threeBand);
+  const NRG_BLOCKED_TEXT = () =>
+    t('NRG is not possible with 3-band RGB DOPs (assets up to and including 2025); they are shown in RGB.');
   /** DSM-Raster: Höhenwerte (Float32, LN02) eingefärbt. */
   const heights = descriptor.product === 'dsmRaster';
   /** Befliegung im Vordergrund (Data-Info), sonst die jüngste. */
@@ -636,7 +731,8 @@ export function createSpecialFlightRasterLayer(
         owned.collection !== hostInfo.collection ||
         owned.year !== year ||
         owned.count !== yearFlights.length ||
-        owned.front !== frontId)
+        owned.front !== frontId ||
+        owned.bands !== bands)
     )
       detach();
     if (wanted && !owned) {
@@ -648,6 +744,7 @@ export function createSpecialFlightRasterLayer(
           flights: paintOrder(yearFlights, frontId),
           createCanvas,
           fetchImpl,
+          bands,
           onError: (error) => {
             lastError = error?.message || 'Special flight raster unavailable';
             lastErrorAt = Date.now();
@@ -662,9 +759,17 @@ export function createSpecialFlightRasterLayer(
         year,
         count: yearFlights.length,
         front: frontId,
+        bands,
       };
       lastError = null;
     }
+    // NRG bei 3-Band-DOP: kurz melden (beim Umschalten und bei einem neuen Jahr).
+    if (wanted && nrgBlocked()) {
+      if (notifiedYear !== year) {
+        notifiedYear = year;
+        notify?.(NRG_BLOCKED_TEXT());
+      }
+    } else notifiedYear = null;
     // Übersichtspunkte und Sanduhren (flightMarks.js) für die gezeigten Befliegungen.
     if (wanted) flightMarks.showLayer(descriptor.id, yearFlights, descriptor.color, { mode: 'view' });
     else flightMarks.hideLayer(descriptor.id);
@@ -746,7 +851,7 @@ export function createSpecialFlightRasterLayer(
       return true;
     },
     getParams() {
-      return { opacity };
+      return switchable ? { opacity, bands } : { opacity };
     },
     setParams(params = {}) {
       let applied = false;
@@ -757,18 +862,27 @@ export function createSpecialFlightRasterLayer(
         if (owned) owned.layer.alpha = opacity;
         applied = true;
       }
-      // Ein früher gespeichertes "Anzeige: RGB | NRG": angenommen, Orthofotos
-      // zeigen aber immer RGB.
+      // "Bänder: RGB | NRG" (DOP-8BIT). Quick-DOP nimmt eine gespeicherte
+      // Wahl an, zeigt aber immer RGB.
       if (params.bands !== undefined) {
         if (!ortho || !['rgb', 'nrg'].includes(params.bands)) return false;
+        if (switchable && params.bands !== bands) {
+          bands = params.bands;
+          sync();
+        }
         applied = true;
       }
       if (applied) viewer?.scene?.requestRender?.();
       return applied;
     },
+    /** Die kurzen Meldungen der App (Toast), z. B. NRG bei 3-Band-DOP. */
+    setNotifier(fn) {
+      notify = typeof fn === 'function' ? fn : null;
+    },
     getRowControls() {
-      // Nur ein Hinweis, wo nötig (Verzeichnis wird eingelesen, keine Daten);
-      // Jahr und Anzahl Befliegungen stehen im Kommentar (layerPanel.js).
+      // Nur ein Hinweis, wo nötig (Verzeichnis wird eingelesen, keine Daten,
+      // NRG bei 3-Band-DOP); Jahr und Anzahl Befliegungen stehen im Kommentar
+      // (layerPanel.js).
       const status = index.status();
       let info;
       if (!status.ready && status.loading)
@@ -776,9 +890,48 @@ export function createSpecialFlightRasterLayer(
           pages: status.pagesDone,
         });
       else if (!flights.length) info = t('No flights with this product');
-      // Ohne Deckkraft-Regler (Vorgabe für die swisstopo-Ebenen); die
-      // Deckkraft bleibt über setParams einstellbar.
+      else if (nrgBlocked()) info = NRG_BLOCKED_TEXT();
+      // Ohne Deckkraft-Regler (Vorgabe für die swisstopo-Ebenen), ausser beim
+      // DSM-DIFF (Transparenz wie die temporären DSM-DIFF); die Deckkraft
+      // bleibt über setParams einstellbar.
+      const transparency = Math.round((1 - opacity) * 100);
       return {
+        slider: diff
+          ? {
+              id: 'transparency',
+              label: t('Transparency'),
+              ariaLabel: `${descriptor.panelName} · ${t('Transparency')}`,
+              min: 0,
+              max: 95,
+              step: 5,
+              value: transparency,
+              valueText: `${transparency}%`,
+              params: (value) => ({ opacity: 1 - Number(value) / 100 }),
+            }
+          : null,
+        // DOP-8BIT: RGB (Echtfarben) oder NRG (Falschfarben-Infrarot).
+        segmented: switchable
+          ? {
+              id: 'bands',
+              label: t('Bands'),
+              options: [
+                {
+                  id: 'bands-rgb',
+                  label: 'RGB',
+                  title: t('True colour: red, green, blue'),
+                  active: bands === 'rgb',
+                  params: { bands: 'rgb' },
+                },
+                {
+                  id: 'bands-nrg',
+                  label: 'NRG',
+                  title: t('False-colour infrared: near infrared, red, green (only 4-band DOPs from 2026)'),
+                  active: bands === 'nrg',
+                  params: { bands: 'nrg' },
+                },
+              ],
+            }
+          : null,
         // DSM-Raster: die 6 Klassen der Farbskala (je Befliegung gestreckt).
         legend: heights
           ? [
@@ -793,9 +946,14 @@ export function createSpecialFlightRasterLayer(
               color: `rgb(${heightColor(share).join(',')})`,
               blurb: t('Heights LN02, colours stretched per flight from 2 % to 98 % of its heights; Data-Info shows the height at a point.'),
             }))
-          : [],
+          : diff
+            ? // Dieselbe Legende wie die temporären DSM-DIFF (Geoprocessing).
+              diffLegend()
+            : [],
         info,
-        infoTitle: CREDIT,
+        infoTitle: diff
+          ? `${t('Red: lower than before (loss) · green: higher (deposit) · below ±1 m transparent')} · ${CREDIT}`
+          : CREDIT,
       };
     },
     getStats() {
@@ -851,7 +1009,7 @@ export function createSpecialFlightRasterLayer(
         } catch {
           continue;
         }
-        if (!(await cogCoversPoint(cog, point.east, point.north, fetchImpl)))
+        if (!(await cogCoversPoint(cog, point.east, point.north, fetchImpl, diff ? 'diff' : null)))
           continue;
         const info = assetInfoRows(await infoPending);
         const km = (pixels) => ((pixels * cog.pixelSize) / 1000).toFixed(2);
@@ -873,14 +1031,16 @@ export function createSpecialFlightRasterLayer(
               value: `${km(cog.width)} × ${km(cog.height)} km · ${cog.width} × ${cog.height} px`,
             },
             ...(heights ? await heightRows(cog, point, fetchImpl) : []),
+            ...(diff ? await diffRows(cog, point, fetchImpl) : []),
             ...(ortho
               ? [
                   {
                     label: t('Bands'),
+                    // Gespeicherte Bänder · was die Karte gerade zeigt.
                     value:
                       cog.samples === 4
-                        ? `RGBN (4 × ${cog.bits} Bit) · RGB`
-                        : `RGB (${cog.samples} × ${cog.bits} Bit)`,
+                        ? `RGBN (4 × ${cog.bits} Bit) · ${switchable && bands === 'nrg' ? 'NRG' : 'RGB'}`
+                        : `RGB (${cog.samples} × ${cog.bits} Bit) · RGB`,
                   },
                 ]
               : []),

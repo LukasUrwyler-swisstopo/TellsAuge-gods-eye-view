@@ -10,7 +10,7 @@ export { sharedSpecialFlightIndex } from './flightIndex.js';
 /**
  * Die Ebenen der Spezialbefliegungen in Panel-Reihenfolge: je Auftrag
  * (GLAMOS, Rapid Mapping) DSM-Hillshade, DSM-Raster, DSM-PointCloud und DOP; Rapid Mapping
- * zusätzlich Quick-DOP.
+ * zusätzlich DSM-DIFF und Quick-DOP.
  */
 export function createSpecialFlightLayers(options) {
   return SPECIAL_FLIGHT_LAYERS.map((descriptor) =>

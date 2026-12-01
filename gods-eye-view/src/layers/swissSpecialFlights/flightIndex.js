@@ -17,15 +17,17 @@ import {
  * @module layers/swissSpecialFlights/flightIndex
  */
 
-// v5 (Dezember 2026) neu eingelesen; v4 brachte Gebiet (`area`) und
-// Footprint. Ein v4-Stand gilt bis zum Neueinlesen weiter (sofort nutzbar);
-// v1–v3 werden verworfen.
-const STORAGE_KEY = 'gev:ch-spezialbefliegungen-index:v5';
-const PREVIOUS_KEY = 'gev:ch-spezialbefliegungen-index:v4';
+// v6 (Dezember 2026) bringt die DSM-Differenz (`dsmDiff`, Rapid Mapping);
+// v5 wurde neu eingelesen, v4 brachte Gebiet (`area`) und Footprint. Ein
+// v5-Stand gilt bis zum Neueinlesen weiter (sofort nutzbar); v1–v4 werden
+// verworfen.
+const STORAGE_KEY = 'gev:ch-spezialbefliegungen-index:v6';
+const PREVIOUS_KEY = 'gev:ch-spezialbefliegungen-index:v5';
 const OUTDATED_KEYS = [
   'gev:ch-spezialbefliegungen-index:v1',
   'gev:ch-spezialbefliegungen-index:v2',
   'gev:ch-spezialbefliegungen-index:v3',
+  'gev:ch-spezialbefliegungen-index:v4',
 ];
 const MAX_AGE_MS = 7 * 86_400_000;
 const REQUEST_TIMEOUT_MS = 30_000;

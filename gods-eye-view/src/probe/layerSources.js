@@ -89,7 +89,7 @@ const SWISS_SOURCES = {
     links: [{ label: 'STAC: ch.meteoschweiz.ogd-radar-precip', href: `${STAC_BROWSER}/ch.meteoschweiz.ogd-radar-precip` }],
   },
 };
-for (const id of ['ch-glamos-dsm', 'ch-glamos-dsm-raster', 'ch-glamos-pointcloud', 'ch-glamos-dop', 'ch-rm-dsm', 'ch-rm-dsm-raster', 'ch-rm-pointcloud', 'ch-rm-dop', 'ch-rm-qdop'])
+for (const id of ['ch-glamos-dsm', 'ch-glamos-dsm-raster', 'ch-glamos-pointcloud', 'ch-glamos-dop', 'ch-rm-dsm', 'ch-rm-dsm-raster', 'ch-rm-dsm-diff', 'ch-rm-pointcloud', 'ch-rm-dop', 'ch-rm-qdop'])
   SWISS_SOURCES[id] = {
     text: `Spezialbefliegungen · ${SWISSTOPO_TEXT}`,
     links: [{ label: 'STAC: ch.swisstopo.spezialbefliegungen', href: `${STAC_BROWSER}/ch.swisstopo.spezialbefliegungen?.language=en` }],
