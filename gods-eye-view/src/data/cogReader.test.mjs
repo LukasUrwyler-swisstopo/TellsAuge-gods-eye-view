@@ -206,3 +206,96 @@ test('readCogTile: 16-Bit-NRGB gestreckt, Bandfolge NRGB für RGB und NRG, Maske
   }
   assert.equal(pixel(rgb, 1, 1)[3], 0, 'ausmaskiert');
 });
+
+// Die 4-Band-Mosaike …-rgbn-mosaic.tif stellt swisstopo ab Dezember 2026 von
+// JPEG auf DEFLATE + Predictor 2 um. Mit GDAL erzeugt (GTiff, TILED 16 x 16,
+// INTERLEAVE=PIXEL, EPSG:2056), 32 x 16 px, 4 Bänder RGBN:
+//   R = (7x + y) % 256, G = (13y + 3x) % 256, B = (200 − 5x − 2y) % 256,
+//   N = (250 − 3x + y) % 256; leer ist x + y < 6.
+// a) mit interner Maske (wie die bisherigen Mosaike)
+const RGBN_DEFLATE_MASK = Buffer.from(
+  [
+    'SUkqAAgAAAASAAABAwABAAAAIAAAAAEBAwABAAAAEAAAAAIBAwAEAAAA5gAAAAMBAwABAAAACAAA',
+    'AAYBAwABAAAAAQAAABUBAwABAAAABAAAABwBAwABAAAAAQAAAD0BAwABAAAAAgAAAEIBAwABAAAA',
+    'EAAAAEMBAwABAAAAEAAAAEQBBAACAAAA7gAAAEUBAwACAAAAdQB0AFIBAwADAAAA9gAAAFMBAwAE',
+    'AAAA/AAAAA6DDAADAAAABAEAAIKEDAAGAAAAHAEAAK+HAwAgAAAATAEAALGHAgAYAAAAjAEAAKQB',
+    'AAAIAAgACAAIAFoCAADPAgAAAAAAAAAAAQABAAEAAQCamZmZmZm5P5qZmZmZmbk/AAAAAAAAAAAA',
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAINZDQQAAAACATzJBAAAAAAAAAAABAAEAAAAHAAAE',
+    'AAABAAEAAQQAAAEAAQACBLGHDwAAAAEIsYcIAA8ABggAAAEAjiMADAAAAQAICAQMAAABACkjQ0gx',
+    'OTAzKyAvIExWOTV8Q0gxOTAzK3wADgD+AAQAAQAAAAQAAAAAAQMAAQAAACAAAAABAQMAAQAAABAA',
+    'AAACAQMAAQAAAAEAAAADAQMAAQAAAAgAAAAGAQMAAQAAAAQAAAAVAQMAAQAAAAEAAAAcAQMAAQAA',
+    'AAEAAAA9AQMAAQAAAAEAAABCAQMAAQAAABAAAABDAQMAAQAAABAAAABEAQQAAgAAAFICAABFAQMA',
+    'AgAAABYADABTAQMAAQAAAAEAAAAAAAAAQwMAAFkDAAB4nGNgOPGLnfn3X3IxI++x35ToZ5I68ocS',
+    '/czqh8jWC8IsJgf+UaKf1XHff0r0s/ntYaBEP3v0LkZK9HNk7GCiRD9n6TZmSvRzNW1hoUQ/d/8m',
+    'Vkr088zZwEaJft6V69gp0c+3bQ0HJfr5D6/ipEQ/ANTb+ih4nCswqDjFzvz7L7m40LbsNCX6i7xK',
+    'zlCivzi86Cwl+ktSCs5Ror+0MO88JfrL6nIuUKK/vDvrIiX6K2ZkXKJEf+XStMuU6K/alHKFEv3V',
+    '+5OuUqK/5kzCNUr0196Mu06J/rpnMTco0V//OeomJfoBx+kGN3icY/7P/p//v/x/+//1/7EBAIOP',
+    'Gt14nPv/Hz8AAA4uH+E=',
+  ].join(''),
+  'base64',
+);
+// b) ohne Maske, NoData 0 (dort alle Bänder 0)
+const RGBN_DEFLATE_NODATA = Buffer.from(
+  [
+    'SUkqAAgAAAATAAABAwABAAAAIAAAAAEBAwABAAAAEAAAAAIBAwAEAAAA8gAAAAMBAwABAAAACAAA',
+    'AAYBAwABAAAAAQAAABUBAwABAAAABAAAABwBAwABAAAAAQAAAD0BAwABAAAAAgAAAEIBAwABAAAA',
+    'EAAAAEMBAwABAAAAEAAAAEQBBAACAAAA+gAAAEUBAwACAAAAhQB0AFIBAwADAAAAAgEAAFMBAwAE',
+    'AAAACAEAAA6DDAADAAAAEAEAAIKEDAAGAAAAKAEAAK+HAwAgAAAAWAEAALGHAgAYAAAAmAEAAIGk',
+    'AgACAAAAMAAAAAAAAAAIAAgACAAIALABAAA1AgAAAAAAAAAAAQABAAEAAQCamZmZmZm5P5qZmZmZ',
+    'mbk/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAINZDQQAAAACATzJBAAAAAAAA',
+    'AAABAAEAAAAHAAAEAAABAAEAAQQAAAEAAQACBLGHDwAAAAEIsYcIAA8ABggAAAEAjiMADAAAAQAI',
+    'CAQMAAABACkjQ0gxOTAzKyAvIExWOTV8Q0gxOTAzK3wAeJxjYMAOtIRWvWBn/v2XEMamV0Vm7Rti',
+    '9GLTL6e24QOxetH1Sxhs/kKKXmT9QlbbfpCqF6afx2XnH3L0gjCb3x4GcvWCcfQuRkr0c2TsYKJE',
+    'P2fpNmZK9HM1bWGhRD93/yZWSvTzzNnARol+3pXr2CnRz7dtDQcl+vkPr+KkRD8A2UTQKHicKzCo',
+    'OMXO/PsvubjQtuw0JfqLvErOUKK/OLzoLCX6S1IKzlGiv7Qw7zwl+svqci5Qor+8O+siJforZmRc',
+    'okR/5dK0y5Tor9qUcoUS/dX7k65Sor/mTMI1SvTX3oy7Ton+umcxNyjRX/856iYl+gHH6QY3',
+  ].join(''),
+  'base64',
+);
+
+const rgbn = (x, y) => [
+  (7 * x + y) % 256,
+  (13 * y + 3 * x) % 256,
+  (((200 - 5 * x - 2 * y) % 256) + 256) % 256,
+  (250 - 3 * x + y) % 256,
+];
+
+test('readCogTile: 4-Band-RGBN DEFLATE + Predictor 2 (neue Mosaike), RGB und NRG verlustfrei', async () => {
+  for (const file of [RGBN_DEFLATE_MASK, RGBN_DEFLATE_NODATA]) {
+    const fetchImpl = fetchFrom(file);
+    const cog = await openCog('memory://rgbn-deflate.tif', { fetchImpl });
+    assert.equal(cog.compression, 8);
+    assert.equal(cog.samples, 4);
+    assert.equal(cog.epsg, 2056);
+    assert.equal(cog.levels[0].predictor, 2);
+    for (const tileX of [0, 1]) {
+      const rgb = await readCogTile(cog, 0, tileX, 0, { fetchImpl });
+      const nrg = await readCogTile(cog, 0, tileX, 0, { fetchImpl, bands: 'nrg' });
+      for (let y = 0; y < 16; y += 1) {
+        for (let lx = 0; lx < 16; lx += 1) {
+          const x = tileX * 16 + lx;
+          const alpha = x + y < 6 ? 0 : 255;
+          const [r, g, b, n] = alpha ? rgbn(x, y) : [0, 0, 0, 0];
+          if (!alpha && cog.levels[0].mask) continue; // Werte unter der Maske beliebig
+          assert.deepEqual(pixel(rgb, lx, y), [r, g, b, alpha], `RGB ${x}/${y}`);
+          assert.deepEqual(pixel(nrg, lx, y), [n, r, g, alpha], `NRG ${x}/${y}`);
+        }
+      }
+    }
+  }
+});
+
+test('ohne Maske: NoData in allen Bändern ist leer, ein einzelnes 0-Band nicht', async () => {
+  const fetchImpl = fetchFrom(RGBN_DEFLATE_NODATA);
+  const cog = await openCog('memory://rgbn-nodata.tif', { fetchImpl });
+  assert.equal(cog.noData, 0);
+  assert.equal(cog.levels[0].mask, null);
+  const { values, valid } = await readCogSamples(cog, 0, 0, 0, { fetchImpl });
+  assert.equal(valid[0], 0);
+  assert.equal(valid[6], 1);
+  assert.deepEqual(Array.from(values.subarray(6 * 4, 6 * 4 + 4)), rgbn(6, 0));
+  // Nur ein Band 0 (G bei 29/13) bleibt gültig.
+  assert.equal(rgbn(29, 13)[1], 0);
+  const rgba = await readCogTile(cog, 0, 1, 0, { fetchImpl });
+  assert.deepEqual(pixel(rgba, 13, 13), [...rgbn(29, 13).slice(0, 3), 255]);
+});

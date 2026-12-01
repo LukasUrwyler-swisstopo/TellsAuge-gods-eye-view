@@ -13,7 +13,10 @@
  * Verlustfrei komprimierte 8-Bit-Bilder (DEFLATE/LZW/keine, Predictor 1 oder
  * 2, 1/3/4 Bänder pixelweise verschachtelt) dekodiert `readCogTile` selbst;
  * so liefert swisstopo z.B. das Quick-DOP ram-2025-05-19t12570000 (Upload
- * 30.11.2026, DEFLATE + Predictor 2).
+ * 30.11.2026, DEFLATE + Predictor 2), und so stellt swisstopo ab Dezember
+ * 2026 auch die 4-Band-Mosaike `…-rgbn-mosaic.tif` um (DEFLATE + Predictor 2
+ * statt JPEG): verlustfrei, gut für die Darstellung NRG. Ohne interne Maske
+ * gilt ein Pixel, dessen Bänder alle den NoData-Wert haben, als leer.
  *
  * 16-Bit-Bilder ebenso, gestreckt auf 8 Bit (Streckung je Band vom Aufrufer):
  * die DOP der ADS-Streifen `…-nrgb-16bit.tif` (GLAMOS, 4 × UInt16 NIR-R-G-B,
@@ -510,12 +513,39 @@ async function decodeLosslessSamples(raw, level, little) {
 }
 
 /**
- * Kachel ohne JPEG → RGBA, Alpha 255. 16-Bit-Werte werden je Quellband
- * linear von [low, high] auf 0…255 gestreckt (`stretch`, ohne Angabe der
- * ganze Wertebereich).
+ * Leere Pixel nach NoData (ohne Maske): 1 = gültig, 0 = alle Bänder haben
+ * den NoData-Wert. null, wenn kein NoData gilt.
  */
-async function decodeLosslessTile(raw, level, { bands, order, stretch, little }) {
+function noDataValidity(values, samples, noData) {
+  if (!Number.isFinite(noData)) return null;
+  const pixels = values.length / samples;
+  const valid = new Uint8Array(pixels);
+  for (let p = 0, s = 0; p < pixels; p += 1, s += samples) {
+    let empty = true;
+    for (let band = 0; band < samples && empty; band += 1)
+      empty = values[s + band] === noData;
+    valid[p] = empty ? 0 : 1;
+  }
+  return valid;
+}
+
+/**
+ * Kachel ohne JPEG → RGBA, Alpha 255 (0 bei NoData in allen Bändern, wenn
+ * `noData` gesetzt ist). 16-Bit-Werte werden je Quellband linear von
+ * [low, high] auf 0…255 gestreckt (`stretch`, ohne Angabe der ganze
+ * Wertebereich).
+ */
+async function decodeLosslessTile(raw, level, { bands, order, stretch, little, noData = null }) {
   const values = await decodeLosslessSamples(raw, level, little);
+  const rgba = losslessRgba(values, level, { bands, order, stretch });
+  const valid = noDataValidity(values, level.samples, noData);
+  if (valid)
+    for (let p = 0; p < valid.length; p += 1) if (!valid[p]) rgba[p * 4 + 3] = 0;
+  return rgba;
+}
+
+/** Abtastwerte einer Kachel → RGBA (Bandwahl, Streckung), Alpha 255. */
+function losslessRgba(values, level, { bands, order, stretch }) {
   const pixels = level.tileWidth * level.tileHeight;
   const { samples } = level;
   const [r, g, b] = bandMap(samples, bands, order);
@@ -547,8 +577,9 @@ async function decodeLosslessTile(raw, level, { bands, order, stretch, little })
 /**
  * Die Abtastwerte einer Bildkachel ohne JPEG lesen, z.B. für eine Streckung.
  * @returns {Promise<{values: Uint8Array|Uint16Array, valid: Uint8Array|null}|null>}
- *   `values` pixelweise verschachtelt, `valid` je Pixel 1/0 aus der Maske
- *   (null ohne Maske); null für eine leere (nicht gespeicherte) Kachel.
+ *   `values` pixelweise verschachtelt, `valid` je Pixel 1/0 aus der Maske,
+ *   ohne Maske aus dem NoData-Wert (alle Bänder) bzw. null; null für eine
+ *   leere (nicht gespeicherte) Kachel.
  */
 export async function readCogSamples(cog, levelIndex, tileX, tileY, { fetchImpl = (...a) => globalThis.fetch(...a), signal } = {}) {
   const level = cog.levels[levelIndex];
@@ -562,7 +593,7 @@ export async function readCogSamples(cog, levelIndex, tileX, tileY, { fetchImpl 
     readMaskBits(cog, level, index, fetchImpl, signal),
   ]);
   const values = await decodeLosslessSamples(raw, level, cog.little);
-  let valid = null;
+  let valid = level.mask ? null : noDataValidity(values, level.samples, cog.noData);
   if (maskBits) {
     valid = new Uint8Array(level.tileWidth * level.tileHeight);
     const rowBytes = Math.ceil(level.tileWidth / 8);
@@ -621,7 +652,14 @@ export async function readCogTile(
   ]);
   let rgba;
   if (level.compression !== 7)
-    rgba = await decodeLosslessTile(tile, level, { bands, order, stretch, little: cog.little });
+    rgba = await decodeLosslessTile(tile, level, {
+      bands,
+      order,
+      stretch,
+      little: cog.little,
+      // Ohne Maske: Pixel mit NoData in allen Bändern sind leer.
+      noData: level.mask ? null : cog.noData,
+    });
   else {
     // Abgekürzte JPEG-Ströme: Tabellen (ohne ihr EOI) vor die Kachel (ohne SOI).
     const tables = level.jpegTables;

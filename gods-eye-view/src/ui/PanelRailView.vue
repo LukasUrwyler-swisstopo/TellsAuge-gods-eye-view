@@ -23,10 +23,7 @@ const items = computed(() =>
       const item = PANEL_RAIL_ITEMS[panel.id];
       return {
         id: panel.id,
-        // Die Register der Layer (LayerPanes.vue) tragen das Layer-Symbol.
-        icon:
-          item?.icon ??
-          (panel.id.startsWith('layer-pane-') ? 'layers' : PANEL_RAIL_FALLBACK_ICON),
+        icon: item?.icon ?? PANEL_RAIL_FALLBACK_ICON,
         // Static markup is translated at boot, so a host's title already is.
         label: item ? t(item.label) : panel.title,
       };

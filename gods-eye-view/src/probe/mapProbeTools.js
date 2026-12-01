@@ -18,6 +18,8 @@ import {
   propertyRows,
 } from './layerSources.js';
 import { ln02ToEllipsoidalOffset } from '../data/lv95.js';
+import { describeBasemap, googleTileFacts } from './basemapInfo.js';
+import { findRecord, recordName, recordRows } from './recordRows.js';
 import {
   coordinateSections,
   describePoint,
@@ -35,16 +37,27 @@ import {
  *
  * - Koordinaten: Lage und Höhe des angeklickten Punkts in WGS 84 und, im
  *   Perimeter der Schweiz, in CH1903+ / LV95 mit LN02.
- * - Data-Info: fragt jede eingeschaltete Ebene, die `describeAt(point)`
- *   anbietet, was sie an diesem Punkt zeigt (Quelle, Datenstand, Verweise).
- *   So lässt sich z.B. aus dem Jahresmosaik der Spezialbefliegungen die eine
- *   Befliegung herausgreifen, die unter dem Klick liegt.
+ * - Data-Info: beschreibt alle Objekte unter dem Klick (`describePick` des
+ *   Layers, sonst sein Datensatz aus `getAnalystRecords`, sonst die
+ *   Attribute des Entity), fragt jede eingeschaltete Ebene, die
+ *   `describeAt(point)` anbietet, was sie an diesem Punkt zeigt (Quelle,
+ *   Datenstand, Verweise), und beschreibt die Basemap an der Stelle
+ *   (probe/basemapInfo.js). So lässt sich z.B. aus dem Jahresmosaik der
+ *   Spezialbefliegungen die eine Befliegung herausgreifen, die unter dem
+ *   Klick liegt. Liegen mehrere Objekte oder Assets unter dem Klick, sind
+ *   alle Abschnitte zugeklappt; ein einzelner ist offen, ohne Treffer die
+ *   Basemap.
  * @module probe/mapProbeTools
  */
 
 export const PROBE_TOOLS = Object.freeze(['data-info', 'coordinates']);
 const HEIGHT_SERVICE = 'https://api3.geo.admin.ch/rest/services/height';
 const REFINE_TIMEOUT_MS = 6000;
+/** Höchstzahl Treffer unter dem Klick (drillPick) und beschriebener Objekte. */
+const MAX_PICKS = 16;
+const MAX_OBJECTS = 12;
+/** So viele Datensätze darf ein Layer für die Suche eines Objekts liefern. */
+const RECORD_LIMIT = 1_000_000;
 /**
  * Tiefer liegt nichts, was die Karte zeigt (Totes Meer −430 m). Ein Wert aus
  * dem Tiefenpuffer darunter ist ein Lesefehler, z.B. bei einem Klick
@@ -469,26 +482,50 @@ export function initMapProbeTools({
     return { note: allTexts.join(' · '), links: allLinks };
   }
 
+  /** Datensatz eines Objekts aus `getAnalystRecords` (Layer ohne describePick). */
+  function analystRecord(module, pickId) {
+    if (!pickId || typeof module?.getAnalystRecords !== 'function') return null;
+    try {
+      return findRecord(module.getAnalystRecords(RECORD_LIMIT), pickId);
+    } catch (error) {
+      console.warn('[Probe] getAnalystRecords failed:', error);
+      return null;
+    }
+  }
+
+  /** Name der Datenquelle eines Entity ohne Layer (z.B. importierte Datei). */
+  const dataSourceName = (entity) => {
+    const name = entity?.entityCollection?.owner?.name;
+    return typeof name === 'string' && name.trim() && name !== 'default' ? name.trim() : '';
+  };
+
   /**
-   * Die angeklickten Objekte (bis zu drei, vorderstes zuerst): ihr Layer,
-   * ihre Angaben und Links auf ihre Daten und Quellen.
+   * Die angeklickten Objekte (vorderstes zuerst): ihr Layer, ihre Angaben
+   * und Links auf ihre Daten und Quellen; dazu die Kachel der Google-3D-
+   * Basemap unter dem Klick (für den Abschnitt "Basemap").
+   * @returns {{sections: object[], tile: object|null}}
    */
   function describePicks(screen) {
     const { scene } = viewer;
     let hits = [];
     try {
       if (markers) markers.show = false;
-      hits = scene.drillPick?.(screen, 8) || [];
+      hits = scene.drillPick?.(screen, MAX_PICKS) || [];
     } catch {
       hits = [];
     } finally {
       if (markers) markers.show = true;
     }
+    const host = mapStack?.getImageryHostTileset?.() || null;
     const sections = [];
     const seen = new Set();
+    let tile = null;
     for (const hit of hits) {
-      if (sections.length >= 3) break;
-      if (isSurfacePick(hit)) continue;
+      if (isSurfacePick(hit)) {
+        if (!tile && host && hit?.primitive === host) tile = googleTileFacts(hit);
+        continue;
+      }
+      if (sections.length >= MAX_OBJECTS) continue;
       const entity = hit?.id instanceof Cesium.Entity ? hit.id : null;
       const pickId = resolvePickId(hit);
       if (!pickId && !entity) continue;
@@ -510,14 +547,21 @@ export function initMapProbeTools({
         label: t(label),
         value,
       }));
+      // Ohne eigene Beschreibung und Attribute: der Datensatz des Layers.
+      const record = !detail && !attributes.length ? analystRecord(module, pickId) : null;
       const rows = detail
         ? detail.rows.map(([label, value]) => ({ label: t(label), value: String(value) }))
-        : [
-            ...(entity?.name ? [{ label: t('Name'), value: String(entity.name) }] : []),
-            // Die Kennung nur, wenn das Objekt sonst nichts über sich sagt.
-            ...(attributes.length ? [] : [{ label: 'ID', value: String(entity?.id ?? pickId) }]),
-            ...attributes,
-          ];
+        : record
+          ? recordRows(record).map(([label, value, translated]) => ({
+              label: t(label),
+              value: translated ? t(value) : value,
+            }))
+          : [
+              ...(entity?.name ? [{ label: t('Name'), value: String(entity.name) }] : []),
+              // Die Kennung nur, wenn das Objekt sonst nichts über sich sagt.
+              ...(attributes.length ? [] : [{ label: 'ID', value: String(entity?.id ?? pickId) }]),
+              ...attributes,
+            ];
       const camera = layerId === 'cctv' ? cctvCredit(detail?.sourceKind) : null;
       const sources = sourceParts(layerId, {
         text: camera?.text || (detail?.note ? t(detail.note) : undefined),
@@ -531,16 +575,37 @@ export function initMapProbeTools({
       });
       sections.push({
         rank: -1,
+        kind: 'object',
         layerId,
-        title: layerId ? layerName(layerId) : t('Object'),
+        title: layerId ? layerName(layerId) : dataSourceName(entity) || t('Object'),
         subtitle:
-          detail?.name || entity?.name || properties.place || properties.name || pickId || '',
+          detail?.name ||
+          entity?.name ||
+          properties.place ||
+          properties.name ||
+          recordName(record) ||
+          pickId ||
+          '',
         rows,
         note: sources.note,
         links: sources.links,
       });
     }
-    return sections;
+    return { sections, tile };
+  }
+
+  /**
+   * Reihenfolge und Aufklappen: Objekte und Assets unter dem Klick zuerst,
+   * dann die Basemap, dann die Quellen der übrigen Layer. Offen ist nur ein
+   * einzelner Treffer; mehrere bleiben zugeklappt, damit das Pop-up
+   * übersichtlich bleibt. Ohne Treffer ist die Basemap offen.
+   */
+  function arrange(data, ground = null, sources = []) {
+    const open = data.length === 1 ? data[0] : data.length ? null : ground;
+    return [...data, ...(ground ? [ground] : []), ...sources].map((section) => ({
+      ...section,
+      collapsed: section !== open,
+    }));
   }
 
   async function probeData(position, anchor, token, screen) {
@@ -562,11 +627,31 @@ export function initMapProbeTools({
       title: t('Data info'),
       subtitle: positionLine(point),
       anchor,
+      collapsible: true,
     };
     // Angeklickte Objekte sofort (sie hängen an der aktuellen Darstellung).
-    const picked = screen ? describePicks(screen) : [];
-    popup = { ...base, busy: true, sections: picked };
+    const { sections: picked, tile } = screen
+      ? describePicks(screen)
+      : { sections: [], tile: null };
+    popup = { ...base, busy: true, sections: arrange(picked) };
     present();
+    // Die Basemap an der Stelle (mit Abfragen bei Esri bzw. swisstopo).
+    const basemap = basemapSource();
+    const ground = describeBasemap({
+      basemap,
+      point: query,
+      tile,
+      fetchImpl,
+      heightAt: (east, north) => terrainService(east, north),
+    }).catch((error) => {
+      console.warn('[Probe] basemap info failed:', error);
+      return {
+        kind: 'basemap',
+        title: `${t('Basemap')} · ${basemap.label}`,
+        rows: [],
+        note: basemap.source,
+      };
+    });
 
     const pending = [];
     for (const [id, entry] of dataManager.layers) {
@@ -576,20 +661,26 @@ export function initMapProbeTools({
       pending.push(
         Promise.resolve()
           .then(() => module.describeAt(query))
-          .then((found) => (found || []).map((section) => ({ layerId: id, ...section })))
+          .then((found) =>
+            (found || []).map((section) => ({ kind: 'asset', layerId: id, ...section })),
+          )
           .catch((error) => {
             console.warn(`[Data:${id}] describeAt failed:`, error);
             return [];
           }),
       );
     }
-    const located = (await Promise.all(pending)).flat().filter(Boolean);
+    const [located, groundSection] = await Promise.all([
+      Promise.all(pending).then((lists) => lists.flat().filter(Boolean)),
+      ground,
+    ]);
     if (token !== generation || destroyed) return;
-    const sections = [...picked, ...located].sort(
+    const data = [...picked, ...located].sort(
       (left, right) => (left.rank ?? 5) - (right.rank ?? 5),
     );
     // Die Quellen aller übrigen eingeschalteten Layer.
-    const covered = new Set(sections.map((section) => section.layerId));
+    const sources = [];
+    const covered = new Set(data.map((section) => section.layerId));
     const enabledIds = [...dataManager.layers.keys()].filter(
       (id) =>
         dataManager.isEnabled(id) &&
@@ -610,8 +701,9 @@ export function initMapProbeTools({
         id,
         own ? { text: own.text, links: own.links, ownOnly: true } : null,
       );
-      sections.push({
+      sources.push({
         rank: 6,
+        kind: 'source',
         layerId: id,
         title: `${t('Source')} · ${layerName(id)}`,
         subtitle: module?.source || '',
@@ -620,22 +712,19 @@ export function initMapProbeTools({
         links,
       });
     }
-    if (!sections.length)
-      sections.push({
-        title: t('No data here'),
-        rows: [],
-        note: t(
-          'None of the layers that are switched on has data at this point. Switch a layer on and click on what it shows.',
-        ),
-      });
-    const basemap = basemapSource();
-    sections.push({
-      title: t('Basemap'),
-      subtitle: basemap.label,
-      rows: [],
-      note: basemap.source,
-    });
-    popup = { ...base, busy: false, sections };
+    // Kein Objekt und kein Asset unter dem Klick: die Basemap ist die Antwort.
+    const basemapSection = data.length
+      ? groundSection
+      : {
+          ...groundSection,
+          note: [
+            t('No layer that is switched on has data at this point: the click hit the basemap.'),
+            groundSection.note,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        };
+    popup = { ...base, busy: false, sections: arrange(data, basemapSection, sources) };
     present();
   }
 

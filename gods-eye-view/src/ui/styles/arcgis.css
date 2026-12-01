@@ -1039,11 +1039,6 @@
       [data-rail-item='cctv-panel'] .ui-rail__label {
         text-transform: uppercase;
       }
-      /* Layer-Register heissen wie ihr Layer (SWISSIMAGE, swissALTI3D …). */
-      [data-rail-item^='layer-pane-'] .ui-rail__label,
-      [data-rail-item^='layer-pane-'] .ui-rail__label::first-letter {
-        text-transform: none;
-      }
     }
     /* Viele Register: die Reiter behalten ihre Breite, die Zeile scrollt
        seitwärts (Mausrad, ui/rightPaneSync.js). */
@@ -1062,24 +1057,10 @@
       .ui-rail__item {
       max-width: 170px;
     }
-    /* Inhalte von Layer-Kontext und Layer-Registern mit Innenabstand (die
-       allgemeine Pane-Regel oben setzt direkte Kinder auf 0). */
-    #layer-context,
-    #right-context-rail [data-panel-id].layer-pane .layer-pane-body {
+    /* Inhalt des Layer-Kontexts mit Innenabstand (die allgemeine Pane-Regel
+       oben setzt direkte Kinder auf 0). */
+    #layer-context {
       padding-inline: 10px !important;
-    }
-    /* Ohne die Einrückung der Contents-Zeilen (45 px). */
-    .layer-pane .layer-pane-controls,
-    .layer-pane .data-row-list {
-      margin: 0 !important;
-      padding: 0 !important;
-    }
-    .layer-pane .layer-pane-controls .data-toggle-slider {
-      flex: 1 1 100%;
-    }
-    .layer-pane > * > .panel-header > .panel-title,
-    .layer-pane > * > .panel-header > .panel-title::first-letter {
-      text-transform: none !important;
     }
 
     /* Keine Pane offen: nur ein schmaler Streifen mit vertikalen Reitern. */
@@ -1949,7 +1930,7 @@
       flex-wrap: wrap;
       gap: 4px;
     }
-    #layer-context :is(.layer-context-tool, .layer-context-settings, .layer-context-bar-button) {
+    #layer-context :is(.layer-context-tool, .layer-context-bar-button) {
       display: inline-flex;
       align-items: center;
       gap: 4px;
@@ -1967,7 +1948,7 @@
       background: transparent;
       color: var(--agp-text-dim);
     }
-    #layer-context :is(.layer-context-tool, .layer-context-settings, .layer-context-bar-button):hover {
+    #layer-context :is(.layer-context-tool, .layer-context-bar-button):hover {
       background: var(--agp-hover);
       color: var(--agp-text);
     }
@@ -1975,15 +1956,11 @@
       background: var(--agp-blue-fill);
       border-color: var(--agp-blue);
     }
-    #layer-context :is(.layer-context-tool, .layer-context-settings, .layer-context-bar-button) .material-symbols-outlined {
+    #layer-context :is(.layer-context-tool, .layer-context-bar-button) .material-symbols-outlined {
       font-size: 15px;
     }
-    #layer-context :is(.layer-context-tool, .layer-context-settings) .material-symbols-outlined {
+    #layer-context .layer-context-tool .material-symbols-outlined {
       color: var(--agp-blue);
-    }
-    #layer-context .layer-context-settings {
-      align-self: flex-start;
-      margin-top: 4px;
     }
     #context-live > :not(summary) {
       margin-inline: 8px;

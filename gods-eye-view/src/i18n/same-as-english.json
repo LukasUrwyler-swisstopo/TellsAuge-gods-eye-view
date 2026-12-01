@@ -266,7 +266,11 @@
     "compass|SW",
     "compass|W",
     "compass|NW",
-    "Standard"
+    "Standard",
+    "Mission",
+    "Sensor",
+    "Band",
+    "Zone"
   ],
   "es": [
     "1 min/s",

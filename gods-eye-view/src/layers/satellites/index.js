@@ -11,6 +11,7 @@ import { createLifecycle } from './lifecycle.js';
 import { createIngestion } from './ingestion.js';
 import { createRecords } from './records.js';
 import { createState } from './state.js';
+import { describeSatellite } from './describe.js';
 
 /** Construct one layer with its own scene state and supplied application services. */
 export function createSatellitesLayer({ services, source }) {
@@ -38,6 +39,9 @@ export function createSatellitesLayer({ services, source }) {
     parts.lifecycle.methods,
     parts.ingestion.methods,
     {
+      // Data-Info: Kennung, Klasse, Lage jetzt und Bahn aus dem TLE.
+      describePick: (pickedId) =>
+        describeSatellite(state, parts.orbits.propagatePosition, pickedId),
       satelliteVisualsVisible: parts.controls.satelliteVisualsVisible,
       satelliteCatalogModeChanged: parts.controls.satelliteCatalogModeChanged,
       createIssOverlayEntry: parts.labels.createIssOverlayEntry,

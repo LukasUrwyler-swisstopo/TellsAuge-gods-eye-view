@@ -14,7 +14,6 @@ import MissionDetail from './panels/MissionDetail.vue';
 import MissionRoster from './panels/MissionRoster.vue';
 import RadioPanel from './panels/RadioPanel.vue';
 import LayerContextSection from './panels/LayerContextSection.vue';
-import LayerPanes from './panels/LayerPanes.vue';
 import UiButton from '../kit/UiButton.vue';
 import { cockpitEntryFace } from '../cockpitPresentation.js';
 import { useArcgisTheme } from '../arcgisTheme.js';
@@ -104,8 +103,6 @@ const showRadio = computed(() => !arcgis.value || live.value.radio);
         <RadioPanel :hidden="!showRadio" />
         </div>
     </RailPanel>
-    <!-- Layout ArcGIS Pro: ein Register je eingeschaltetem Layer. -->
-    <LayerPanes />
     <BhoteKoshiPanel />
   </aside>
 

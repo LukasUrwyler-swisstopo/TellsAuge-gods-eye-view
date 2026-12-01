@@ -11,7 +11,6 @@ import { applicationPinia } from './vueRuntime.js';
  * - CCTV und Strassenebene erscheinen nur mit ihrem Layer
  *   ({@link LAYER_BOUND_PANELS}); Wetter und Recent Imagery tun das schon
  *   von sich aus.
- * - Je eingeschaltetem Layer ein Register (LayerPanes.vue).
  * - Verschwindet das offene Register, geht "Anzeige" auf.
  * - Die Registerleiste scrollt mit dem Mausrad, wenn sie überläuft.
  * In den anderen Layouts bleibt alles wie bisher.

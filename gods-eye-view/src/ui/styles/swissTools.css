@@ -86,8 +86,7 @@
   color: var(--text-dim, #8f8f8f);
 }
 .layer-context-meta,
-.layer-context-source,
-.layer-pane-meta {
+.layer-context-source {
   margin: 2px 0;
   font-size: 11px;
   line-height: 1.4;
@@ -114,35 +113,10 @@
   border-radius: 2px;
   vertical-align: -1px;
 }
-.layer-context-empty,
-.layer-pane-empty {
+.layer-context-empty {
   margin: 8px 0 0;
   font-size: 11px;
   color: var(--text-dim, #8f8f8f);
-}
-
-/* ── Ein Register je Layer (LayerPanes.vue) ── */
-.layer-pane-body {
-  padding: 6px 10px 12px;
-}
-.layer-pane-visible {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0 6px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.layer-pane-heading {
-  margin: 12px 0 6px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.layer-pane-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
 }
 
 /* ── Karte erstellen (MapLayoutDialog.vue, MapLayoutDocument.vue) ──

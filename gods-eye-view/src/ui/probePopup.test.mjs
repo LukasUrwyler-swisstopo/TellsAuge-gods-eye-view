@@ -82,3 +82,61 @@ test('ohne Aktion (ein einzelnes Asset) kein Knopf', async (t) => {
   assert.equal(document.querySelectorAll('.probe-action').length, 0);
   assert.equal(document.querySelector('.probe-item').textContent, 'kry-2022-09-12');
 });
+
+test('Data-Info: mehrere Treffer zugeklappt, einzeln aufklappbar; ein neuer Klick setzt zurück', async (t) => {
+  const store = fixture(t);
+  // Ein Klick = ein Anker; nachkommende Ergebnisse tragen denselben.
+  const anchors = { 100: { x: 100, y: 100 }, 300: { x: 300, y: 100 } };
+  const popup = (x, sections) => ({
+    active: 'data-info',
+    popup: { tool: 'data-info', title: 'Data info', anchor: anchors[x], collapsible: true, sections },
+  });
+  store.publishProbe(
+    popup(100, [
+      { ...section('kry-2022-09-12', true), kind: 'asset', collapsed: true },
+      { ...section('kry-2022-07-17', false), kind: 'asset', collapsed: true },
+      { kind: 'object', layerId: 'satellites', title: 'Satellites', subtitle: 'ISS (ZARYA)', rows: [{ label: 'NORAD ID', value: '25544' }], collapsed: true },
+      { kind: 'basemap', title: 'Basemap · Google 3D', subtitle: 'Google, Airbus', rows: [], note: 'Google Photorealistic 3D Tiles', collapsed: true },
+    ]),
+  );
+  await nextTick();
+  const sections = () => [...document.querySelectorAll('.probe-section')];
+  const open = () => sections().map((element) => element.classList.contains('is-open'));
+  assert.deepEqual(open(), [false, false, false, false]);
+  // Zugeklappt: Titel und Kennung in der Kopfzeile, der Inhalt verborgen.
+  const toggles = [...document.querySelectorAll('.probe-section-toggle')];
+  assert.equal(toggles.length, 4);
+  assert.equal(toggles[2].getAttribute('aria-expanded'), 'false');
+  assert.equal(sections()[2].querySelector('.probe-section-peek').textContent, 'ISS (ZARYA)');
+  assert.equal(sections()[2].querySelector('.probe-section-body').style.display, 'none');
+  // Das Asset im Vordergrund ist auch zugeklappt erkennbar.
+  assert.ok(sections()[0].querySelector('.probe-section-front'));
+  assert.equal(sections()[1].querySelector('.probe-section-front'), null);
+
+  toggles[2].click();
+  await nextTick();
+  assert.deepEqual(open(), [false, false, true, false]);
+  assert.equal(sections()[2].querySelector('.probe-section-body').style.display, '');
+  assert.equal(sections()[2].querySelector('.probe-section-peek'), null);
+
+  // Nachkommende Ergebnisse (gleicher Klick) behalten die Wahl.
+  store.publishProbe(popup(100, [...store.probe.popup.sections]));
+  await nextTick();
+  assert.deepEqual(open(), [false, false, true, false]);
+
+  const [expand, collapse] = document.querySelectorAll('.probe-bar-button');
+  expand.click();
+  await nextTick();
+  assert.deepEqual(open(), [true, true, true, true]);
+  collapse.click();
+  await nextTick();
+  assert.deepEqual(open(), [false, false, false, false]);
+
+  // Neuer Klick: wieder die Vorgabe des Modells (hier die Basemap offen).
+  store.publishProbe(
+    popup(300, [{ kind: 'basemap', title: 'Basemap · Google 3D', rows: [{ label: 'Data type', value: '3D mesh' }], collapsed: false }]),
+  );
+  await nextTick();
+  assert.deepEqual(open(), [true]);
+  assert.equal(document.querySelectorAll('.probe-bar-button').length, 0);
+});

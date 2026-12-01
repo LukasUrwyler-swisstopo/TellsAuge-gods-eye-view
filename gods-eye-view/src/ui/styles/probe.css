@@ -220,6 +220,98 @@ body.gev-probing #cesiumContainer canvas {
   grid-template-columns: minmax(120px, 0.7fr) minmax(0, 1.6fr);
 }
 
+/* Data-Info: aufklappbare Abschnitte. Zugeklappt nur die Kopfzeile mit Titel
+   und Kennung (Item, Name), damit viele Treffer übersichtlich bleiben. */
+.probe-popup-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 6px 0 2px;
+}
+.probe-bar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--glass-border, rgba(123, 189, 211, 0.3));
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary, #9fb6c2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.probe-bar-button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+}
+.probe-bar-button .material-symbols-outlined {
+  font-size: 14px;
+}
+.probe-section--collapsible {
+  padding: 4px 0;
+}
+.probe-section--collapsible h4 {
+  margin: 0;
+}
+.probe-section--collapsible.is-open .probe-section-body {
+  padding: 2px 0 6px 24px;
+}
+.probe-section-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.probe-section-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.probe-section-chevron {
+  flex: none;
+  font-size: 18px;
+  color: var(--text-secondary, #9fb6c2);
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+.probe-section.is-open .probe-section-chevron {
+  transform: none;
+}
+.probe-section-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.probe-section-peek {
+  overflow: hidden;
+  color: var(--accent, #00d4ff);
+  font-weight: 400;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.probe-section-front {
+  flex: none;
+  font-size: 16px;
+  color: var(--accent, #00d4ff);
+}
+@media (prefers-reduced-motion: reduce) {
+  .probe-section-chevron {
+    transition: none;
+  }
+}
+
 /* Knopf eines Abschnitts ("Asset in den Vordergrund"); aktiv beim obersten
    Asset, die übrigen holen ihres nach vorne. */
 .probe-action {

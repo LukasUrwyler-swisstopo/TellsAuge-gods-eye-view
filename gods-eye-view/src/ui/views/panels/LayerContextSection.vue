@@ -136,11 +136,6 @@ const sectionIds = computed(() => [...(basemap.value ? ['basemap'] : []), ...lay
 function setAll(open) {
   storeChoices({ ...choices.value, ...Object.fromEntries(sectionIds.value.map((id) => [id, open])) });
 }
-
-/** Das Register des Layers (Einstellungen) rechts öffnen. */
-function openLayerPane(id) {
-  globalThis.document?.querySelector(`.ui-rail [data-rail-item="layer-pane-${CSS.escape(id)}"]`)?.click();
-}
 </script>
 
 <template>
@@ -231,9 +226,6 @@ function openLayerPane(id) {
           <li v-for="link in layer.links" :key="link.href"><a :href="link.href" target="_blank" rel="noopener noreferrer">{{ link.label }}</a></li>
         </ul>
 
-        <button type="button" class="layer-context-settings" @click="openLayerPane(layer.id)">
-          <span class="material-symbols-outlined" aria-hidden="true">tune</span>{{ t('Open the layer settings') }}
-        </button>
       </div>
     </details>
     <p v-if="!layers.length" class="layer-context-empty">{{ t('No layer is switched on. Only the basemap is shown.') }}</p>
