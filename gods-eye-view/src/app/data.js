@@ -6,7 +6,7 @@ import { createBasemapControl } from '../maps/basemapControl.js';
 import { createZoomDarkCanvas } from './basemapAutomation.js';
 /** Register the application layer catalog before allowing state restoration. */
 export function createApplicationData({
-  scene: { viewer, tileset, mapStackController },
+  scene: { viewer, tileset, lateTileset = null, mapStackController },
   controls: { styleManager },
   catalog,
   allowQaRegistration,
@@ -41,6 +41,8 @@ export function createApplicationData({
       })
     : null;
   defer(() => basemap?.destroy());
+  // Google 3D aus dem Hintergrund (Start auf swisstopo 3D): Dark Canvas auch dort.
+  void lateTileset?.then((late) => late && basemap?.attachTileset(late));
   // Dark Canvas nur über "Zoom to Asset" im STAC-Register, nicht über das
   // Contents Pane (basemapAutomation.js).
   const zoomDarkCanvas = createZoomDarkCanvas({ dataManager, basemap });

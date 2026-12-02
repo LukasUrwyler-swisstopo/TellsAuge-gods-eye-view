@@ -278,10 +278,6 @@ export function createApplicationTools({
     toast: showToast,
   });
   defer(() => onlineImport?.destroy());
-  // Startansicht geladen: erst dann gilt die gewählte Detailstufe, bis dahin
-  // lädt Google 3D mit "Normal" (settings/settingsController.js).
-  let startViewLoaded = () => {};
-  const startViewReady = new Promise((resolve) => (startViewLoaded = resolve));
   // Register "Einstellungen": Karte, Koordinaten, Daten (settings/).
   const appSettings = initAppSettings({
     viewer,
@@ -289,7 +285,6 @@ export function createApplicationTools({
     connect: connectDisplay,
     subscribeMapSource: (listener) => mapStackController?.subscribe?.(listener),
     toast: showToast,
-    startupReady: startViewReady,
   });
   defer(() => appSettings?.destroy());
   // DATA ▸ Recent Imagery: the box tool claims the pointer like Draw and the
@@ -331,9 +326,14 @@ export function createApplicationTools({
   }
   if (startChrome) {
     // Ladeanzeige (Tell-ASCII-Art) bis das Intro durch und die Startansicht
-    // geladen ist: Google 3D am Bundeshaus, ohne grobes Zwischenmodell.
-    // Die Zahl der ladenden Kacheln steht in der Zeile darunter
-    // (app/loaderTileCount.js).
+    // geladen ist – mit der gewählten Detailstufe und Auflösung, ohne grobes
+    // Zwischenmodell. Gewartet wird auf die gezeigte Quelle: Google 3D oder,
+    // wie am Aletschgletscher, den Globus von swisstopo 3D. Die Zahl der
+    // ladenden Kacheln steht in der Zeile darunter (app/loaderTileCount.js).
+    // Erst wenn sie ganz ausgeblendet ist, erscheint die Esri-Grundebene unter
+    // SWISSIMAGE (app/startupBaseImagery.js): mitten im Ausblenden lud und
+    // zeichnete der Globus sonst alle Esri-Kacheln auf einmal (gemessen in
+    // Swiftshader: über 30 s blockiert).
     const loaderStatus = loadingScreen?.querySelector?.('.loader-status');
     defer(
       startChrome({
@@ -344,11 +344,36 @@ export function createApplicationTools({
         intro: loaderIntroFinished(),
         waitForView: () => {
           if (loaderStatus) loaderStatus.textContent = t('Loading the display data …');
-          return waitForStartView({ viewer, tileset, signal }).finally(startViewLoaded);
+          const shown = mapStackController
+            ? mapStackController.getImageryHostTileset()
+            : tileset;
+          return waitForStartView({ viewer, tileset: shown, signal });
+        },
+        onHidden: () => {
+          if (!scene.releaseBaseImagery?.()) return;
+          // Im Ruhemodus rendert Cesium nur auf Anforderung: weiter rendern,
+          // bis Esri für den Blick geladen ist (höchstens eine Minute).
+          void waitForStartView({
+            viewer,
+            signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+          });
         },
       }),
     );
-  } else startViewLoaded();
+  } else scene.releaseBaseImagery?.();
+  // Google 3D aus dem Hintergrund (Start auf swisstopo 3D, app/scene.js):
+  // dieselben Anschlüsse wie ein Google 3D beim Start.
+  void scene.lateTileset?.then((late) => {
+    if (!late || signal.aborted) return;
+    try {
+      // Wie initAnnotations: Markierungen können auf Google 3D aufsetzen.
+      late.enableCollision = true;
+    } catch {
+      /* older tileset */
+    }
+    recentImagery?.attachTileset(late);
+    if (window.__godsEyeView?.viewer === viewer) window.__godsEyeView.tileset = late;
+  });
   // Idle render governor: flips the scene into requestRenderMode whenever
   // nothing animates per frame. Installed AFTER every module above has had
   // its chance to register pre-install holds. (perf wave 2)

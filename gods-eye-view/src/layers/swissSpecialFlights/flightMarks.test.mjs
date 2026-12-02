@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LOAD_LEVEL, createFlightMarks, drawHourglass, estimateLevel, hourglassState, markKind } from './flightMarks.js';
+import {
+  LOAD_LEVEL,
+  createFlightMarks,
+  drawHourglass,
+  estimateLevel,
+  hourglassState,
+  markKind,
+  nearestInBbox,
+} from './flightMarks.js';
 
 test('Sanduhr: Sand rinnt von oben nach unten, dann dreht sie, das Leuchten pulsiert', () => {
   const start = hourglassState(0);
@@ -35,13 +43,24 @@ test('Sanduhr zeichnen: Glas, Sand und Leuchten ohne Fehler', () => {
   assert.match(ctx.shadowColor, /^rgba\(0, 170, 255/);
 });
 
-test('Kachelstufe aus der Bildschirmgrösse: näher heisst feiner', () => {
-  const bbox = [7.8, 46.0, 7.9, 46.1]; // ~7.7 × 11 km
-  const far = estimateLevel(bbox, 20);
-  const near = estimateLevel(bbox, 2000);
+test('Kachelstufe aus der Distanz zur nächsten Stelle: näher heisst feiner', () => {
+  // Kamera 60° Bildwinkel vertikal, 1000 px hoch.
+  const sse = 2 * Math.tan(Math.PI / 6);
+  const far = estimateLevel(300_000, 46, sse, 1000);
+  const near = estimateLevel(3_000, 46, sse, 1000);
   assert.ok(near > far + 6, `${far} → ${near}`);
   assert.ok(far < LOAD_LEVEL && near > LOAD_LEVEL);
-  assert.equal(estimateLevel(bbox, 0), 0);
+  assert.ok(Number.isFinite(estimateLevel(0, 46, sse, 1000)), 'Kamera auf der Befliegung');
+  assert.equal(estimateLevel(3_000, 46, sse, 0), 0);
+});
+
+test('nächste Stelle der Befliegung: innerhalb die Kamera selbst, ausserhalb der Rand', () => {
+  const bbox = [7.8, 46.0, 7.9, 46.1];
+  // Schräglage über dem Asset (Blick nach NO): die Kamera steht in der bbox,
+  // die SW-Ecke liegt hinter ihr – massgebend ist die Stelle unter ihr.
+  assert.deepEqual(nearestInBbox(bbox, 7.85, 46.05), [7.85, 46.05]);
+  assert.deepEqual(nearestInBbox(bbox, 7.5, 46.05), [7.8, 46.05]);
+  assert.deepEqual(nearestInBbox(bbox, 8.2, 46.3), [7.9, 46.1]);
 });
 
 test('Raster: Sanduhr sofort für jedes noch nie gezeigte Asset, nie mehr nach dem ersten Anzeigen', () => {

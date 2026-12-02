@@ -55,6 +55,18 @@ export function pointInAlps(lon, lat, polygon = ALPS_PERIMETER) {
 export const ALPS_MAX_CAMERA_HEIGHT = 80_000;
 
 /**
+ * Ob eine Kamerapose (Grad, `alt` ellipsoidisch in m, wie im Share-Link)
+ * über den Alpen steht und tief genug für die Alpen-Regel ist. Für die Wahl
+ * der Basemap beim Laden, bevor der Viewer ein Bild hat (`alpsInView`
+ * braucht eines).
+ * @param {{lon: number, lat: number, alt: number}|null} pose
+ */
+export function poseInAlps(pose, { maxHeight = ALPS_MAX_CAMERA_HEIGHT } = {}) {
+  if (!pose || ![pose.lon, pose.lat, pose.alt].every(Number.isFinite)) return false;
+  return pose.alt <= maxHeight && pointInAlps(pose.lon, pose.lat);
+}
+
+/**
  * Ob ein Teil der Alpen im Bild ist: ein Raster von Bildpunkten wird auf das
  * Ellipsoid projiziert (Himmel zählt nicht) und gegen den Perimeter geprüft.
  * @param {object} viewer Cesium-Viewer.

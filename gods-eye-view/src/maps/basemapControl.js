@@ -13,7 +13,8 @@ import { alpsInView } from './alpsZone.js';
  *
  * Zwei Dinge über der Kartensteuerung (`MapSourceController`):
  *
- * 1. Vorgabe ist immer Google 3D, auch beim Start in der Schweiz.
+ * 1. Vorgabe ist Google 3D, ausser die Alpen sind im Bild (so die
+ *    Startansicht am Aletschgletscher): dann swisstopo 3D (`selectDefault`).
  *    "swisstopo 3D" – Globus mit dem Gelände von swisstopo und SWISSIMAGE als
  *    Orthofoto – ist nur wählbar, solange die Kamera über der Schweiz ist und
  *    die Schweiz das Bild füllt (`inSwissAutoZone`). Verlässt die Kamera die
@@ -234,9 +235,8 @@ export function createBasemapControl({
     }
   }
 
-  /** Kamera auswerten: swisstopo 3D gilt nur, solange die Schweiz im Bild ist. */
-  function evaluate() {
-    if (destroyed || switching) return;
+  /** Ist die Kamera in der Schweizer Zone (`inside` nachführen)? */
+  function locate() {
     const position = viewer?.camera?.positionCartographic;
     if (position)
       inside = zone(
@@ -245,6 +245,13 @@ export function createBasemapControl({
         position.height,
         inside,
       );
+    return inside;
+  }
+
+  /** Kamera auswerten: swisstopo 3D gilt nur, solange die Schweiz im Bild ist. */
+  function evaluate() {
+    if (destroyed || switching) return;
+    locate();
     const active = activeId();
     // Alpen kommen ins Bild bzw. verschwinden: swisstopo 3D bzw. zurück.
     const seen = inside && seesAlps();
@@ -412,8 +419,10 @@ export function createBasemapControl({
       return true;
     },
     /**
-     * Die Vorgabe-Basemap Google 3D, auch in der Schweiz (Ansicht "Tell’s
-     * Auge"); ohne Google 3D die erste verfügbare Globus-Karte.
+     * Die Vorgabe-Basemap der Ansicht "Tell’s Auge": sind Alpen im Bild (die
+     * Startansicht am Aletschgletscher), sofort swisstopo 3D – so, wie es
+     * die Alpen-Regel wählt und beim Verlassen der Alpen wieder abgibt;
+     * sonst Google 3D, ohne Google 3D die erste verfügbare Globus-Karte.
      * @returns {Promise<boolean>} Ob die Vorgabe danach gilt.
      */
     async selectDefault() {
@@ -425,7 +434,17 @@ export function createBasemapControl({
       alpsVisible = false;
       alpsCandidate = null;
       alpsStreak = 0;
-      const id = fallbackId();
+      let id = fallbackId();
+      if (locate() && controller.isStackAvailable(SWISS_STACK_ID) && seesAlps()) {
+        // Gleich als bestätigt, nicht erst nach `alpsStablePolls` Messungen.
+        swissPreferred = true;
+        alpsAuto = true;
+        alpsVisible = true;
+        alpsCandidate = true;
+        alpsStreak = alpsStablePolls;
+        if (activeId() !== SWISS_STACK_ID) previousId = activeId();
+        id = SWISS_STACK_ID;
+      }
       if (!id) {
         notify();
         return false;
@@ -478,6 +497,16 @@ export function createBasemapControl({
       const id = fallbackId();
       if (switching) returnPending = true;
       else if (activeId() === SWISS_STACK_ID && id) void switchTo(id);
+      notify();
+    },
+    /**
+     * Google 3D wurde nachgereicht (Start auf swisstopo 3D, app/scene.js):
+     * Dark Canvas gilt ab jetzt auch dort.
+     */
+    attachTileset(next) {
+      if (destroyed || !next || next === tileset) return;
+      tileset = next;
+      applyCanvas();
       notify();
     },
     /** Dark Canvas von Hand: geht danach auch nur von Hand wieder aus. */

@@ -58,24 +58,6 @@ export const QUALITY_LEVELS = Object.freeze({
 });
 
 /**
- * Detailstufe beim Start, bis die Startansicht geladen ist: höchstens
- * "Normal", danach die gewählte. "Hoch" braucht für den flachen Blick der
- * Startansicht (Bundeshaus, Pitch −18°) gut doppelt so viele Google-3D-
- * Kacheln (gemessen 2026-12-01, 1680×1000 px: 2356 statt 982 Kacheln, ~1 GB
- * statt ~0.44 GB Texturen und Geometrie, 83 statt 31 s); die Verfeinerung
- * folgt nach dem Ausblenden der Ladeanzeige im Hintergrund.
- */
-export const STARTUP_QUALITY_CAP = 'normal';
-
-/** Die Detailstufe während des Starts für die gewählte `quality`. */
-export function startupQuality(quality) {
-  const order = SETTING_CHOICES.quality;
-  const cap = order.indexOf(STARTUP_QUALITY_CAP);
-  const index = order.indexOf(quality);
-  return index < 0 ? STARTUP_QUALITY_CAP : order[Math.min(index, cap)];
-}
-
-/**
  * Renderauflösung: 'fast' 75 % der Bildschirmpunkte, 'standard' wie der
  * Browser empfiehlt, 'sharp' volle Geräteauflösung (HiDPI).
  */

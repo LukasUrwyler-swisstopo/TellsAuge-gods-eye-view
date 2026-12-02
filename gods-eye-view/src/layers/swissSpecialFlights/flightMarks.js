@@ -11,7 +11,12 @@ import * as Cesium from 'cesium';
  *   sichtbar, kommt die Sanduhr nicht wieder – auch nicht, wenn beim Zoomen
  *   eine andere Pyramidenstufe lädt.
  * - ein leuchtender Punkt je Befliegung in der Farbe des Auftrags in der
- *   Übersicht (so weit weg, dass nichts lädt).
+ *   Übersicht (so weit weg, dass nichts lädt). Ob das so ist, folgt aus der
+ *   Distanz der Kamera zum nächsten Punkt der Befliegung (`estimateLevel`),
+ *   wie Cesium die Kachelstufe wählt. Früher aus der Bildschirmlänge der
+ *   Diagonale SW–NO: in Schräglage lag eine Ecke hinter der Kamera oder die
+ *   Diagonale war in Blickrichtung verkürzt, und der Punkt blieb über dem
+ *   geladenen Asset stehen.
  * Früher war der Übersichtspunkt in die groben Kacheln (unter Stufe 10)
  * gemalt; beim Hineinzoomen zeigte Cesium diese Kachel bis zum Laden der
  * feinen vergrössert – als verschwommenes blaues Quadrat.
@@ -125,17 +130,26 @@ function drawDot(ctx, x, y, color) {
   ctx.restore();
 }
 
+/** Der Punkt der bbox [West, Süd, Ost, Nord] (Grad), der `lon`/`lat` am nächsten liegt. */
+export function nearestInBbox([west, south, east, north], lon, lat) {
+  return [Math.min(east, Math.max(west, lon)), Math.min(north, Math.max(south, lat))];
+}
+
 /**
- * Geschätzte Kachelstufe, in der Cesium eine Befliegung lädt: aus ihrer
- * Grösse am Bildschirm (`span` px über die Diagonale) und am Boden.
- * @param {number[]} bbox [West, Süd, Ost, Nord] (Grad)
+ * Geschätzte Kachelstufe, in der Cesium eine Befliegung an ihrer nächsten
+ * Stelle lädt: aus der Distanz der Kamera dorthin (`distance`, m), wie
+ * Cesium den Bildschirmfehler bestimmt (Grösse eines Bildpunkts in dieser
+ * Distanz = distance · sseDenominator / Bildhöhe). Hängt nicht davon ab, wie
+ * schräg der Blick ist oder ob Teile hinter der Kamera liegen.
+ * @param {number} distance Kamera → nächster Punkt der Befliegung (m).
+ * @param {number} lat Breite dieses Punkts (Grad), für den Kachelmassstab.
+ * @param {number} sseDenominator 2·tan(fovy/2) der Kamera.
+ * @param {number} screenHeight Bildhöhe (CSS-Pixel).
  */
-export function estimateLevel(bbox, span) {
-  const [west, south, east, north] = bbox;
-  const cos = Math.cos((((south + north) / 2) * Math.PI) / 180);
-  const ground = Math.hypot((east - west) * 111_320 * cos, (north - south) * 110_540);
-  if (!(span > 0) || !(ground > 0)) return 0;
-  const metresPerPixel = ground / span;
+export function estimateLevel(distance, lat, sseDenominator, screenHeight) {
+  const metresPerPixel = (Math.max(distance, 1) * sseDenominator) / screenHeight;
+  if (!(metresPerPixel > 0) || !Number.isFinite(metresPerPixel)) return 0;
+  const cos = Math.cos((lat * Math.PI) / 180);
   return Math.log2((EARTH_CIRCUMFERENCE_M * cos) / (256 * metresPerPixel));
 }
 
@@ -223,6 +237,22 @@ export function createFlightMarks({ raf = (fn) => globalThis.requestAnimationFra
       });
   }
 
+  /** Kachelstufe an der nächsten Stelle der Befliegung (siehe `estimateLevel`). */
+  function levelOf(flight, surface, viewHeight) {
+    const camera = viewer.scene.camera;
+    const at = camera.positionCartographic;
+    if (!at) return 0;
+    const [lon, lat] = nearestInBbox(
+      flight.bbox,
+      Cesium.Math.toDegrees(at.longitude),
+      Cesium.Math.toDegrees(at.latitude),
+    );
+    const point = Cesium.Cartesian3.fromDegrees(lon, lat, surface, undefined, scratch);
+    const frustum = camera.frustum;
+    const sse = frustum?.sseDenominator ?? 2 * Math.tan((frustum?.fovy ?? Math.PI / 3) / 2);
+    return estimateLevel(Cesium.Cartesian3.distance(camera.positionWC, point), lat, sse, viewHeight);
+  }
+
   /** Bildschirmlage eines Punkts, oder null hinter dem Horizont. */
   function project(lon, lat, height) {
     const scene = viewer.scene;
@@ -257,12 +287,7 @@ export function createFlightMarks({ raf = (fn) => globalThis.requestAnimationFra
         const surface = heights.get(flight.id) ?? FALLBACK_HEIGHT_M;
         const center = project(lon, lat, surface);
         if (!center || center.x < -40 || center.y < -40 || center.x > width + 40 || center.y > height + 40) continue;
-        let level = 0;
-        if (entry.mode === 'view') {
-          const sw = project(west, south, surface);
-          const ne = sw && project(east, north, surface);
-          level = ne ? estimateLevel(flight.bbox, Math.hypot(ne.x - sw.x, ne.y - sw.y)) : 0;
-        }
+        const level = entry.mode === 'view' ? levelOf(flight, surface, height) : 0;
         const kind = markKind({
           mode: entry.mode,
           shown: entry.shown.has(flight.id),

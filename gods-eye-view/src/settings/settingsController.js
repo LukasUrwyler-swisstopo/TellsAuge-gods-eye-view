@@ -3,7 +3,7 @@ import { setCoordinateFormat } from '../coordinates/cursorReadout.js';
 import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { clearSpecialFlightCaches } from '../layers/swissSpecialFlights/rasterLayer.js';
-import { createSettingsStore, startupQuality } from './appSettings.js';
+import { createSettingsStore } from './appSettings.js';
 import { applySceneSettings, applyTilesetQuality } from './sceneSettings.js';
 
 /**
@@ -23,10 +23,6 @@ import { applySceneSettings, applyTilesetQuality } from './sceneSettings.js';
  * @param {(listener: Function) => (() => void)|void} [options.subscribeMapSource]
  *   Wechsel der Kartengrundlage (neue 3D-Tilesets brauchen die Detailstufe).
  * @param {(text: string) => void} [options.toast]
- * @param {Promise<unknown>|null} [options.startupReady] Erfüllt, sobald die
- *   Startansicht geladen ist. Bis dahin laden Gelände und 3D-Kacheln mit
- *   höchstens "Normal" (`startupQuality`), danach mit der gewählten
- *   Detailstufe; spätestens nach `startupTimeoutMs`.
  */
 export function initAppSettings({
   viewer,
@@ -38,18 +34,11 @@ export function initAppSettings({
   index = sharedSpecialFlightIndex(),
   marks = flightMarks,
   clearCaches = clearSpecialFlightCaches,
-  startupReady = null,
-  startupTimeoutMs = 90_000,
 }) {
   let destroyed = false;
   let busy = null; // 'refresh' während des Neueinlesens
   /** Ausgangswerte der 3D-Tilesets für die Detailstufe. */
   const baselines = new WeakMap();
-  /** Start läuft: die Detailstufe ist auf "Normal" begrenzt. */
-  let starting = Boolean(startupReady);
-  /** Was auf die Szene wirkt; das Register zeigt weiter die gewählte Stufe. */
-  const effective = (settings) =>
-    starting ? { ...settings, quality: startupQuality(settings.quality) } : settings;
 
   const present = () => {
     if (destroyed) return;
@@ -67,29 +56,19 @@ export function initAppSettings({
     if (want('hourglass')) marks?.setHourglassesEnabled?.(settings.hourglass);
   }
 
-  // Beim Start alles einmal anwenden.
-  applySceneSettings(viewer, effective(store.get()), { baselines });
+  // Beim Start alles einmal anwenden, auch die gewählte Detailstufe und
+  // Auflösung: die Startansicht lädt hinter der Ladeanzeige gleich in der
+  // besten Darstellung (Vorgabe von Lukas, 2026-12-02).
+  applySceneSettings(viewer, store.get(), { baselines });
   applyOthers(store.get());
 
-  /** Startansicht geladen (oder Zeit um): ab jetzt die gewählte Detailstufe. */
-  function endStartup() {
-    clearTimeout(startupTimer);
-    if (!starting || destroyed) return;
-    starting = false;
-    applySceneSettings(viewer, store.get(), { keys: ['quality'], baselines });
-  }
-  const startupTimer = starting ? setTimeout(endStartup, startupTimeoutMs) : null;
-  if (starting) Promise.resolve(startupReady).then(endStartup, endStartup);
-
   const offStore = store.subscribe((settings, changed) => {
-    // Eine Wahl im Register gilt sofort, auch während des Starts.
-    if (changed.includes('quality')) starting = false;
-    applySceneSettings(viewer, effective(settings), { keys: changed, baselines });
+    applySceneSettings(viewer, settings, { keys: changed, baselines });
     applyOthers(settings, changed);
     present();
   });
   // Neue 3D-Tilesets (andere Kartengrundlage) bekommen die Detailstufe auch.
-  const tilesetQuality = () => applyTilesetQuality(viewer?.scene, effective(store.get()).quality, baselines);
+  const tilesetQuality = () => applyTilesetQuality(viewer?.scene, store.get().quality, baselines);
   const offMap = subscribeMapSource?.(tilesetQuality);
   const offTileset = viewer?.scene?.primitives?.primitiveAdded?.addEventListener?.(tilesetQuality);
   const offIndex = index?.subscribe?.(present);
@@ -138,7 +117,6 @@ export function initAppSettings({
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      clearTimeout(startupTimer);
       offStore?.();
       if (typeof offMap === 'function') offMap();
       if (typeof offTileset === 'function') offTileset();

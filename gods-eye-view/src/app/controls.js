@@ -60,17 +60,24 @@ export function createApplicationControls({
   defer(() => cockpitCloudEffects?.destroy());
 
   // Ladehinweis unter dem Ribbon, bis die Kacheln der Startansicht geladen
-  // sind (bleibt nach dem Ausblenden der Ladeanzeige stehen).
+  // sind (bleibt nach dem Ausblenden der Ladeanzeige stehen). Er folgt der
+  // gezeigten Quelle: Google 3D oder der Globus (swisstopo 3D am
+  // Aletschgletscher).
+  const shownTileset = mapStackController
+    ? mapStackController.getImageryHostTileset?.() ?? null
+    : tileset;
+  const swissShown = mapStackController?.getActiveId?.() === 'swisstopo';
   defer(
     showStartupLoadingHint({
       viewer,
-      tileset,
+      tileset: shownTileset,
+      name: shownTileset ? 'Google 3D' : swissShown ? 'swisstopo 3D' : undefined,
       show: (label, options) => styleManager._showGlobalStatusNotice?.(label, options),
       clear: (label) => styleManager._clearGlobalStatusNotice?.(label),
     }),
   );
 
-  // Ohne Share-Link: Startansicht (Bundeshaus Bern), ohne Anflug; die Szene
+  // Ohne Share-Link: Startansicht (Aletschgletscher), ohne Anflug; die Szene
   // hat sie meist schon gesetzt (app/scene.js).
   if (!styleManager.hasShareState) {
     // Ohne Share-Link: lokale Startvorgaben (ArcGIS-Pro-Layout usw.).
@@ -79,7 +86,7 @@ export function createApplicationControls({
       .catch((error) =>
         console.warn('[Startup] Startvorgaben nicht anwendbar:', error),
       );
-    loaderStatus.textContent = t('Flying to the Federal Palace, Bern...');
+    loaderStatus.textContent = t('Flying to the Aletsch Glacier...');
     defer(flyToStartCamera(viewer));
   } else {
     loaderStatus.textContent = t('Restoring shared view...');

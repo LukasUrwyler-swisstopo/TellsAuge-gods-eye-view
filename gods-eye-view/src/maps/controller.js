@@ -109,6 +109,26 @@ export class MapSourceController {
       if (tileset.show === true) return tileset;
     return null;
   }
+  /**
+   * Einen Kachelsatz nachreichen, der beim Start noch lud (Google 3D im
+   * Hintergrund, app/scene.js): die Quelle wird wählbar, bleibt aber
+   * verborgen, solange eine andere Karte gilt. Ohne Kachelsatz (Laden
+   * gescheitert) bleibt sie unwählbar und nennt den Grund. Kein
+   * Kartenwechsel, darum hören die Abonnenten nichts; die Liste der Karten
+   * (`getStacks`) zeigt es beim nächsten Lesen.
+   * @returns {boolean} Ob die Quelle jetzt wählbar ist.
+   */
+  provideTileset(id, tileset) {
+    const source = this._sources.get(id);
+    if (this._destroyed || !source || source.imagery) return false;
+    source.pending = false;
+    if (!tileset) return false;
+    tileset.show = this._activeId === id;
+    source.tileset = tileset;
+    source.available = true;
+    this._requestRender('map-stack');
+    return true;
+  }
   getActiveId() {
     return this._activeId;
   }

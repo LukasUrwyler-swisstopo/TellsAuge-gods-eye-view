@@ -18,8 +18,28 @@ import { describeError } from './errors.js';
 import { worldClock, worldTimeFor } from '../time/worldClock.js';
 import { followWorldTime } from '../time/viewerClock.js';
 import { onLocaleChange, t } from '../i18n/index.js';
-import { flyToStartCamera, startupHasSharedView } from '../camera.js';
+import {
+  flyToStartCamera,
+  startupCameraPose,
+  startupHasSharedView,
+} from '../camera.js';
 import { showLoaderTileCount } from './loaderTileCount.js';
+import { poseInAlps } from '../maps/alpsZone.js';
+import { inSwissAutoZone } from '../maps/swissTerrainModel.js';
+import { SWISS_STACK_ID } from '../maps/basemapControl.js';
+import { pageWasReloaded } from '../sharelink.js';
+import { holdStartupBaseImagery } from './startupBaseImagery.js';
+
+/**
+ * Nennt ein geöffneter Link (kein Neuladen) im Hash eine andere Karte als
+ * swisstopo 3D (`map=`)? Dann gilt sie, auch in den Alpen.
+ */
+function linksOtherMap(location = globalThis.location) {
+  if (pageWasReloaded()) return false;
+  const params = new URLSearchParams(String(location?.hash || '').replace(/^#/, ''));
+  const map = params.get('map');
+  return Boolean(map) && map !== SWISS_STACK_ID;
+}
 
 /** Construct the application globe using the caller's local configuration. */
 export async function createApplicationScene({
@@ -73,31 +93,59 @@ export async function createApplicationScene({
   registerDataCredits(viewer, credits);
   configureCreditKeyboardAccess(document);
   defer(onLocaleChange(() => configureCreditKeyboardAccess(document)));
-  loaderStatus.textContent =
-    googleApiKey || googleTokens || cesiumToken
+  // Ohne Share-Link steht die Kamera schon jetzt auf der Startansicht
+  // (Aletschgletscher): die Kacheln laden ab der ersten Anfrage für diesen
+  // Blick statt für die ganze Erde.
+  if (!startupHasSharedView()) flyToStartCamera(viewer);
+  // Startet die Kamera über den Alpen (die Startansicht, oder ein Link bzw.
+  // ein Neuladen dorthin), beginnt die Sitzung mit swisstopo 3D, wie es die
+  // Alpen-Regel (maps/basemapControl.js) wählt. Der Start wartet dann nicht
+  // auf Google 3D – auch nicht auf eine Drosselung (HTTP 429) –, es lädt im
+  // Hintergrund und wird nachgereicht (`lateTileset`).
+  const pose = startupCameraPose();
+  const swissStart =
+    poseInAlps(pose) &&
+    inSwissAutoZone(pose.lon, pose.lat, pose.alt, false) &&
+    !linksOtherMap();
+  const hasGoogleRoute = Boolean(googleApiKey || googleTokens || cesiumToken);
+  const loadGoogle = (onRetry) =>
+    loadPhotorealisticTileset(Cesium, {
+      googleApiKey,
+      googleTokens,
+      cesiumToken,
+      signal,
+      onRetry,
+    });
+  // Google 3D gedrosselt (HTTP 429, Minutenkontingent): warten und erneut
+  // versuchen, statt die ganze Sitzung auf Esri Satellite zu bleiben.
+  const logRetry = ({ attempt, delayMs, error }) =>
+    console.info(
+      `[Init] Google 3D Tiles rate-limited (${describeError(error)}); retry ${attempt} in ${delayMs} ms.`,
+    );
+  const lateLoad = swissStart && hasGoogleRoute ? loadGoogle(logRetry) : null;
+  // Den nachgereichten Kachelsatz besitzt die Szene; er kann auch erst nach
+  // dem Abbau eintreffen.
+  let lateOwned = null;
+  let disposed = false;
+  defer(() => {
+    disposed = true;
+    if (lateOwned && !lateOwned.isDestroyed()) {
+      if (!viewer.scene.primitives.remove(lateOwned)) lateOwned.destroy();
+    }
+  });
+  let photoreal = { tileset: null, route: null, errors: [] };
+  if (!swissStart) {
+    loaderStatus.textContent = hasGoogleRoute
       ? t('Loading Google 3D Tiles...')
       : t('Loading the keyless globe...');
-  // Ohne Share-Link steht die Kamera schon jetzt auf der Startansicht
-  // (Bundeshaus): die Google-3D-Kacheln laden ab der ersten Anfrage für
-  // diesen Blick statt für die ganze Erde.
-  if (!startupHasSharedView()) flyToStartCamera(viewer);
-  const photoreal = await loadPhotorealisticTileset(Cesium, {
-    googleApiKey,
-    googleTokens,
-    cesiumToken,
-    signal,
-    // Google 3D gedrosselt (HTTP 429, Minutenkontingent): warten und erneut
-    // versuchen, statt die ganze Sitzung auf Esri Satellite zu bleiben.
-    onRetry: ({ attempt, delayMs, error }) => {
-      console.info(
-        `[Init] Google 3D Tiles rate-limited (${describeError(error)}); retry ${attempt} in ${delayMs} ms.`,
-      );
+    photoreal = await loadGoogle((info) => {
+      logRetry(info);
       loaderStatus.textContent = t(
         'Google 3D Tiles busy (HTTP 429). Retrying in {seconds} s...',
-        { seconds: Math.round(delayMs / 1000) },
+        { seconds: Math.round(info.delayMs / 1000) },
       );
-    },
-  });
+    });
+  }
   const tileset = photoreal.tileset;
   // A provider can finish after cancellation; retain ownership of its result.
   defer(() => {
@@ -134,18 +182,33 @@ export async function createApplicationScene({
     showLoaderTileCount({
       element: loaderStatus?.parentElement?.querySelector?.('.loader-count-tiles'),
       source: tileset || viewer.scene.globe,
-      name: tileset ? 'Google 3D' : t('Terrain'),
+      name: tileset ? 'Google 3D' : swissStart ? 'swisstopo 3D' : t('Terrain'),
     }),
   );
 
   loaderStatus.textContent = t('Initializing systems...');
 
+  // Start auf swisstopo 3D: die Esri-Grundebene bleibt aus, bis die
+  // Startansicht geladen ist (`releaseBaseImagery`, app/tools.js).
+  const baseHold = swissStart
+    ? holdStartupBaseImagery({
+        requestRender: () => governorRequestRender('startup-imagery'),
+      })
+    : null;
+  defer(() => baseHold?.release());
+  const initialStack = swissStart
+    ? SWISS_STACK_ID
+    : tileset
+      ? 'photoreal'
+      : 'esri-imagery';
   const mapStackController = new MapController(viewer, {
     requestRender: governorRequestRender,
     ...mapOptions,
+    ...(baseHold ? { createImageryLayer: baseHold.create } : {}),
     googleTileset: tileset,
+    googlePending: Boolean(lateLoad),
     cesiumToken,
-    initialStack: tileset ? 'photoreal' : 'esri-imagery',
+    initialStack,
     // Task 5 (height-datum fix): rebroadcast stack changes as a window
     // CustomEvent so data layers (CCTV per-regime ground resolution) can
     // react without coupling MapStackController to layer modules. Fires on
@@ -159,10 +222,46 @@ export async function createApplicationScene({
     onError: (message) => console.warn('[MapStack]', message),
   });
   defer(() => mapStackController.destroy());
-  await mapStackController.setStack(tileset ? 'photoreal' : 'esri-imagery', {
-    silent: true,
-  });
+  await mapStackController.setStack(initialStack, { silent: true });
+
+  // Google 3D aus dem Hintergrund: verborgen in die Szene, dann wählbar.
+  const lateTileset = (lateLoad ?? Promise.resolve(null))
+    .then((result) => {
+      const late = result?.tileset ?? null;
+      if (late && (disposed || signal.aborted || viewer.isDestroyed())) {
+        late.destroy();
+        return null;
+      }
+      if (!late) {
+        if (result?.errors?.length)
+          console.warn(
+            '[Init] Google 3D Tiles unavailable:',
+            result.errors.at(-1),
+          );
+        if (!disposed) mapStackController.provideTileset?.('photoreal', null);
+        return null;
+      }
+      late.show = false;
+      viewer.scene.primitives.add(late);
+      lateOwned = late;
+      mapStackController.provideTileset?.('photoreal', late);
+      console.info(
+        `[Init] Google 3D Tiles loaded in the background via ${result.route}.`,
+      );
+      return late;
+    })
+    .catch((error) => {
+      console.warn('[Init] Google 3D Tiles not attached:', error);
+      return null;
+    });
 
   signal.throwIfAborted();
-  return { viewer, tileset, mapStackController, operations };
+  return {
+    viewer,
+    tileset,
+    lateTileset,
+    releaseBaseImagery: () => baseHold?.release() ?? false,
+    mapStackController,
+    operations,
+  };
 }

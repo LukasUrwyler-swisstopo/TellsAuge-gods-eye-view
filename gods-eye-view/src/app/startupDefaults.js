@@ -29,16 +29,18 @@ export const STARTUP_VISUAL_DEFAULTS = Object.freeze({
 });
 
 /**
- * Startansicht von Tell’s Auge: das Bundeshaus in Bern, von Süden über die
- * Aare gesehen. Werte wie im Share-Link (`lat`, `lon`, `alt` = ellipsoidische
- * Höhe WGS84 in m, `heading`/`pitch`/`roll` in Grad), vorgegeben von Lukas:
- * #v=2&lat=46.9423&lon=7.4443&alt=757&heading=359&pitch=-18&roll=0
+ * Startansicht von Tell’s Auge: der Grosse Aletschgletscher mit dem
+ * Konkordiaplatz, von Südosten (über dem Goms) aus 14 km Höhe gesehen, auf
+ * swisstopo 3D (swissALTI3D + SWISSIMAGE). Werte wie im Share-Link (`lat`, `lon`, `alt` = ellipsoidische
+ * Höhe WGS84 in m, `heading`/`pitch`/`roll` in Grad), vorgegeben von Lukas
+ * (2026-12-02, vorher das Bundeshaus in Bern auf Google 3D):
+ * #v=2&lat=46.3744&lon=8.2314&alt=14343&heading=302&pitch=-30&roll=0
  */
 export const STARTUP_CAMERA = Object.freeze({
-  lat: 46.9423,
-  lon: 7.4443,
-  alt: 757,
-  heading: 359,
-  pitch: -18,
+  lat: 46.3744,
+  lon: 8.2314,
+  alt: 14343,
+  heading: 302,
+  pitch: -30,
   roll: 0,
 });

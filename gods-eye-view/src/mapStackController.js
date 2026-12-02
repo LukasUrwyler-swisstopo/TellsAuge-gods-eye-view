@@ -21,6 +21,12 @@ export class MapStackController extends MapSourceController {
     this.googleTileset = options.googleTileset || null;
     this.cesiumToken = String(options.cesiumToken || '').trim();
   }
+  /** Google 3D nachgereicht (Start auf swisstopo 3D): auch hier vermerken. */
+  provideTileset(id, tileset) {
+    const ok = super.provideTileset(id, tileset);
+    if (ok && id === 'photoreal') this.googleTileset = tileset;
+    return ok;
+  }
   _hasPhotorealCredentials() {
     const googleKey =
       typeof window !== 'undefined' ? window.__GOOGLE_MAPS_API_KEY__ : '';

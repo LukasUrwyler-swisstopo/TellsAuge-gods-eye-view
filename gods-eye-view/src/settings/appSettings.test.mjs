@@ -9,7 +9,6 @@ import {
   createSettingsStore,
   normalizeSettings,
   readStoredSettings,
-  startupQuality,
 } from './appSettings.js';
 import { applySceneSettings, tilesetsOf } from './sceneSettings.js';
 import { initAppSettings } from './settingsController.js';
@@ -134,13 +133,6 @@ test('Szene: Überhöhung, Detailstufe (ohne Aufsummieren), Auflösung, Atmosph�
   assert.equal(viewer.scene.verticalExaggeration, 2.5, 'nur die genannten Schlüssel');
 });
 
-test('Detailstufe beim Start: höchstens Normal', () => {
-  assert.equal(startupQuality('high'), 'normal');
-  assert.equal(startupQuality('normal'), 'normal');
-  assert.equal(startupQuality('low'), 'low');
-  assert.equal(startupQuality('bogus'), 'normal');
-});
-
 /** Controller mit Attrappen für Verzeichnis und Sanduhren. */
 function startupController(viewer, extra = {}) {
   return initAppSettings({
@@ -152,48 +144,17 @@ function startupController(viewer, extra = {}) {
   });
 }
 
-test('Start: bis die Startansicht steht, lädt die Szene mit "Normal", danach mit der gewählten Stufe', async () => {
+test('Start: die Szene lädt sofort mit der gewählten Detailstufe und Auflösung (beste Darstellung)', () => {
   const viewer = viewerDouble();
-  let ready = () => {};
   const views = [];
-  const controller = startupController(viewer, {
-    publish: (view) => views.push(view),
-    startupReady: new Promise((resolve) => (ready = resolve)),
-  });
+  const controller = startupController(viewer, { publish: (view) => views.push(view) });
   try {
-    assert.equal(viewer.tileset.maximumScreenSpaceError, 16, 'Normal: Ausgangswert des Tilesets');
-    assert.equal(viewer.scene.globe.maximumScreenSpaceError, 2);
-    assert.equal(views.at(-1).settings.quality, 'high', 'das Register zeigt die gewählte Stufe');
-    ready();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(viewer.tileset.maximumScreenSpaceError, 8, 'Hoch: 16 × 0.5');
+    assert.equal(views.at(-1).settings.quality, 'high');
+    assert.equal(viewer.tileset.maximumScreenSpaceError, 8, 'Hoch: 16 × 0.5, ohne Begrenzung beim Start');
     assert.equal(viewer.scene.globe.maximumScreenSpaceError, 1.33);
+    assert.equal(viewer.useBrowserRecommendedResolution, false, 'Scharf: volle Geräteauflösung');
   } finally {
     controller.destroy();
-  }
-});
-
-test('Start: eine Wahl im Register gilt sofort; ohne Startansicht gilt die Stufe nach der Frist', async () => {
-  const viewer = viewerDouble();
-  const store = createSettingsStore({ storage: memoryStorage() });
-  const pending = new Promise(() => {});
-  const controller = startupController(viewer, { store, startupReady: pending, startupTimeoutMs: 20 });
-  try {
-    store.set({ quality: 'low' });
-    assert.equal(viewer.tileset.maximumScreenSpaceError, 32);
-    store.set({ quality: 'high' });
-    assert.equal(viewer.tileset.maximumScreenSpaceError, 8, 'nach einer Wahl keine Begrenzung mehr');
-  } finally {
-    controller.destroy();
-  }
-  const slow = viewerDouble();
-  const late = startupController(slow, { startupReady: pending, startupTimeoutMs: 20 });
-  try {
-    assert.equal(slow.tileset.maximumScreenSpaceError, 16);
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    assert.equal(slow.tileset.maximumScreenSpaceError, 8);
-  } finally {
-    late.destroy();
   }
 });
 

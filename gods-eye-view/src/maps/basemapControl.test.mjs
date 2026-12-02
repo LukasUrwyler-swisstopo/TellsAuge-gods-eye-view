@@ -200,6 +200,51 @@ test('selectDefault: Google 3D, auch nach swisstopo 3D in der Schweiz', async ()
   }
 });
 
+test('selectDefault: Alpen im Bild (Startansicht Aletschgletscher) – sofort swisstopo 3D, als Alpen-Regel', async () => {
+  const alps = { visible: true };
+  const { control, controller, tick } = setup({ position: BERN, alps });
+  try {
+    await control.select('photoreal');
+    assert.equal(await control.selectDefault(), true);
+    assert.equal(controller.getActiveId(), SWISS_STACK_ID);
+    assert.equal(control.diagnostics().alpsAuto, true);
+    // Verlassen die Alpen das Bild, kehrt Google 3D zurück.
+    alps.visible = false;
+    await tick();
+    assert.equal(controller.getActiveId(), 'photoreal');
+  } finally {
+    control.destroy();
+  }
+});
+
+test('selectDefault: Start schon auf swisstopo 3D in den Alpen – kein Umweg über Google 3D', async () => {
+  const alps = { visible: true };
+  const { control, controller } = setup({ position: BERN, initial: SWISS_STACK_ID, alps });
+  try {
+    assert.equal(await control.selectDefault(), true);
+    assert.equal(controller.getActiveId(), SWISS_STACK_ID);
+    assert.deepEqual(controller.calls, [], 'kein Kartenwechsel');
+  } finally {
+    control.destroy();
+  }
+});
+
+test('Google 3D nachgereicht: Dark Canvas gilt auch auf dem späten Kachelsatz', async () => {
+  const { control, viewer, controller } = setup({ position: BERN, initial: SWISS_STACK_ID });
+  try {
+    control.setDarkCanvas(true);
+    const late = { customShader: undefined, isDestroyed: () => false };
+    control.attachTileset(late);
+    assert.deepEqual(late.customShader, { kind: 'dark-canvas' });
+    control.setDarkCanvas(false);
+    assert.equal(late.customShader, undefined);
+    assert.equal(controller.getActiveId(), SWISS_STACK_ID);
+    assert.ok(viewer);
+  } finally {
+    control.destroy();
+  }
+});
+
 test('swisstopo 3D gilt nie ausserhalb der Schweiz, auch wenn es von anderswo gewählt wird', async () => {
   const { control, controller, tick } = setup();
   try {

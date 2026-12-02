@@ -11,9 +11,15 @@ import {
 import { createWorldTerrain, createKeylessTerrain } from './terrain.js';
 import { createSwissTerrain, SWISS_TERRAIN_CREDIT_HTML } from './swissTerrain.js';
 
-/** Select sources and setup guidance without putting provider branches in the controller. */
+/**
+ * Select sources and setup guidance without putting provider branches in the controller.
+ * `googlePending`: Google 3D lädt noch im Hintergrund (Start auf swisstopo 3D,
+ * app/scene.js) und wird mit `provideTileset` nachgereicht; bis dahin ist es
+ * nicht wählbar und sagt das.
+ */
 export function createDefaultMapSources({
   googleTileset = null,
+  googlePending = false,
   cesiumToken = '',
   googleApiKey = '',
 } = {}) {
@@ -35,7 +41,7 @@ export function createDefaultMapSources({
   return {
     defaultId: googleTileset ? 'photoreal' : 'esri-imagery',
     unknownId: 'photoreal',
-    recoveryId: googleTileset ? 'photoreal' : null,
+    recoveryId: googleTileset || googlePending ? 'photoreal' : null,
     state: { hasCesiumIonToken: hasIon },
     sources: MAP_STACKS.map((descriptor) => {
       const common = {
@@ -49,14 +55,19 @@ export function createDefaultMapSources({
               })
           : null,
       };
-      if (descriptor.kind === 'photoreal')
-        return {
+      if (descriptor.kind === 'photoreal') {
+        const source = {
           ...common,
           available: Boolean(googleTileset),
-          unavailableReason: () =>
-            photorealUnavailableReason(hasIon || hasGoogle),
+          pending: Boolean(googlePending) && !googleTileset,
           tileset: googleTileset,
         };
+        source.unavailableReason = () =>
+          source.pending
+            ? t('Google 3D is loading in the background …')
+            : photorealUnavailableReason(hasIon || hasGoogle);
+        return source;
+      }
       const imagery =
         descriptor.kind === 'ion'
           ? () => createIonImagery(descriptor.style, ionToken)

@@ -1,4 +1,3 @@
-import * as Cesium from 'cesium';
 import { STARTUP_CAMERA, STARTUP_VISUAL_DEFAULTS } from './startupDefaults.js';
 import { startView } from '../camera.js';
 import { STARTUP_COLLAPSED_PANEL_IDS } from '../ui/panelStartupDefaults.js';
@@ -8,54 +7,27 @@ import { resetLayerGroups } from '../ui/layerPanel/groupState.js';
  * @file Die Ansicht "Tell’s Auge", die einzige Ansicht der App.
  *
  * Layout ArcGIS Pro mit den eigenen Vorgaben, Stil "Normal", alle Layer aus,
- * nur die Basemap Google 3D (auch in der Schweiz). Links ist das Contents
- * Pane offen mit allen Gruppen zugeklappt, auch "Basemap"; rechts sind alle
- * Panes zu. Die Kamera fliegt zum Bundeshaus (`STARTUP_CAMERA`). Sie gilt zu
+ * nur die Basemap: am Aletschgletscher swisstopo 3D (Alpen im Bild), sonst
+ * Google 3D (maps/basemapControl.js). Links ist das Contents Pane offen mit
+ * allen Gruppen zugeklappt, auch "Basemap"; rechts sind alle Panes zu. Die
+ * Kamera steht auf dem Aletschgletscher (`STARTUP_CAMERA`). Sie gilt zu
  * Beginn jeder Browser-Sitzung (firstRunExperience.js).
  * @module app/missionViews
  */
 
-/** Dauer des Anflugs zur Startansicht in Sekunden (wie ein Share-Link). */
-const START_FLIGHT_SECONDS = 3;
-
-/** Steht die Kamera schon (fast) in der Pose? Dann braucht es keinen Flug. */
-function atView(camera, view) {
-  const position = camera?.positionWC ?? camera?.position;
-  if (!position || !Number.isFinite(camera.heading) || !Number.isFinite(camera.pitch)) return false;
-  return (
-    Cesium.Cartesian3.distance(position, view.destination) < 5 &&
-    Math.abs(Cesium.Math.negativePiToPi(camera.heading - view.orientation.heading)) < 0.01 &&
-    Math.abs(camera.pitch - view.orientation.pitch) < 0.01
-  );
-}
-
 /**
- * Zur Startansicht fliegen. Am Ende wird die Pose genau gesetzt, wie es ein
- * Share-Link tut; eine Eingabe während des Flugs bricht ihn ab. Steht die
- * Kamera schon dort (Start ohne Share-Link), wird nicht nochmals geflogen:
- * ein Flug liesse Cesium die Kachelanfragen zurückstellen.
+ * Die Kamera auf die Startansicht setzen, ohne Anflug: die Ansicht entsteht
+ * hinter der Ladeanzeige (app/startupChrome.js), ein Flug liesse Cesium nur
+ * die Kachelanfragen zurückstellen. Ein laufender Flug wird abgebrochen.
  * @param {object} viewer Cesium-Viewer.
- * @returns {boolean} Ob die Startansicht gesetzt oder ein Flug begonnen hat.
+ * @returns {boolean} Ob die Startansicht gesetzt ist.
  */
-export function flyToStartView(viewer, camera = STARTUP_CAMERA) {
-  if (!viewer?.camera?.flyTo) return false;
-  const view = startView(camera);
-  if (atView(viewer.camera, view)) {
-    viewer.camera.setView(view);
-    viewer.scene?.requestRender?.();
-    return true;
-  }
+export function showStartView(viewer, camera = STARTUP_CAMERA) {
+  if (!viewer?.camera?.setView) return false;
   try {
-    viewer.camera.flyTo({
-      ...view,
-      duration: START_FLIGHT_SECONDS,
-      easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
-      complete: () => {
-        if (viewer.isDestroyed?.()) return;
-        viewer.camera.setView(view);
-        viewer.scene?.requestRender?.();
-      },
-    });
+    viewer.camera.cancelFlight?.();
+    viewer.camera.setView(startView(camera));
+    viewer.scene?.requestRender?.();
     return true;
   } catch (error) {
     console.warn('[Mission] start view not reached:', error);
@@ -105,14 +77,16 @@ export async function applyTellsAugeView({
   } catch (error) {
     console.warn('[Mission] ArcGIS Pro look not applied:', error);
   }
-  // Alle Layer des Contents Pane aus; nur die Basemap Google 3D bleibt, ohne
-  // Dark Canvas.
+  // Alle Layer des Contents Pane aus; nur die Basemap bleibt, ohne Dark
+  // Canvas. Erst die Kamera auf die Startansicht: die Basemap richtet sich
+  // nach dem Bild (Alpen im Bild: swisstopo 3D).
   const failedLayerIds = await disableAllLayers(dataManager);
+  showStartView(styleManager?.viewer);
   basemap?.setDarkCanvas?.(false);
   try {
     await basemap?.selectDefault?.();
   } catch (error) {
-    console.warn('[Mission] Google 3D not selected:', error);
+    console.warn('[Mission] default basemap not selected:', error);
   }
   // Rechts alles zu, links das Contents Pane offen.
   for (const panelId of STARTUP_COLLAPSED_PANEL_IDS)
@@ -120,7 +94,5 @@ export async function applyTellsAugeView({
   styleManager?.setPanelCollapsed?.('data-panel', false, { explicit: true });
   // Contents Pane: Schweiz und swisstopo offen, alles andere zu.
   resetLayerGroups();
-  // Zum Bundeshaus (Startansicht).
-  flyToStartView(styleManager?.viewer);
   return { ok: failedLayerIds.length === 0, failedLayerIds };
 }

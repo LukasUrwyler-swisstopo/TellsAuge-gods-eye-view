@@ -18,7 +18,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function fixture({ intro = null, waitForView = null } = {}) {
+function fixture({ intro = null, waitForView = null, onHidden = null } = {}) {
   const timers = new Map();
   const events = [];
   let restored;
@@ -58,6 +58,7 @@ function fixture({ intro = null, waitForView = null } = {}) {
     signal: controller.signal,
     intro,
     waitForView,
+    onHidden,
   });
   return {
     events,
@@ -153,4 +154,26 @@ test('shutdown while waiting for the start view never hides the cover late', asy
   await flush();
   assert.deepEqual(f.events, ['welcome', 'welcome:destroy', 'settings:destroy']);
   assert.equal(f.timers.size, 0);
+});
+
+test('onHidden follows once the cover has faded out, never after shutdown', async () => {
+  let hiddenCalls = 0;
+  const f = fixture({ onHidden: () => (hiddenCalls += 1) });
+  f.restored();
+  f.fire(1000);
+  await flush();
+  assert.deepEqual(f.events, ['welcome', 'hidden']);
+  assert.equal(hiddenCalls, 0, 'not while the cover is still fading');
+  f.fire(1000);
+  assert.equal(hiddenCalls, 1);
+  await f.stop();
+
+  let late = 0;
+  const g = fixture({ onHidden: () => (late += 1) });
+  g.restored();
+  g.fire(1000);
+  await flush();
+  await g.stop();
+  assert.equal(g.timers.size, 0, 'the fade timer is cleared');
+  assert.equal(late, 0);
 });

@@ -459,6 +459,38 @@ test('imagery host tileset follows supplied, owned and globe map sources', async
   assert.equal(controller.getImageryHostTileset(), null);
 });
 
+test('Google 3D im Hintergrund: erst "lädt", nachgereicht wählbar und verborgen, gescheitert mit Grund', async () => {
+  const registry = createDefaultMapSources({ googlePending: true, cesiumToken: 'ion' });
+  for (const source of registry.sources) {
+    if (!source.imagery) continue;
+    source.imagery = async () => ({ id: source.descriptor.id, errorEvent: event() });
+    source.terrain = { id: 'keyless', create: async () => ({ provider: { id: 'terrain' } }) };
+  }
+  const { controller } = fixture(registry, { initialStack: 'swisstopo' });
+  await controller.setStack('swisstopo', { silent: true });
+  const google = () => controller.getStacks().find((stack) => stack.id === 'photoreal');
+  assert.equal(google().available, false);
+  assert.match(google().unavailableReason, /background/);
+  const late = { show: true };
+  assert.equal(controller.provideTileset('photoreal', late), true);
+  assert.equal(google().available, true);
+  assert.equal(late.show, false, 'swisstopo 3D bleibt, Google 3D lädt keine Kacheln');
+  assert.equal(controller.getImageryHostTileset(), null);
+  await controller.setStack('photoreal');
+  assert.equal(controller.getActiveId(), 'photoreal');
+  assert.equal(late.show, true);
+  assert.equal(controller.getImageryHostTileset(), late);
+  controller.destroy();
+
+  const failed = createDefaultMapSources({ googlePending: true, cesiumToken: 'ion' });
+  const other = fixture(failed, { initialStack: 'osm' }).controller;
+  assert.equal(other.provideTileset('photoreal', null), false);
+  const reason = other.getStacks().find((stack) => stack.id === 'photoreal').unavailableReason;
+  assert.doesNotMatch(reason, /background/, 'nicht mehr "lädt", sondern der Grund');
+  assert.equal(other.provideTileset('osm', { show: true }), false, 'nur 3D-Quellen');
+  other.destroy();
+});
+
 function leaseFixture() {
   const env = publicFixture();
   const switches = [];

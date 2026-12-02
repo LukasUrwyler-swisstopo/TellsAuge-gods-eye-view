@@ -14,6 +14,8 @@ import { onTileLoadProgress } from './tileLoadProgress.js';
  * @param {object} options
  * @param {object} options.viewer Cesium-Viewer.
  * @param {object|null} [options.tileset] Google-3D-Kachelsatz, sonst der Globus.
+ * @param {string} [options.name] Name der Quelle im Hinweis (sonst "Google 3D"
+ *   bzw. "Gelände").
  * @param {(label: string, options: object) => void} options.show Hinweis zeigen.
  * @param {(label: string) => void} options.clear Diesen Hinweis entfernen.
  * @returns {() => void} Beendet den Hinweis (Aufräumen).
@@ -21,6 +23,7 @@ import { onTileLoadProgress } from './tileLoadProgress.js';
 export function showStartupLoadingHint({
   viewer,
   tileset = null,
+  name = tileset ? 'Google 3D' : t('Terrain'),
   show,
   clear,
   timeoutMs = 90_000,
@@ -35,7 +38,6 @@ export function showStartupLoadingHint({
   const source = tileset || viewer?.scene?.globe;
   if (!source || typeof show !== 'function' || typeof clear !== 'function') return () => {};
   const label = t('Loading the display data …');
-  const name = tileset ? 'Google 3D' : t('Terrain');
   const started = now();
   let pending = null;
   let shownDetail = null;

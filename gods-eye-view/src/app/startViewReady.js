@@ -1,7 +1,8 @@
 /**
- * @file Wann die Startansicht fertig geladen ist: die Kamera steht (der
- * Anflug zum Bundeshaus ist durch) und Google 3D – ohne Google der Globus –
- * hat alle Kacheln des Blicks geladen, und das seit `quietMs` (zwischen zwei
+ * @file Wann die Startansicht fertig geladen ist: die Kamera steht und die
+ * gezeigte Quelle – Google 3D oder der Globus (swisstopo 3D am
+ * Aletschgletscher, mit Gelände und Orthofoto) – hat alle Kacheln des Blicks
+ * in der gewählten Detailstufe geladen, und das seit `quietMs` (zwischen zwei
  * Ladeschüben meldet Cesium kurz "geladen"). Bis dahin bleibt die
  * Ladeanzeige mit der Tell-ASCII-Art stehen (app/startupChrome.js).
  * @module app/startViewReady
@@ -24,7 +25,8 @@ export function cameraMoved(before, after) {
 /**
  * @param {object} options
  * @param {object} options.viewer Cesium-Viewer.
- * @param {object|null} [options.tileset] Google-3D-Kachelsatz, sonst der Globus.
+ * @param {object|null} [options.tileset] Der gezeigte Kachelsatz (Google 3D);
+ *   null, wenn der Globus gezeigt wird.
  * @param {(pending: number) => void} [options.onProgress] Ausstehende Kacheln.
  * @param {AbortSignal} [options.signal]
  * @returns {Promise<boolean>} true, sobald geladen; false bei Abbruch.
