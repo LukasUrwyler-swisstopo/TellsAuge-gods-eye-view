@@ -9,6 +9,7 @@ import { SPEECH_BUILDERS, attachVoiceResult } from './speech.js';
 import { resolveDeicticArgs } from './deixis.js';
 export { readLayerLifecycleSummary } from './layerSummary.js';
 import { defaultGeospatial } from '../search/defaults.js';
+import { XYZ_BASEMAPS } from '../maps/catalog.js';
 import { msg } from '../i18n/index.js';
 import { useProviderSettingsStore } from '../ui/stores/providerSettings.js';
 import { applicationPinia } from '../ui/vueRuntime.js';
@@ -218,6 +219,11 @@ const STACK_ALIASES = new Map([
   ['swisstopo', 'swisstopo'],
   ['swisstopo 3d', 'swisstopo'],
   ['swiss terrain', 'swisstopo'],
+  // 2D-Basemaps: Id und Name (klein) wählen sie per Sprache.
+  ...XYZ_BASEMAPS.flatMap((entry) => [
+    [entry.id, entry.id],
+    [entry.label.toLowerCase(), entry.id],
+  ]),
 ]);
 
 const FRAME_TARGETS = new Map([

@@ -4,7 +4,12 @@ import { openCog } from '../data/cogReader.js';
 import { lv95ToWgs84 } from '../data/lv95.js';
 import { NO_IMAGERY_HOST, resolveImageryHost } from '../maps/imageryHost.js';
 import { SWISS_IMAGERY_RANK, addRankedImageryLayer } from '../data/swissImageryOrder.js';
-import { createSingleFlightImageryLayer } from '../layers/swissSpecialFlights/rasterLayer.js';
+import { crsFor, crsSync, transformBox } from '../data/crsRegistry.js';
+import { cogBox, pixelValues } from '../data/cogBands.js';
+import { createBandTileCache, createStyledProvider, defaultStyle, resolveStyle } from './styledRaster.js';
+import { requestExport } from '../export/exportDialog.js';
+import { dataDateFrom, dataDateOrigin, formatDataDate } from '../data/dataDate.js';
+import { unionBoxes, zoomToExtent } from '../ui/zoomToLayer.js';
 import { createSpecialFlightPointCloudLayer, readCopcHeader } from '../layers/swissSpecialFlights/pointCloudLayer.js';
 import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
 
@@ -13,9 +18,10 @@ import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
  * Daten ▸ Import hereinkommt, je als Unterzeile (Auge, Name, Papierkorb):
  * - Online (Href): ein COG (GeoTIFF) oder eine COPC-Punktwolke im Netz,
  *   gelesen per HTTP-Range wie die Spezialbefliegungen und genauso
- *   dargestellt (rasterLayer.js, pointCloudLayer.js; Sanduhr bis zum ersten
- *   Anzeigen). Nur LV95 (EPSG:2056): das Koordinatensystem wird geprüft
- *   (GeoKeys des COG bzw. WKT der COPC), andere werden abgelehnt.
+ *   dargestellt (Sanduhr bis zum ersten Anzeigen). COG: jedes
+ *   Koordinatensystem mit EPSG-Code (data/crsRegistry.js), 8/16/32 Bit, ein
+ *   oder mehrere Bänder, mit einer Symbolisierung (styledRaster.js).
+ *   COPC: nur LV95 (EPSG:2056, WKT geprüft), wie die Punktwolken-Ebene.
  * - Lokal COG/COPC: dieselben Dateien vom eigenen Computer (Dateidialog oder
  *   Ablegen auf dem Globus). Die Teilabrufe bedient `File.slice()` statt HTTP,
  *   so wird auch eine grosse Datei nur stückweise gelesen und nicht hochgeladen.
@@ -163,7 +169,7 @@ export function createImportedLayers({
   fetchImpl = (...args) => globalThis.fetch(...args),
   open = openCog,
   readCopc = readCopcHeader,
-  createImagery = createSingleFlightImageryLayer,
+  createImagery = null,
   createPointCloud = createSpecialFlightPointCloudLayer,
   marks = flightMarks,
 } = {}) {
@@ -187,8 +193,37 @@ export function createImportedLayers({
   /** Lokale COG/COPC: Pseudo-Adresse → Datei; ihre Teilabrufe liest `File.slice()`. */
   const localFiles = new Map();
   let localSeq = 0;
-  const readAny = (url, init) =>
-    localFiles.has(url) ? fileRangeResponse(localFiles.get(url), init) : fetchImpl(url, init);
+  /** Signierte Adressen (z.B. Planetary Computer, SAS-Token): Adresse → Signierer. */
+  const signers = new Map();
+  async function signedUrl(url) {
+    const signer = signers.get(url);
+    if (!signer.url || Date.now() > signer.until) {
+      const result = await signer.sign(url);
+      signer.url = typeof result === 'string' ? result : result.url;
+      const expiry = typeof result === 'object' && result.expiry ? Date.parse(result.expiry) : NaN;
+      signer.until = Number.isFinite(expiry) ? expiry - 120_000 : Date.now() + 20 * 60_000;
+    }
+    return signer.url;
+  }
+  const readAny = async (url, init) => {
+    if (localFiles.has(url)) return fileRangeResponse(localFiles.get(url), init);
+    return fetchImpl(signers.has(url) ? await signedUrl(url) : url, init);
+  };
+  /** Statistiken für die Streckung je Import (Band und Gebiet). */
+  const defaultImagery = (descriptor, flight, { entry }) =>
+    new Cesium.ImageryLayer(
+      createStyledProvider({
+        cog: entry.cog,
+        crs: entry.crs,
+        style: entry.resolved,
+        tiles: entry.tiles,
+        bbox: flight.bbox,
+        maximumLevel: descriptor.maximumLevel,
+        credit: 'Import',
+        onPainted: () => marks.report?.(entry.id, entry.id, 'shown'),
+        onError: (error) => console.warn('[Import] tile failed:', error),
+      }),
+    );
 
   const usable = (collection) => collection && !collection.isDestroyed?.();
   const byId = (id) => entries.find((entry) => entry.id === id) ?? null;
@@ -239,10 +274,13 @@ export function createImportedLayers({
         item.layer.alpha = entry.opacity;
         return;
       }
-      const layer = createImagery(entry.descriptor, entry.flight, { fetchImpl: readAny });
+      const layer = (createImagery || defaultImagery)(entry.descriptor, entry.flight, { fetchImpl: readAny, entry });
       layer.alpha = entry.opacity;
       // Über den Schweizer Rasterebenen, der jüngste Import zuoberst.
-      addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.survey + 0.6 + index / 1000);
+      addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.survey + 0.6 + index / 1000, {
+        layerId: IMPORTED_LAYERS_ID,
+        offset: index / 1000,
+      });
       owned.set(entry.id, { layer, collection });
       marks.showLayer(entry.id, [entry.flight], entry.descriptor.color, { mode: 'view' });
     });
@@ -255,10 +293,27 @@ export function createImportedLayers({
    * @returns {Promise<{id: string, name: string, kind: string, bbox: number[]}>}
    * @throws {ImportError} mit einer Meldung für die Anzeige.
    */
-  async function importUrl({ url: text, name = '' } = {}) {
-    const { url, kind } = checkImportUrl(text);
+  async function importUrl({ url: text, name = '', kind: knownKind = null, sign = null, date = null } = {}) {
+    let url;
+    let kind;
+    if (knownKind === 'cog' || knownKind === 'copc') {
+      // Aus der STAC-Suche: die Art steht im Medientyp, nicht immer im Pfad.
+      try {
+        url = new URL(String(text || '').trim()).href;
+      } catch {
+        throw new ImportError(t('Please enter a complete address (https://…).'));
+      }
+      if (!/^https?:/.test(url)) throw new ImportError(t('Only http and https addresses can be imported.'));
+      kind = knownKind;
+    } else ({ url, kind } = checkImportUrl(text));
+    if (typeof sign === 'function') signers.set(url, { sign, url: null, until: 0 });
     const fileName = decodeURIComponent(new URL(url).pathname.split('/').pop() || url);
-    return importSource({ url, kind, fileName, name, origin: 'online' });
+    try {
+      return await importSource({ url, kind, fileName, name, origin: 'online', stacDate: date });
+    } catch (error) {
+      if (!entries.some((entry) => entry.url === url)) signers.delete(url);
+      throw error;
+    }
   }
 
   /**
@@ -284,12 +339,15 @@ export function createImportedLayers({
     }
   }
 
-  async function importSource({ url, kind, fileName, name, origin }) {
+  async function importSource({ url, kind, fileName, name, origin, stacDate = null }) {
     const label = String(name || '').trim().slice(0, 120) || fileName;
     let bbox;
     let product;
     let info;
     let maximumLevel = 21;
+    let crs = null;
+    let style = null;
+    let cogInfo = null;
     if (kind === 'cog') {
       let cog;
       try {
@@ -297,24 +355,26 @@ export function createImportedLayers({
       } catch (error) {
         throw new ImportError(readFailure(error));
       }
-      if (cog.epsg !== LV95_EPSG)
-        throw new ImportError(
-          cog.epsg
-            ? t('Only LV95 (EPSG:2056) can be shown; this file is EPSG:{code}.', { code: cog.epsg })
-            : t('The file names no coordinate system; only LV95 (EPSG:2056) can be shown.'),
-        );
-      const heights = cog.samples === 1 && cog.bits === 32;
-      if (!heights && cog.bits !== 8)
-        throw new ImportError(t('Only 8-bit images and 32-bit height rasters can be shown.'));
-      product = heights ? 'dsmRaster' : 'dop';
-      bbox = lv95BoxToWgs84([
-        cog.originX,
-        cog.originY - cog.height * cog.pixelSize,
-        cog.originX + cog.width * cog.pixelSize,
-        cog.originY,
-      ]);
-      maximumLevel = maximumLevelFor(cog.pixelSize, (bbox[1] + bbox[3]) / 2);
-      info = `COG · ${heights ? t('heights (Float32)') : `${cog.samples} × ${cog.bits} Bit`} · ${formatNumber(cog.pixelSize, { maximumFractionDigits: 3 })} m · LV95`;
+      if (!cog.epsg) throw new ImportError(t('The file names no coordinate system (EPSG code).'));
+      try {
+        crs = await crsFor(cog.epsg, { fetchImpl });
+      } catch {
+        throw new ImportError(t('Unknown coordinate system EPSG:{code}.', { code: cog.epsg }));
+      }
+      if (cog.samples > 1 && cog.bits > 16) throw new ImportError(t('Multi-band rasters with more than 16 bits cannot be shown.'));
+      const heights = cog.samples === 1 && (cog.bits === 32 || cog.sampleFormat === 3);
+      product = heights ? 'dsmRaster' : 'image';
+      bbox =
+        cog.epsg === LV95_EPSG
+          ? lv95BoxToWgs84(cogBox(cog))
+          : transformBox(cogBox(cog), crs, crsSync(4326)) || [0, 0, 0, 0];
+      const lat = (bbox[1] + bbox[3]) / 2;
+      const metres = crs.geographic ? cog.pixelSize * 111_320 * Math.cos((lat * Math.PI) / 180) : cog.pixelSize;
+      maximumLevel = maximumLevelFor(metres, lat);
+      const pixel = `${crs.geographic ? '≈ ' : ''}${formatNumber(metres, { maximumFractionDigits: metres < 10 ? 3 : 0 })} m`;
+      info = `COG · ${heights ? t('heights (Float32)') : `${cog.samples} × ${cog.bits} Bit`} · ${pixel} · ${cog.epsg === LV95_EPSG ? 'LV95' : `EPSG:${cog.epsg}`}`;
+      style = defaultStyle(cog, { heights });
+      cogInfo = cog;
     } else {
       let header;
       try {
@@ -357,7 +417,17 @@ export function createImportedLayers({
       flight,
       cloud: null,
       cloudOn: false,
+      // COG: geöffneter Kopf, System, Symbolisierung (gewählt und aufgelöst).
+      cog: cogInfo,
+      crs: kind === 'copc' ? crsSync(LV95_EPSG) : crs,
+      style,
+      resolved: null,
+      statsCache: new Map(),
+      tiles: cogInfo ? createBandTileCache(cogInfo, readAny) : null,
+      // Datum der Daten (Data-Info): STAC-Item, sonst GeoTIFF, sonst Name.
+      dataDate: dataDateFrom({ stac: stacDate, tiff: cogInfo?.dateTime, name: `${label} ${fileName}` }),
     };
+    if (cogInfo) entry.resolved = await resolveStyle(cogInfo, style, { cache: entry.statsCache, fetchImpl: readAny });
     if (kind === 'copc') {
       entry.cloud = createPointCloud(descriptor, { index: fixedIndex(flight), clock: STILL_CLOCK, fetchImpl: readAny });
       if (viewer) entry.cloud.init(viewer);
@@ -378,6 +448,7 @@ export function createImportedLayers({
     }
     entries = entries.filter((item) => item.id !== id);
     localFiles.delete(entry.url);
+    signers.delete(entry.url);
     sync();
     changed();
     return true;
@@ -392,6 +463,163 @@ export function createImportedLayers({
     sync();
     changed();
     return true;
+  }
+
+  /** Der sichtbare Ausschnitt im System eines Imports (für DRA), oder null. */
+  function viewBoxOf(entry) {
+    const rect = viewer?.camera?.computeViewRectangle?.();
+    if (!rect) return null;
+    const deg = 180 / Math.PI;
+    const view = [rect.west * deg, rect.south * deg, rect.east * deg, rect.north * deg];
+    const box = transformBox(view, crsSync(4326), entry.crs);
+    const own = cogBox(entry.cog);
+    if (!box) return null;
+    const cut = [Math.max(box[0], own[0]), Math.max(box[1], own[1]), Math.min(box[2], own[2]), Math.min(box[3], own[3])];
+    return cut[0] < cut[2] && cut[1] < cut[3] ? cut : null;
+  }
+
+  /** Die Symbolisierung neu auflösen (Streckung, DRA) und neu malen. */
+  async function refreshStyle(entry) {
+    const resolved = await resolveStyle(entry.cog, entry.style, {
+      box: entry.style.dra ? viewBoxOf(entry) : null,
+      cache: entry.statsCache,
+      fetchImpl: readAny,
+    });
+    if (!byId(entry.id)) return;
+    entry.resolved = resolved;
+    detach(entry.id);
+    sync();
+    changed();
+  }
+
+  /**
+   * Die Symbolisierung eines COG-Imports ändern (Teile genügen).
+   * @returns {Promise<boolean>}
+   */
+  async function setStyle(id, patch = {}) {
+    const entry = byId(id);
+    if (!entry?.cog) return false;
+    entry.style = { ...entry.style, ...patch };
+    await refreshStyle(entry);
+    return true;
+  }
+
+  /** DRA: nach jeder Kamerabewegung die Streckung aus dem Ausschnitt. */
+  let draTimer = null;
+  function onCameraIdle() {
+    clearTimeout(draTimer);
+    draTimer = setTimeout(() => {
+      for (const entry of entries)
+        if (enabled && entry.visible && entry.style?.dra) void refreshStyle(entry).catch((error) => console.warn('[Import] DRA failed:', error));
+    }, 250);
+  }
+
+  /** Info-XYZ: die Werte der Rasterzelle je sichtbarem COG-Import (alle Bänder). */
+  async function probeSection(point) {
+    if (!enabled || !Number.isFinite(point?.east)) return null;
+    const lv95 = crsSync(LV95_EPSG);
+    const rows = [];
+    for (const entry of [...entries].reverse()) {
+      if (entry.kind !== 'cog' || !entry.visible || !entry.cog) continue;
+      const [x, y] = entry.crs.epsg === LV95_EPSG ? [point.east, point.north] : entry.crs.forward(...lv95.inverse(point.east, point.north));
+      const values = await pixelValues(entry.cog, x, y, { fetchImpl: readAny }).catch(() => null);
+      if (!values) continue;
+      const heights = entry.descriptor.product === 'dsmRaster';
+      const text = values.map((v, k) => (values.length > 1 ? `${k + 1}: ` : '') + (Number.isFinite(v) ? formatNumber(v, { maximumFractionDigits: heights ? 2 : 3 }) : '–')).join(' · ');
+      const when = formatDataDate(entry.dataDate);
+      rows.push({ label: `${heights ? `${entry.name} · ${t('Height')}` : entry.name}${when ? ` · ${when}` : ''}`, value: heights && Number.isFinite(values[0]) ? `${text} m` : text });
+    }
+    return rows.length ? { title: t('Imported layers'), accent: true, rows, copy: rows.map((row) => row.value).join('\t') } : null;
+  }
+
+  /**
+   * Data-Info: je sichtbarem COG-Import an der Stelle ein Abschnitt mit
+   * dem Zellwert (Höhe bzw. Bänder), Zellgrösse, System und Quelle; der
+   * jüngste (oberste) zuerst.
+   */
+  async function describeAt(point) {
+    if (!enabled || !Number.isFinite(point?.east)) return [];
+    const lv95 = crsSync(LV95_EPSG);
+    const sections = [];
+    for (const entry of [...entries].reverse()) {
+      if (entry.kind !== 'cog' || !entry.visible || !entry.cog) continue;
+      const [x, y] = entry.crs.epsg === LV95_EPSG ? [point.east, point.north] : entry.crs.forward(...lv95.inverse(point.east, point.north));
+      const values = await pixelValues(entry.cog, x, y, { fetchImpl: readAny }).catch(() => null);
+      if (!values || values.every((value) => Number.isNaN(value))) continue;
+      const heights = entry.descriptor.product === 'dsmRaster';
+      const cog = entry.cog;
+      const number = (value) => (Number.isFinite(value) ? formatNumber(value, { maximumFractionDigits: heights ? 2 : 3 }) : t('No data'));
+      const valueRow = heights
+        ? { label: t('Height'), value: Number.isFinite(values[0]) ? `${number(values[0])} m` : t('No data') }
+        : values.length > 1
+          ? { label: t('Bands'), value: values.map((value, k) => `${k + 1}: ${number(value)}`).join(' · ') }
+          : { label: t('Value'), value: number(values[0]) };
+      let source = entry.url || '';
+      try {
+        if (/^https?:/.test(source)) source = new URL(source).host;
+      } catch {
+        /* Adresse bleibt, wie sie ist */
+      }
+      const when = formatDataDate(entry.dataDate);
+      sections.push({
+        rank: 0,
+        title: entry.name,
+        subtitle: [when, t('Imported layers'), entry.origin === 'local' ? t('Local file') : t('Online')].filter(Boolean).join(' · '),
+        rows: [
+          valueRow,
+          { label: t('Date of the data'), value: when ? `${when} (${dataDateOrigin(entry.dataDate)})` : t('unknown') },
+          { label: t('Cell size'), value: `${formatNumber(cog.pixelSize, { maximumSignificantDigits: 4 })} ${entry.crs.geographic ? '°' : 'm'}` },
+          { label: t('Extent'), value: `${formatNumber(cog.width)} × ${formatNumber(cog.height)} px · ${cog.samples} × ${cog.bits} Bit` },
+          { label: t('Reference system'), value: entry.crs.epsg === LV95_EPSG ? 'CH1903+ / LV95 (EPSG:2056)' : `EPSG:${entry.crs.epsg} · ${entry.crs.name || ''}` },
+          ...(source ? [{ label: t('Source'), value: source }] : []),
+        ],
+      });
+    }
+    return sections;
+  }
+
+  /** Sichtbare importierte Punktwolken (Einstellungen ▸ Darstellung der aktiven Layer). */
+  function pointClouds() {
+    if (!enabled) return [];
+    return entries.filter((entry) => entry.kind === 'copc' && entry.visible && entry.cloud).map((entry) => ({ id: entry.id, name: entry.name, module: entry.cloud }));
+  }
+
+  /** Für Werkzeuge und Export: alles, was man zum Lesen eines Imports braucht. */
+  function sourceOf(id) {
+    const entry = byId(id);
+    if (!entry) return null;
+    return {
+      id: entry.id,
+      name: entry.name,
+      kind: entry.kind,
+      origin: entry.origin,
+      url: entry.url,
+      product: entry.descriptor.product,
+      bbox: entry.flight.bbox,
+      cog: entry.cog,
+      crs: entry.crs,
+      epsg: entry.kind === 'copc' ? LV95_EPSG : entry.cog?.epsg ?? null,
+      bands: entry.cog ? entry.cog.samples : 0,
+      style: entry.style ? { ...entry.style } : null,
+      resolved: entry.resolved ? { ...entry.resolved } : null,
+      visible: entry.visible,
+      fetchImpl: readAny,
+    };
+  }
+
+  /** Die Export-Beschreibung eines Imports (export/exportDialog.js). */
+  function exportOf(entry) {
+    const base = entry.name.replace(/\.(tiff?|copc\.laz|laz)$/i, '');
+    if (entry.kind === 'copc')
+      return { kind: 'pointcloud', title: entry.name, baseName: base, bbox: entry.flight.bbox, sourceEpsg: LV95_EPSG, pointcloud: { url: entry.url, fetchImpl: readAny } };
+    return {
+      kind: 'raster',
+      title: entry.name,
+      baseName: base,
+      bbox: entry.flight.bbox,
+      sourceEpsg: entry.cog.epsg,
+      raster: { cog: entry.cog, crs: entry.crs, fetchImpl: readAny, bands: entry.cog.samples, heights: entry.descriptor.product === 'dsmRaster', url: entry.url, style: entry.resolved },
+    };
   }
 
   /** Zum Import hinfliegen (sein Rechteck mit etwas Rand). */
@@ -451,6 +679,7 @@ export function createImportedLayers({
     init(nextViewer) {
       viewer = nextViewer;
       marks.attach(viewer);
+      viewer?.camera?.moveEnd?.addEventListener?.(onCameraIdle);
       for (const entry of entries) entry.cloud?.init(viewer);
     },
     attachMapStackController(controller) {
@@ -477,6 +706,13 @@ export function createImportedLayers({
     importUrl,
     importFile,
     remove,
+    setStyle,
+    sourceOf,
+    probeSection,
+    describeAt,
+    pointClouds,
+    /** Lesen wie die Ebene: lokale Dateien über File.slice, signierte Adressen. */
+    fetch: readAny,
     updateImport: update,
     flyTo,
     setLocalFiles,
@@ -487,6 +723,8 @@ export function createImportedLayers({
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    /** Zoom auf Layer: alle COG/COPC-Importe. */
+    getExtent: () => unionBoxes(entries.map((entry) => entry.flight?.bbox)),
     getParams: () => ({}),
     setParams: () => false,
     setRowControlsListener(listener) {
@@ -518,6 +756,9 @@ export function createImportedLayers({
                 }
               : null,
           info: `${entry.origin === 'local' ? t('Local file') : t('Online')} · ${entry.info}`,
+          exportLabel: t('Export {name}', { name: entry.name }),
+          onExport: () => requestExport(exportOf(entry)),
+          onZoom: () => zoomToExtent(entry.flight.bbox),
           onToggle: () => update(entry.id, { visible: !entry.visible }),
           onTransparency: (value) => update(entry.id, { opacity: 1 - Number(value) / 100 }),
           onRemove: () => remove(entry.id),
@@ -535,6 +776,7 @@ export function createImportedLayers({
           slider: null,
           info: t('Local file'),
           onToggle: () => fileApi?.setVisible(row.id, !visible),
+          onZoom: () => fileApi?.flyTo?.(row.id),
           onRemove: () => fileApi?.remove(row.id),
         };
       });
@@ -554,6 +796,8 @@ export function createImportedLayers({
     },
     diagnostics: () => ({ enabled, entries: entries.length, files: files.length, owned: owned.size }),
     destroy() {
+      clearTimeout(draTimer);
+      viewer?.camera?.moveEnd?.removeEventListener?.(onCameraIdle);
       for (const entry of [...entries]) remove(entry.id);
       unsubscribeMap?.();
       listeners.clear();

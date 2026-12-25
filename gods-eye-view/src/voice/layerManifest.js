@@ -168,6 +168,18 @@ const layers = [
     noQuery: 'temporary raster result of the DSM difference tool; no countable records',
   },
   {
+    id: 'drawings',
+    aliases: ['drawings', 'drawn shapes', 'zeichnungen'],
+    context: false,
+    noQuery: 'areas, lines and pins drawn by hand in this session; no countable records',
+  },
+  {
+    id: 'analysis-results',
+    aliases: ['analysis results', 'contour lines', 'analyse ergebnisse'],
+    context: false,
+    noQuery: 'results of the raster and point cloud tools of this session; no countable records',
+  },
+  {
     id: 'imported-layers',
     aliases: ['imported layers', 'imports', 'importierte layer'],
     context: false,

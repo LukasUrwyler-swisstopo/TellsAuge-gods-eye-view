@@ -2,10 +2,16 @@ import { watch } from 'vue';
 import { SceneDirector } from '../scenes/director.js';
 import { initAnnotations } from '../annotations/index.js';
 import { initDrawTool } from '../annotations/drawTool.js';
+import { DRAWINGS_LAYER_ID } from '../annotations/drawingsLayer.js';
 import { initMapProbeTools } from '../probe/mapProbeTools.js';
 import { initDrawExport } from '../export/drawExport.js';
 import { initCoordinateEntry } from '../coordinates/coordinateEntry.js';
 import { initCursorReadout } from '../coordinates/cursorReadout.js';
+import { initMap2d } from '../map2d/map2dView.js';
+import { initGisTools } from '../gisTools/index.js';
+import { initActiveLayerSettings } from '../settings/activeLayerSettings.js';
+import { drawOrder } from '../ui/layerPanel.js';
+import { resortAllRankedImagery, setDrawRankProvider } from '../data/swissImageryOrder.js';
 import { initRightPaneSync } from '../ui/rightPaneSync.js';
 import { initMapLayout } from '../print/mapLayout.js';
 import {
@@ -119,6 +125,29 @@ export function createApplicationTools({
     markActions: drawMarkActions,
   });
   defer(() => drawTool?.destroy());
+  // Zeichnungen auch im Contents Pane unter "Temporäre Layer" (Layer
+  // "Zeichnungen", annotations/drawingsLayer.js): er spiegelt das Whiteboard;
+  // eine neue Form schaltet ihn ein und klappt die Gruppe auf, wie DSM-DIFF.
+  const drawingsLayer =
+    dataManager.layers.get(DRAWINGS_LAYER_ID)?.module ?? null;
+  if (drawingsLayer?.attachBoard) {
+    defer(drawingsLayer.attachBoard(annotations));
+    let drawnCount = drawingsLayer.list().length;
+    const offDrawings = annotations.onChange?.(() => {
+      const count = drawingsLayer.list().length;
+      if (
+        count > drawnCount &&
+        !dataManager.layers.get(DRAWINGS_LAYER_ID)?.enabled
+      ) {
+        void dataManager
+          .setEnabled(DRAWINGS_LAYER_ID, true, { origin: 'user' })
+          .catch((error) => console.warn('[Draw] layer not enabled:', error));
+        openLayerGroup('group:Temporary layers');
+      }
+      drawnCount = count;
+    });
+    if (typeof offDrawings === 'function') defer(offDrawings);
+  }
   // WERKZEUGE ▸ Zeichnen ▸ Exportieren: Gezeichnetes als KML / Shapefile.
   const drawExport = initDrawExport({
     annotations,
@@ -143,6 +172,30 @@ export function createApplicationTools({
     publish: (view) => displayStore.publishCursor(view),
   });
   defer(() => cursorReadout?.destroy());
+  // Navigieren ▸ Projektion: 2D-Karte in LV95 (Vorgabe in der Schweiz) oder
+  // einer anderen Projektion über dem Globus; der Globus ruht so lange.
+  // Darstellungsreihenfolge des Contents Pane: die Rasterebenen richten sich
+  // danach (oben in der Liste = darüber gezeichnet); eine Verschiebung
+  // ordnet die Ebenen des Globus neu.
+  setDrawRankProvider((layerId) => drawOrder.rankOf(layerId));
+  resortAllRankedImagery();
+  defer(
+    drawOrder.subscribe(() => {
+      if (resortAllRankedImagery()) viewer.scene.requestRender();
+    }),
+  );
+  defer(() => setDrawRankProvider(null));
+  const map2d = initMap2d({
+    viewer,
+    dataManager,
+    drawOrder,
+    annotations,
+    basemap: data.basemap,
+    publish: (view) => displayStore.publishGeo('mapProjection', view),
+    publishCursor: (view) => displayStore.publishCursor(view),
+    connect: connectDisplay,
+  });
+  defer(() => map2d?.destroy());
   // Rechte Register folgen der Layerauswahl (Layout ArcGIS Pro).
   const rightPaneSync = initRightPaneSync({
     setPanelCollapsed: (...args) => styleManager.setPanelCollapsed(...args),
@@ -222,6 +275,84 @@ export function createApplicationTools({
   defer(() => {
     for (const tool of geoTools) tool?.destroy?.();
   });
+  // Werkzeuge in der 2D-Karte: Zeichnen, Messen, Data-Info und Info-XYZ
+  // nehmen dort ihre Punkte aus OpenLayers (map2d/map2dView.js `setTool`)
+  // und rechnen wie im Globus weiter.
+  const measureTool = geoTools[0];
+  // Ribbon ▸ STAC-Suche, Raster- und Punktwolken-Funktionen (nach RustGIS):
+  // Panels im Bereich "Werkzeuge", Ergebnisse unter "Temporäre Layer".
+  const gisTools = initGisTools({
+    viewer,
+    dataManager,
+    annotations,
+    map2d,
+    publish: (id, view) => displayStore.publishGisTool(id, view),
+    publishExport: (view) => displayStore.publishGeo('exportDialog', view),
+    connect: connectDisplay,
+    toast,
+    // Werkzeuge (z.B. Zonenstatistik) können eine Fläche zeichnen lassen.
+    startDrawing: (shape) => {
+      drawTool.setShape(shape);
+      if (!drawTool.active) drawTool.setActive(true);
+    },
+  });
+  defer(() => gisTools.destroy());
+  // Einstellungen ▸ Darstellung der aktiven Layer: Farbton der Punktwolken.
+  const activeLayerSettings = initActiveLayerSettings({
+    viewer,
+    dataManager,
+    publish: (view) => displayStore.publishGeo('activeLayers', view),
+    connect: connectDisplay,
+  });
+  defer(() => activeLayerSettings.destroy());
+  // Ribbon ▸ Viewer ▸ Basemap: die Galerie folgt der Basemap-Wahl.
+  if (data.basemap) {
+    const publishGallery = (state) => displayStore.publishGeo('basemapGallery', state || data.basemap.getState?.() || null);
+    const offGallery = data.basemap.subscribe?.(publishGallery) || (() => {});
+    const offGalleryAct = connectDisplay({ selectBasemap: (id) => void data.basemap.select(id) });
+    publishGallery();
+    defer(() => {
+      offGallery();
+      offGalleryAct?.();
+    });
+  }
+  if (map2d) {
+    const DRAW_TYPES = { area: 'Polygon', route: 'LineString', pin: 'Point' };
+    const stopMapTools = watch(
+      () => [
+        displayStore.draw?.active,
+        displayStore.draw?.shape,
+        displayStore.measure?.open,
+        displayStore.measure?.mode,
+        displayStore.probe?.active,
+        displayStore.gisTools?.['point-series']?.picking,
+      ],
+      ([drawActive, drawShape, measureOpen, measureMode, probeActive, seriesPicking]) => {
+        if (seriesPicking)
+          map2d.setTool({ kind: 'probe', onClick: (lonLat) => gisTools.pickAt(lonLat) });
+        else if (drawActive)
+          map2d.setTool({
+            kind: 'draw',
+            type: DRAW_TYPES[drawShape] || 'Polygon',
+            onDone: (coordinates) => {
+              for (const [lon, lat] of coordinates) drawTool?.addVertex(lon, lat, 0);
+              void drawTool?.finish();
+            },
+          });
+        else if (measureOpen)
+          map2d.setTool({
+            kind: 'measure',
+            type: measureMode === 'polygon' ? 'Polygon' : 'LineString',
+            onDone: (coordinates) => measureTool?.measureLonLat?.(coordinates),
+          });
+        else if (probeActive)
+          map2d.setTool({ kind: 'probe', onClick: (lonLat, anchor) => probeTools?.probeAt?.(lonLat, anchor) });
+        else map2d.setTool(null);
+      },
+      { immediate: true },
+    );
+    defer(stopMapTools);
+  }
   // Ribbon ▸ Register ▸ Map-Viewer hinzufügen: weitere Kartenregister mit
   // eigener Kamera und Layer-Auswahl (app/mapViewers.js).
   const workspaceStore = useWorkspaceStore(applicationPinia());
@@ -410,7 +541,8 @@ export function createApplicationTools({
     // A panel's host may report it hidden while it is on screen; the panel
     // keeps drawing itself (see keepPanelRendering in embed.js).
     const hidden = document.hidden && !isEmbeddedInline();
-    viewer.useDefaultRenderLoop = !hidden;
+    // Die 2D-Karte deckt den Globus zu: er bleibt dann angehalten.
+    viewer.useDefaultRenderLoop = !hidden && !map2d?.active;
     cockpitCloudEffects?.setSuspended?.(hidden);
     if (!hidden) {
       data.presentation.flushVisible();

@@ -14,16 +14,20 @@ import { useLocaleStore } from '../../stores/locale.js';
 import { useProviderSettingsStore } from '../../stores/providerSettings.js';
 
 // Register "Einstellungen" (dritter Tab links, Layout Tell’s Auge): die
-// Einstellungen nach Kategorie, jede aufklappbar. Besitzer der Werte:
+// Einstellungen nach Zweck, jede Kategorie aufklappbar, die wichtigsten
+// zuerst und in einfacher Sprache:
+// Allgemein · Leistung & Bildqualität (eine Wahl, Details aufklappbar) ·
+// Gelände, Licht & Himmel · Koordinaten · Daten & Cache · Effekte (erweitert).
+// Besitzer der Werte:
 // - Sprache: Locale-Store (applicationShell), API-Schlüssel: keySetup.js
 //   (früher beide rechts in der Registerzeile unter dem Ribbon);
-// - Karte, Koordinaten, Daten: settings/settingsController.js;
-// - Anzeige & Effekte: VisualSettings über den Display-Store (früher das
-//   Register "Anzeige" rechts).
+// - Leistung, Gelände, Koordinaten, Daten: settings/settingsController.js;
+// - Effekte: VisualSettings über den Display-Store (früher das Register
+//   "Anzeige" rechts).
 // HUD-Layout und Sonar fehlen bewusst: das HUD-Layout würde Tell’s Auge
 // verlassen, das Sonar gibt es nur im Cyber-Stil.
 const display = useDisplayStore();
-const { view, models3d, parameters, appSettings } = storeToRefs(display);
+const { view, models3d, parameters, appSettings, activeLayers } = storeToRefs(display);
 const { picker } = storeToRefs(useLocaleStore());
 const provider = useProviderSettingsStore();
 const { view: keyView, controls: keyControls } = storeToRefs(provider);
@@ -35,14 +39,15 @@ const settings = computed(() => appSettings.value?.settings ?? null);
 const index = computed(() => appSettings.value?.flightIndex ?? null);
 const busy = computed(() => appSettings.value?.busy ?? null);
 
+
 // ── Kategorien: offen/zu je Kategorie, im Browser gemerkt ──
 const OPEN_KEY = 'gev:settings-open:v1';
 const readOpen = () => {
   try {
     const stored = JSON.parse(globalThis.localStorage?.getItem(OPEN_KEY) || 'null');
-    return Array.isArray(stored) ? stored : ['general'];
+    return Array.isArray(stored) ? stored : ['general', 'performance', 'layers'];
   } catch {
-    return ['general'];
+    return ['general', 'performance', 'layers'];
   }
 };
 const open = ref(new Set(readOpen()));
@@ -59,10 +64,13 @@ function toggleCategory(id, event) {
 }
 const CATEGORIES = computed(() => [
   { id: 'general', icon: 'tune', title: t('General') },
-  { id: 'map', icon: 'public', title: t('Map & 3D scene') },
+  { id: 'performance', icon: 'bolt', title: t('Performance & image quality') },
+  // Je eingeschaltete Punktwolke der Farbton (settings/activeLayerSettings.js).
+  { id: 'layers', icon: 'layers', title: t('Display of active layers') },
+  { id: 'scene', icon: 'landscape', title: t('Terrain, light & sky') },
   { id: 'coordinates', icon: 'my_location', title: t('Coordinates') },
-  { id: 'display', icon: 'visibility', title: t('Display & effects') },
   { id: 'data', icon: 'database', title: t('Data & cache') },
+  { id: 'effects', icon: 'auto_awesome', title: t('Effects (advanced)') },
 ]);
 
 // ── Allgemein ──
@@ -74,7 +82,39 @@ const keyCounts = computed(() => {
   return rows.length ? { set: rows.filter((row) => row.set).length, total: rows.length } : null;
 });
 
-// ── Karte ──
+// ── Leistung & Bildqualität: eine Wahl für Detailstufe und Auflösung ──
+const PRESETS = Object.freeze({
+  fast: { quality: 'low', resolution: 'fast' },
+  balanced: { quality: 'normal', resolution: 'standard' },
+  best: { quality: 'high', resolution: 'sharp' },
+});
+const preset = computed(() => {
+  const quality = settings.value?.quality ?? 'high';
+  const resolution = settings.value?.resolution ?? 'sharp';
+  return Object.keys(PRESETS).find((id) => PRESETS[id].quality === quality && PRESETS[id].resolution === resolution) ?? 'custom';
+});
+const presetOptions = computed(() => [
+  { value: 'fast', label: t('Fast') },
+  { value: 'balanced', label: t('Balanced') },
+  { value: 'best', label: t('Best quality') },
+]);
+const presetHint = computed(
+  () =>
+    ({
+      fast: t('Smooth on weak graphics and slow connections; terrain and 3D tiles coarser.'),
+      balanced: t('Good detail at moderate load: the standard of the 3D engine.'),
+      best: t('Sharpest picture for a strong graphics card and a fast connection.'),
+      custom: t('Own combination: see the details below.'),
+    })[preset.value],
+);
+function choosePreset(id) {
+  const next = PRESETS[id];
+  if (!next) return;
+  set('quality', next.quality);
+  set('resolution', next.resolution);
+}
+
+// ── Detailstufe und Auflösung einzeln (Details) ──
 const qualityOptions = computed(() => [
   { value: 'low', label: t('Low'), attrs: { title: t('Coarser terrain and 3D tiles: faster, less data') } },
   { value: 'normal', label: t('Normal'), attrs: { title: t('Cesium standard detail') } },
@@ -161,22 +201,61 @@ const indexText = computed(() => {
           <p class="settings-hint">{{ t('Applies from the next start.') }}</p>
         </div>
 
-        <!-- Karte & 3D-Szene -->
-        <div v-else-if="category.id === 'map'" class="settings-body">
+        <!-- Leistung & Bildqualität: eine Wahl, die Einzelwerte als Details -->
+        <div v-else-if="category.id === 'performance'" class="settings-body">
+          <div class="settings-row settings-row--stack">
+            <span class="settings-label">{{ t('Performance') }}</span>
+            <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('Performance')" :options="presetOptions" :model-value="preset" @update:model-value="choosePreset" />
+          </div>
+          <p class="settings-hint">{{ presetHint }}</p>
+          <details class="settings-details" :open="preset === 'custom'">
+            <summary>{{ t('Details') }}</summary>
+            <div class="settings-row settings-row--stack">
+              <span class="settings-label">{{ t('Level of detail (terrain and 3D tiles)') }}</span>
+              <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('Level of detail')" :options="qualityOptions" :model-value="settings?.quality ?? 'normal'" @update:model-value="set('quality', $event)" />
+            </div>
+            <div class="settings-row settings-row--stack">
+              <span class="settings-label">{{ t('Render resolution (screen pixels)') }}</span>
+              <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('Render resolution')" :options="resolutionOptions" :model-value="settings?.resolution ?? 'standard'" @update:model-value="set('resolution', $event)" />
+            </div>
+          </details>
+        </div>
+
+        <!-- Darstellung der aktiven Layer: je eingeschalteter Layer seine Regler
+             (Punktwolken, DSM-Raster, Importe; settings/activeLayerSettings.js) -->
+        <div v-else-if="category.id === 'layers'" class="settings-body">
+          <p v-if="!activeLayers?.items?.length" class="settings-hint">{{ t('Switch on a point cloud, a DSM raster or an imported raster in the Contents Pane: its display settings appear here.') }}</p>
+          <div v-for="item in activeLayers?.items || []" :key="item.key" class="settings-row settings-row--stack" :data-layer-setting="item.key">
+            <span class="settings-label settings-layer-name" :title="item.name">{{ item.name }}</span>
+            <template v-for="control in item.controls" :key="control.param">
+              <div v-if="control.type === 'slider'" class="settings-row" :title="control.title">
+                <span class="settings-label">{{ control.label }}</span>
+                <UiSlider class="settings-slider" :min="control.min" :max="control.max" :step="control.step" :model-value="control.value" :aria-label="`${item.name} · ${control.label}`" @update:model-value="act('setActiveLayerParam', item.key, control.param, $event)" />
+                <span class="settings-number">{{ control.text }}</span>
+              </div>
+              <label v-else-if="control.type === 'select'" class="settings-row" :title="control.title">
+                <span class="settings-label">{{ control.label }}</span>
+                <select class="settings-select" :value="control.value" @change="act('setActiveLayerParam', item.key, control.param, $event.target.value)">
+                  <option v-for="option in control.options" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+              </label>
+              <label v-else-if="control.type === 'check'" class="settings-check" :title="control.title">
+                <input type="checkbox" :checked="control.value" @change="act('setActiveLayerParam', item.key, control.param, $event.target.checked)" />
+                <span>{{ control.label }}</span>
+              </label>
+            </template>
+          </div>
+          <p v-if="activeLayers?.items?.some((item) => item.kind === 'pointcloud')" class="settings-hint">{{ t('Shading: like Potree (Eye-Dome Lighting); the strongest setting of the active point clouds applies to the whole view.') }}</p>
+        </div>
+
+        <!-- Gelände, Licht & Himmel: was die 3D-Szene zeigt -->
+        <div v-else-if="category.id === 'scene'" class="settings-body">
           <div class="settings-row">
             <span class="settings-label">{{ t('Terrain exaggeration') }}</span>
             <UiSlider class="settings-slider" :min="EXAGGERATION_RANGE.min" :max="EXAGGERATION_RANGE.max" :step="EXAGGERATION_RANGE.step" :model-value="settings?.exaggeration ?? 1" :aria-label="t('Terrain exaggeration')" @update:model-value="set('exaggeration', $event)" />
             <span class="settings-number">{{ exaggerationText }}</span>
           </div>
           <p class="settings-hint">{{ t('Terrain and 3D tiles; point clouds and drawings stay as they are.') }}</p>
-          <div class="settings-row settings-row--stack">
-            <span class="settings-label">{{ t('Level of detail') }}</span>
-            <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('Level of detail')" :options="qualityOptions" :model-value="settings?.quality ?? 'normal'" @update:model-value="set('quality', $event)" />
-          </div>
-          <div class="settings-row settings-row--stack">
-            <span class="settings-label">{{ t('Render resolution') }}</span>
-            <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('Render resolution')" :options="resolutionOptions" :model-value="settings?.resolution ?? 'standard'" @update:model-value="set('resolution', $event)" />
-          </div>
           <label class="settings-check">
             <input type="checkbox" :checked="settings?.atmosphere ?? true" @change="set('atmosphere', $event.target.checked)" />
             <span>{{ t('Sky, atmosphere and haze') }}</span>
@@ -190,6 +269,7 @@ const indexText = computed(() => {
             <input type="checkbox" :checked="settings?.depthTest ?? false" @change="set('depthTest', $event.target.checked)" />
             <span>{{ t('Terrain hides objects behind it') }}</span>
           </label>
+          <p class="settings-hint">{{ t('Off: point clouds and drawings stay visible even where the older terrain model lies above them (e.g. melted glaciers).') }}</p>
         </div>
 
         <!-- Koordinaten -->
@@ -209,8 +289,9 @@ const indexText = computed(() => {
           </dl>
         </div>
 
-        <!-- Anzeige & Effekte (früher Register "Anzeige") -->
-        <div v-else-if="category.id === 'display'" class="settings-body">
+        <!-- Effekte (erweitert; früher Register "Anzeige"): selten gebraucht -->
+        <div v-else-if="category.id === 'effects'" class="settings-body">
+          <p class="settings-hint">{{ t('Optional effects for presentations; for work with data they usually stay off.') }}</p>
           <h4 class="settings-subhead">{{ t('Image enhancement') }}</h4>
           <label class="settings-check">
             <input type="checkbox" :checked="view?.sharpen.active ?? false" @change="act('toggleSharpen')" />
@@ -246,7 +327,7 @@ const indexText = computed(() => {
             <span>{{ t('Celestial ring') }}</span>
           </label>
 
-          <h4 class="settings-subhead">{{ t('Overlays') }}</h4>
+          <h4 class="settings-subhead">{{ t('Live objects (World)') }}</h4>
           <label class="settings-check">
             <input type="checkbox" :checked="models3dOn" @change="act('toggleModels')" />
             <span>{{ t('3D aircraft models') }}</span>

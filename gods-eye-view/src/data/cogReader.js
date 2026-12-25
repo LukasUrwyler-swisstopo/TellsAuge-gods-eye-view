@@ -101,7 +101,10 @@ const TAG = Object.freeze({
   sampleFormat: 339,
   pixelScale: 33550,
   tiepoint: 33922,
+  dateTime: 306,
   geoKeys: 34735,
+  geoDoubles: 34736,
+  geoAscii: 34737,
   gdalNoData: 42113,
 });
 
@@ -128,6 +131,49 @@ export function epsgFromGeoKeys(keys) {
   }
   const code = found[PROJECTED_CS_KEY] ?? found[GEOGRAPHIC_CS_KEY] ?? null;
   return code && code !== 32767 ? code : null;
+}
+
+/**
+ * EPSG-Code auch für benutzerdefinierte Systeme (32767), wie sie Esri/FME
+ * für LV95 oft schreiben: ohne Code, aber mit Zitat "CH1903+ / LV95" bzw.
+ * mit den Parametern (Hotine Oblique Mercator, Falsch-Ost 2 600 000 /
+ * Falsch-Nord 1 200 000). Erkannt werden LV95 (2056) und LV03 (21781);
+ * sonst wie epsgFromGeoKeys.
+ * @param {number[]|undefined} keys Tag 34735 (GeoKeyDirectory)
+ * @param {number[]|undefined} doubles Tag 34736 (GeoDoubleParams)
+ * @param {number[]|undefined} asciiBytes Tag 34737 (GeoAsciiParams, Bytes)
+ */
+export function epsgFromGeoTiff(keys, doubles = [], asciiBytes = []) {
+  const direct = epsgFromGeoKeys(keys);
+  if (direct || !Array.isArray(keys) || keys.length < 4) return direct;
+  const entries = new Map();
+  for (let i = 0; i < keys[3]; i += 1) {
+    const at = 4 + i * 4;
+    if (at + 3 >= keys.length) break;
+    entries.set(keys[at], { location: keys[at + 1], count: keys[at + 2], value: keys[at + 3] });
+  }
+  const ascii = asciiBytes?.length ? String.fromCharCode(...Array.from(asciiBytes, Number)) : '';
+  const text = (id) => {
+    const entry = entries.get(id);
+    return entry?.location === TAG.geoAscii ? ascii.slice(entry.value, entry.value + entry.count) : '';
+  };
+  const number = (id) => {
+    const entry = entries.get(id);
+    if (!entry) return Number.NaN;
+    return entry.location === TAG.geoDoubles ? Number(doubles?.[entry.value]) : entry.location === 0 ? entry.value : Number.NaN;
+  };
+  // GTCitation (1026), PCSCitation (3073), GeogCitation (2049).
+  const citation = `${text(1026)} ${text(3073)} ${text(2049)}`.toUpperCase();
+  if (/LV95|EPSG\D{0,3}2056\b/.test(citation)) return 2056;
+  if (/LV03|EPSG\D{0,3}21781\b/.test(citation)) return 21781;
+  const near = (a, b, tolerance = 1) => Math.abs(a - b) < tolerance;
+  // Falsch-Ost/-Nord (3082/3083), Zentrum Länge (3088, sonst Ursprung 3080).
+  const east = number(3082);
+  const north = number(3083);
+  const lon = Number.isFinite(number(3088)) ? number(3088) : number(3080);
+  if (near(east, 2600000) && near(north, 1200000)) return 2056;
+  if (near(east, 600000) && near(north, 200000) && near(lon, 7.4395833, 0.001)) return 21781;
+  return null;
 }
 
 async function fetchRange(fetchImpl, url, start, length, signal) {
@@ -299,7 +345,9 @@ export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a
     compression: full.compression,
     noData: Number.isFinite(noData) ? noData : null,
     // Koordinatensystem laut GeoKeys (z.B. 2056 für LV95), null ohne Angabe.
-    epsg: epsgFromGeoKeys(directories[0].get(TAG.geoKeys)),
+    // TIFF-Tag DateTime "YYYY:MM:DD HH:MM:SS" (falls geschrieben), sonst null.
+    dateTime: directories[0].get(TAG.dateTime) ? String.fromCharCode(...Array.from(directories[0].get(TAG.dateTime), Number).filter((byte) => byte !== 0)).trim() || null : null,
+    epsg: epsgFromGeoTiff(directories[0].get(TAG.geoKeys), directories[0].get(TAG.geoDoubles), directories[0].get(TAG.geoAscii)),
     levels: images.map((image) => ({
       ...image,
       // Pixelgrösse dieser Stufe (Übersichten sind gerundet verkleinert).

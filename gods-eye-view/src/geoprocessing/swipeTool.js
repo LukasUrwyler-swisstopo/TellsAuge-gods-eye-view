@@ -150,7 +150,8 @@ export function initSwipeTool({
       const layer = layerFor(id);
       if (!layer) continue;
       layer.splitDirection = direction;
-      addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.survey + 0.6);
+      // Der Vergleich liegt über allen Ebenen der Liste.
+      addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.tool);
       layers.push(layer);
     }
     split = createImagerySplit({

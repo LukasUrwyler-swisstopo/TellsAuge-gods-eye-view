@@ -1,3 +1,4 @@
+import { unionBoxes } from '../../ui/zoomToLayer.js';
 import * as Cesium from 'cesium';
 import { t } from '../../i18n/index.js';
 import { worldClock } from '../../time/worldClock.js';
@@ -50,14 +51,15 @@ import {
 /** Höchstens so viele Punkte gleichzeitig im Bild. */
 const POINT_BUDGET = 2_000_000;
 /** Ein Knoten wird verfeinert, wenn sein Punktabstand am Bildschirm grösser ist. */
-const SPACING_PIXELS = 2.2;
+// Vorgabe beim Start (Einstellungen ▸ Darstellung der aktiven Layer ▸ Ausdünnung): 1 px.
+const SPACING_PIXELS = 1;
 /** Über dieser Kamerahöhe werden keine Punktwolken geladen (nur Marker). */
 const MAX_CAMERA_HEIGHT = 40_000;
 /** So viele Befliegungen gleichzeitig geöffnet (die nächsten zuerst). */
 const MAX_OPEN_FLIGHTS = 4;
 const PARALLEL_NODE_LOADS = 4;
 const REFINE_INTERVAL_MS = 700;
-const POINT_SIZE = 3;
+const POINT_SIZE = 2;
 /**
  * Abfrage "Info-XYZ": gesucht wird in einem Zylinder dieses Radius (m) um den
  * Klickstrahl, in den vollständigen Daten der Datei (alle Oktree-Stufen).
@@ -82,12 +84,14 @@ in vec3 position3DLow;
 in vec4 color;
 // Von Cesiums Primitive-Pipeline erwartet (Batch-Tabelle je Instanz).
 in float batchId;
+uniform float u_pointSize;
 out vec4 v_color;
 void main() {
   vec4 p = czm_computePosition();
   v_color = color;
   gl_Position = czm_modelViewProjectionRelativeToEye * p;
-  gl_PointSize = ${POINT_SIZE.toFixed(1)};
+  // Punktgrösse in Pixeln (Einstellungen ▸ Darstellung der aktiven Layer).
+  gl_PointSize = u_pointSize;
 }`;
 // Farbton verschieben (Regler "Farbton"): Drehung um die Grauachse (Rodrigues),
 // Helligkeit und Sättigung bleiben ungefähr; 0 lässt die Farben unverändert.
@@ -95,6 +99,9 @@ const FRAGMENT_SHADER = `
 uniform float u_hue;
 in vec4 v_color;
 void main() {
+  // Runde Punkte wie im COPC-Viewer des STAC-Monitors.
+  vec2 d = gl_PointCoord - vec2(0.5);
+  if (dot(d, d) > 0.25) discard;
   const vec3 k = vec3(0.57735027);
   vec3 c = v_color.rgb;
   float ca = cos(u_hue);
@@ -104,16 +111,18 @@ void main() {
 
 /**
  * Farbe für Punktwolken ohne RGB (bis 2025 alle; RGB führt swisstopo erst in
- * den COPC ab 2026): orange, damit sie sich von einer dunklen Basemap (Dark
- * Canvas) abheben. Abgestuft nach Höhe von dunkel nach hell – eine einzige
- * Farbe liesse ohne Schattierung keine Geländeform erkennen.
+ * den COPC ab 2026): der Höhenverlauf der DSM-Raster (rasterLayer.js
+ * HEIGHT_RAMP), vom tiefsten Punkt dunkelgrün über Gelb, Orange, Violett und
+ * Blau bis zum höchsten eisblau. Der Farbton lässt sich je Layer drehen
+ * (Einstellungen ▸ Darstellung der aktiven Layer).
  */
 const HEIGHT_RAMP = [
-  [150, 62, 0],
-  [214, 96, 0],
-  [255, 132, 10],
-  [255, 170, 58],
-  [255, 214, 140],
+  [18, 86, 44],
+  [236, 208, 58],
+  [232, 92, 38],
+  [142, 68, 172],
+  [46, 96, 214],
+  [158, 214, 250],
 ];
 function heightColor(fraction, target, offset) {
   const f = Math.min(1, Math.max(0, fraction)) * (HEIGHT_RAMP.length - 1);
@@ -172,6 +181,149 @@ export async function readCopcHeader(url, fetchImpl = (...args) => globalThis.fe
     points: Number(copc.header.pointCount) || 0,
     hasColor: copc.header.pointDataRecordFormat >= 7,
   };
+}
+
+/**
+ * Die Punkte einer COPC-Datei in einem LV95-Rechteck (Punktwolken-Funktionen,
+ * gisTools/pointCloudTools.js): alle Oktree-Knoten, die das Rechteck
+ * berühren, bis zu der Tiefe, deren Punktabstand `spacing` (m) erreicht
+ * (ohne Angabe: alle Stufen = alle Punkte). Je gelesenem Knoten kommen die
+ * Punkte im Rechteck als `onPoints(x, y, z, classification, count)`.
+ * Die Punktzahl im Rechteck wird geschätzt (Randknoten anteilig nach Fläche).
+ * Übersteigt sie `maxPoints`, liest `thin: true` nur die Stufen bis zur
+ * tiefsten, die noch passt (gröberer Punktabstand), sonst gibt es den Fehler.
+ * @param {string} url
+ * @param {number[]} bbox [Emin, Nmin, Emax, Nmax] im Bezugssystem der Datei.
+ * @param {{spacing?: number, maxPoints?: number, thin?: boolean, onPoints: Function, onProgress?: Function, signal?: AbortSignal, fetchImpl?: Function}} options
+ * @returns {Promise<{points: number, nodes: number, depth: number, thinned: boolean, spacing: number}>}
+ *   `points` = gelesene Punkte im Rechteck, `spacing` = Punktabstand der tiefsten gelesenen Stufe (m).
+ * @throws {Error} mit `code: 'too-many-points'`, wenn das Gebiet zu gross ist.
+ */
+export async function readCopcBox(
+  url,
+  bbox,
+  { spacing = 0, maxPoints = 30_000_000, thin = false, onPoints, onProgress = () => {}, signal, fetchImpl = (...args) => globalThis.fetch(...args) },
+) {
+  const { Copc, lazPerf } = await loadToolkit();
+  const getter = rangeGetter(url, fetchImpl);
+  const copc = await Copc.create(getter);
+  const root = await Copc.loadHierarchyPage(getter, copc.info.rootHierarchyPage);
+  const nodes = { ...root.nodes };
+  const pages = { ...root.pages };
+  const [cx0, cy0, , cx1] = copc.info.cube;
+  const cubeSize = cx1 - cx0;
+  const maxDepth = spacing > 0 ? Math.max(0, Math.ceil(Math.log2(copc.info.spacing / spacing))) : Infinity;
+  // Die Knoten im Rechteck (Verzeichnisseiten werden nachgeladen).
+  const found = [];
+  const queue = ['0-0-0-0'];
+  while (queue.length) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const key = queue.shift();
+    if (!nodes[key]) {
+      const page = pages[key];
+      if (!page) continue;
+      const subtree = await Copc.loadHierarchyPage(getter, page);
+      Object.assign(nodes, subtree.nodes);
+      Object.assign(pages, subtree.pages);
+      if (!nodes[key]) continue;
+    }
+    const [depth, x, y, z] = key.split('-').map(Number);
+    const size = cubeSize / 2 ** depth;
+    const nx = cx0 + x * size;
+    const ny = cy0 + y * size;
+    if (nx > bbox[2] || nx + size < bbox[0] || ny > bbox[3] || ny + size < bbox[1]) continue;
+    if (nodes[key].pointCount > 0) {
+      // Anteil des Knotens im Rechteck (Grundriss): Randknoten zählen nur teilweise.
+      const ix = Math.max(0, Math.min(nx + size, bbox[2]) - Math.max(nx, bbox[0]));
+      const iy = Math.max(0, Math.min(ny + size, bbox[3]) - Math.max(ny, bbox[1]));
+      found.push({ key, depth, estimate: (nodes[key].pointCount * ix * iy) / (size * size) });
+    }
+    if (depth < maxDepth)
+      for (let dx = 0; dx < 2; dx += 1)
+        for (let dy = 0; dy < 2; dy += 1)
+          for (let dz = 0; dz < 2; dz += 1) queue.push(`${depth + 1}-${2 * x + dx}-${2 * y + dy}-${2 * z + dz}`);
+  }
+  const { depth: limit, total } = copcDepthLimit(found, maxPoints);
+  if (total > maxPoints && (!thin || limit < 0)) {
+    const error = new Error(`Too many points (${Math.round(total)})`);
+    error.code = 'too-many-points';
+    error.points = Math.round(total);
+    throw error;
+  }
+  const keys = found.filter((node) => total <= maxPoints || node.depth <= limit).map((node) => node.key);
+  let read = 0;
+  let inBox = 0;
+  let next = 0;
+  let deepest = 0;
+  const worker = async () => {
+    for (let i = next++; i < keys.length; i = next++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const key = keys[i];
+      deepest = Math.max(deepest, Number(key.split('-')[0]));
+      const view = await Copc.loadPointDataView(getter, copc, nodes[key], { lazPerf });
+      const count = view.pointCount;
+      const getX = view.getter('X');
+      const getY = view.getter('Y');
+      const getZ = view.getter('Z');
+      let getClass = null;
+      try {
+        getClass = view.getter('Classification');
+      } catch {
+        getClass = null;
+      }
+      const xs = new Float64Array(count);
+      const ys = new Float64Array(count);
+      const zs = new Float64Array(count);
+      const cls = new Uint8Array(count);
+      let kept = 0;
+      for (let p = 0; p < count; p += 1) {
+        const px = getX(p);
+        const py = getY(p);
+        if (px < bbox[0] || px > bbox[2] || py < bbox[1] || py > bbox[3]) continue;
+        xs[kept] = px;
+        ys[kept] = py;
+        zs[kept] = getZ(p);
+        cls[kept] = getClass ? getClass(p) : 0;
+        kept += 1;
+      }
+      if (kept) onPoints(xs, ys, zs, cls, kept);
+      inBox += kept;
+      read += 1;
+      onProgress(read, keys.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, keys.length) }, worker));
+  return {
+    points: inBox,
+    nodes: keys.length,
+    depth: deepest,
+    thinned: total > maxPoints,
+    spacing: copc.info.spacing / 2 ** deepest,
+  };
+}
+
+/**
+ * Wie tief gelesen werden darf: die tiefste Stufe, bis zu der die geschätzten
+ * Punkte (alle Stufen darüber mitgezählt) `maxPoints` nicht übersteigen.
+ * @param {{depth: number, estimate: number}[]} nodes
+ * @param {number} maxPoints
+ * @returns {{depth: number, total: number}} depth -1: schon die Wurzel ist zu viel.
+ */
+export function copcDepthLimit(nodes, maxPoints) {
+  const perDepth = [];
+  let total = 0;
+  for (const node of nodes) {
+    perDepth[node.depth] = (perDepth[node.depth] || 0) + node.estimate;
+    total += node.estimate;
+  }
+  let depth = -1;
+  let cumulative = 0;
+  for (let d = 0; d < perDepth.length; d += 1) {
+    cumulative += perDepth[d] || 0;
+    if (cumulative > maxPoints) break;
+    depth = d;
+  }
+  return { depth, total };
 }
 
 /** LV95 + Gebrauchshöhe -> ECEF (WGS84). */
@@ -249,6 +401,20 @@ function nodeSphere(cloud, key) {
   return sphere;
 }
 
+/** Attribute eines gefundenen Punktes (Klasse, Intensität, Rückgabe, RGB). */
+function pointAttributes(cloud, hit) {
+  try {
+    const node = cloud?.full?.get(hit.key);
+    const g = node?.getters;
+    if (!g) return null;
+    const read = (name) => (g[name] ? Number(g[name](hit.index)) : undefined);
+    const rgb = g.Red && g.Green && g.Blue ? [read('Red'), read('Green'), read('Blue')].map((v) => (v > 255 ? Math.round(v / 257) : v)) : null;
+    return { classification: read('Classification'), intensity: read('Intensity'), returnNumber: read('ReturnNumber'), numberOfReturns: read('NumberOfReturns'), rgb };
+  } catch {
+    return null;
+  }
+}
+
 /** Einen Knoten mit seinen Originalkoordinaten lesen (gemerkt). */
 async function readFullNode(cloud, key) {
   const cached = cloud.full.get(key);
@@ -273,7 +439,16 @@ async function readFullNode(cloud, key) {
     y[i] = getY(i);
     z[i] = getZ(i);
   }
-  const entry = { x, y, z, count };
+  // Attribute für Info-XYZ (je Punkt gelesen, wenn er gefragt wird).
+  const getters = {};
+  for (const name of ['Classification', 'Intensity', 'ReturnNumber', 'NumberOfReturns', 'Red', 'Green', 'Blue']) {
+    try {
+      getters[name] = view.getter(name);
+    } catch {
+      /* Attribut fehlt in diesem Punktformat */
+    }
+  }
+  const entry = { x, y, z, count, getters };
   cloud.full.set(key, entry);
   cloud.fullPoints += count;
   for (const [oldKey, old] of cloud.full) {
@@ -487,7 +662,9 @@ async function buildNodePrimitive(cloud, key, shading) {
     geometryInstances: new Cesium.GeometryInstance({ geometry }),
     appearance,
     asynchronous: false,
-    allowPicking: false,
+    // Anwählbar: so stehen die Punktpixel im ID-Bild der Szene, an dem die
+    // Schattierung (EDL) sie vom Gelände unterscheidet (eyeDomeLighting.js).
+    allowPicking: true,
     compressVertices: false,
   });
   return { primitive, points: count };
@@ -518,9 +695,17 @@ export function createSpecialFlightPointCloudLayer(
   let lastError = null;
   let lastErrorAt = 0;
   let hint = '';
-  /** Farbton-Verschiebung in Grad (Regler "Farbton"), als Uniform an alle Knoten. */
+  /**
+   * Darstellung (Einstellungen ▸ Darstellung der aktiven Layer): Farbton in
+   * Grad und Punktgrösse in Pixeln als Uniforms an alle Knoten; Ausdünnung =
+   * Punktabstand am Bildschirm, ab dem ein Knoten verfeinert wird; EDL =
+   * Stärke der Schattierung (Eye-Dome-Lighting, eyeDomeLighting.js).
+   */
   let hue = 0;
-  const shading = { u_hue: 0 };
+  let pointSize = POINT_SIZE;
+  let thinning = SPACING_PIXELS;
+  let edl = 1;
+  const shading = { u_hue: 0, u_pointSize: POINT_SIZE };
   let timer = null;
   let refining = false;
   let releaseFollow = null;
@@ -705,7 +890,7 @@ export function createSpecialFlightPointCloudLayer(
             cloud.copc.info.spacing / 2 ** depth / (distance * pixelAngle);
           if (cloud.nodes[key].pointCount > 0)
             wanted.push({ id: `${flight.id}|${key}`, cloud, key, depth, distance });
-          if (spacingPixels > SPACING_PIXELS) {
+          if (spacingPixels > thinning) {
             const [, x, y, z] = key.split('-').map(Number);
             for (let child = 0; child < 8; child += 1)
               queue.push(
@@ -830,21 +1015,60 @@ export function createSpecialFlightPointCloudLayer(
     update() {
       return true;
     },
+    /** Einstellungen ▸ Darstellung der aktiven Layer: Farbton (settings/activeLayerSettings.js). */
+    settingsKind: 'pointcloud',
+    /** 2D-Karte: die Punktwolken dieser Ebene im Jahr der Zeitachse (map2d/pointCloud2d.js). */
+    clouds2d() {
+      if (!enabled) return [];
+      return yearFlights
+        .filter((flight) => typeof flight.pointcloud === 'string')
+        .map((flight) => ({ id: `${descriptor.id}|${flight.id}`, href: flight.pointcloud, bbox: flight.bbox, fetchImpl }));
+    },
     getParams() {
-      return { hue };
+      return { hue, pointSize, thinning, edl };
+    },
+    /** Zoom auf Layer: alle Assets des gezeigten Jahres (sonst alle Befliegungen). */
+    async getExtent() {
+      if (!yearFlights.length && !flights.length && !(index.entries?.() || []).length) {
+        // Ausgeschaltet und Verzeichnis noch nicht geladen: kurz darauf warten.
+        await Promise.race([index.ensure?.(), new Promise((resolve) => setTimeout(resolve, 8000))]).catch(() => null);
+      }
+      const list = yearFlights.length ? yearFlights : flights.length ? flights : flightsOf(index.entries?.() || [], descriptor);
+      return unionBoxes(list.map((flight) => flight.bbox));
     },
     setParams(params = {}) {
-      if (params.hue === undefined) return false;
-      const value = Number(params.hue);
-      if (!Number.isFinite(value)) return false;
-      hue = Math.max(-180, Math.min(180, Math.round(value)));
-      shading.u_hue = (hue * Math.PI) / 180;
-      viewer?.scene?.requestRender?.();
-      return true;
+      let changed = false;
+      const number = (key) => (params[key] === undefined ? NaN : Number(params[key]));
+      if (Number.isFinite(number('hue'))) {
+        hue = Math.max(-180, Math.min(180, Math.round(number('hue'))));
+        shading.u_hue = (hue * Math.PI) / 180;
+        changed = true;
+      }
+      if (Number.isFinite(number('pointSize'))) {
+        pointSize = Math.max(1, Math.min(12, number('pointSize')));
+        shading.u_pointSize = pointSize;
+        changed = true;
+      }
+      if (Number.isFinite(number('thinning'))) {
+        const next = Math.max(1, Math.min(12, number('thinning')));
+        if (next !== thinning) {
+          thinning = next;
+          // Andere Dichte: die Knotenwahl gleich neu.
+          if (enabled) void refine();
+        }
+        changed = true;
+      }
+      if (Number.isFinite(number('edl'))) {
+        edl = Math.max(0, Math.min(3, number('edl')));
+        changed = true;
+      }
+      if (changed) viewer?.scene?.requestRender?.();
+      return changed;
     },
     getRowControls() {
-      // Nur der Farbton-Regler und, wo nötig, ein kurzer Hinweis (Laden des
-      // Verzeichnisses, keine Daten, hineinzoomen); das Jahr steht im Kommentar.
+      // Nur, wo nötig, ein kurzer Hinweis (Laden des Verzeichnisses, keine
+      // Daten, hineinzoomen); das Jahr steht im Kommentar. Den Farbton stellt
+      // man in den Einstellungen ein (Darstellung der aktiven Layer).
       const status = index.status();
       let info;
       if (!status.ready && status.loading)
@@ -853,20 +1077,7 @@ export function createSpecialFlightPointCloudLayer(
         });
       else if (!flights.length) info = t('No flights with this product');
       else if (hint) info = hint;
-      return {
-        slider: {
-          id: 'hue',
-          label: t('Hue'),
-          ariaLabel: `${descriptor.name} · ${t('Hue')}`,
-          min: -180,
-          max: 180,
-          step: 10,
-          value: hue,
-          valueText: `${hue > 0 ? '+' : ''}${hue}°`,
-          params: (value) => ({ hue: Number(value) }),
-        },
-        info,
-      };
+      return { info };
     },
     getStats() {
       const status = index.status();
@@ -918,7 +1129,8 @@ export function createSpecialFlightPointCloudLayer(
         sections.push({
           rank: 0,
           title: `${SPECIAL_FLIGHT_GROUPS[descriptor.group]} · ${descriptor.panelName}`,
-          subtitle: flight.id,
+          // Zeitpunkt der Befliegung gleich sichtbar (auch zugeklappt).
+          subtitle: `${formatUtc(flight.time)} · ${flight.id}`,
           rows: [
             ...item.lead,
             { label: t('Flight'), value: formatUtc(flight.time) },
@@ -998,7 +1210,7 @@ export function createSpecialFlightPointCloudLayer(
         const across2 = Cesium.Cartesian3.magnitudeSquared(toRoot) - along * along;
         if (across2 > (root.radius + QUERY_RADIUS_M) ** 2) continue;
         const hit = await nearestPointOnRay(cloud, ray, { maxDistance, pixelAngle });
-        if (hit && (!best || hit.across < best.hit.across)) best = { hit, flight };
+        if (hit && (!best || hit.across < best.hit.across)) best = { hit, flight, cloud };
       }
       if (!best) return null;
       const { hit, flight } = best;
@@ -1013,6 +1225,7 @@ export function createSpecialFlightPointCloudLayer(
         flightId: flight.id,
         node: hit.key,
         index: hit.index,
+        attributes: pointAttributes(best.cloud, hit),
       };
     },
     diagnostics() {

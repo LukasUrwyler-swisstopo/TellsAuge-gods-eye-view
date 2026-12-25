@@ -1,4 +1,5 @@
 import { LayerPanel } from '../ui/layers.js';
+import { setSwissPreference, zoomToLayer } from '../ui/zoomToLayer.js';
 import { governorRequestRender } from '../renderGovernor.js';
 import { markDetectionSourcesChanged } from '../data/detection.js';
 
@@ -37,6 +38,11 @@ export class LayerPresentation {
     });
   }
   get panel() {
+    // Zoom auf Schweizer Layer wählt swisstopo 3D (maps/basemapControl.js).
+    if (!this._swissPreferenceSet && this.basemap?.preferSwiss) {
+      this._swissPreferenceSet = true;
+      setSwissPreference(() => this.basemap.preferSwiss());
+    }
     if (!this._panel)
       this._panel = new LayerPanel({
         weatherClock: this.weatherClock,
@@ -67,6 +73,8 @@ export class LayerPresentation {
         onHiddenRefresh: () => {
           this.pendingVisible = true;
         },
+        // Zoom auf Layer (Symbol neben der Checkbox).
+        zoomToLayer: (id) => zoomToLayer(id, this.manager.layers.get(id)?.module),
       });
     return this._panel;
   }

@@ -68,6 +68,8 @@ export const PANEL_LABEL_KEYS = Object.freeze({
   'ch-rm-dop': msg('DOP-8BIT'),
   'ch-rm-qdop': msg('Quick-DOP'),
   'ch-dsm-diff': msg('DSM-DIFF'),
+  drawings: msg('Drawings'),
+  'analysis-results': msg('Analysis results'),
   'imported-layers': msg('Imported layers'),
   'alpr-cameras': msg('Mapped ALPR Cameras'),
   'local-datacenters': msg('Data Centers'),

@@ -1,0 +1,97 @@
+/**
+ * @file Zoom auf Layer (Contents Pane, Symbol rechts neben der Checkbox),
+ * wie "Zoom To Layer" in ArcGIS Pro: die Kartenansicht (Globus oder 2D-Karte)
+ * zeigt die ganze Ausdehnung des Layers. Ein Layer nennt sie mit
+ * `getExtent()` ([W, S, O, N] in Grad, auch als Promise); bei mehreren
+ * Assets (z.B. DOP-8BIT) ist das die Vereinigung ihrer Rechtecke. Ohne
+ * Angabe: Schweizer Layer die Schweiz, alle anderen die ganze Welt.
+ * Das Hinfliegen stellt gisTools/index.js bereit (Globus und 2D-Karte).
+ * Liegt die Ausdehnung in der Schweiz, wird swisstopo 3D gewählt (nicht
+ * Google 3D), damit die Schweizer Layer immer auf demselben Globus liegen.
+ * @module ui/zoomToLayer
+ */
+
+export const SWISS_EXTENT = Object.freeze([5.96, 45.82, 10.49, 47.81]);
+export const WORLD_EXTENT = Object.freeze([-180, -60, 180, 75]);
+
+let zoomHandler = null;
+let swissPreference = null;
+
+/** Schweizer Zone für die Basemap-Wahl (wie maps/swissTerrainModel.js SWISS_AUTO_ZONE). */
+const SWISS_ZONE = Object.freeze([5.9, 45.75, 10.55, 47.85]);
+
+/** Wie swisstopo 3D gewählt wird (maps/basemapControl.js preferSwiss); gibt eine Abmeldung zurück. */
+export function setSwissPreference(handler) {
+  swissPreference = typeof handler === 'function' ? handler : null;
+  return () => {
+    if (swissPreference === handler) swissPreference = null;
+  };
+}
+
+/** Ob die Mitte eines Rechtecks in der Schweiz liegt (dann swisstopo 3D). */
+export function isSwissExtent(box) {
+  if (!validBox(box)) return false;
+  const lon = (box[0] + box[2]) / 2;
+  const lat = (box[1] + box[3]) / 2;
+  return lon >= SWISS_ZONE[0] && lon <= SWISS_ZONE[2] && lat >= SWISS_ZONE[1] && lat <= SWISS_ZONE[3];
+}
+
+/** Wie zu einem Rechteck geflogen wird; gibt eine Abmeldung zurück. */
+export function setExtentZoom(handler) {
+  zoomHandler = typeof handler === 'function' ? handler : null;
+  return () => {
+    if (zoomHandler === handler) zoomHandler = null;
+  };
+}
+
+/** Ob ein Rechteck [W, S, O, N] in Grad brauchbar ist. */
+export function validBox(box) {
+  if (!Array.isArray(box) || box.length < 4) return false;
+  const [west, south, east, north] = box;
+  return [west, south, east, north].every(Number.isFinite) && west <= east && south <= north && west >= -180 && east <= 180 && south >= -90 && north <= 90;
+}
+
+/** Vereinigung mehrerer Rechtecke; null ohne brauchbares. */
+export function unionBoxes(boxes) {
+  let out = null;
+  for (const box of boxes || []) {
+    if (!validBox(box)) continue;
+    out = out ? [Math.min(out[0], box[0]), Math.min(out[1], box[1]), Math.max(out[2], box[2]), Math.max(out[3], box[3])] : box.slice(0, 4);
+  }
+  return out;
+}
+
+/** Zu einem Rechteck fliegen; false, wenn es nicht geht. */
+export function zoomToExtent(box) {
+  if (!validBox(box) || !zoomHandler) return false;
+  try {
+    // Schweizer Layer: swisstopo 3D, vor dem Flug gewählt (greift in der Zone).
+    if (isSwissExtent(box)) swissPreference?.();
+  } catch (error) {
+    console.warn('[Data] swisstopo 3D preference failed:', error);
+  }
+  try {
+    zoomHandler(box.slice(0, 4));
+    return true;
+  } catch (error) {
+    console.warn('[Data] zoom to extent failed:', error);
+    return false;
+  }
+}
+
+/** Ausdehnung eines Layers: getExtent(), sonst die Schweiz bzw. die Welt. */
+export async function layerExtent(id, module) {
+  try {
+    const box = await module?.getExtent?.();
+    if (validBox(box)) return box.slice(0, 4);
+  } catch (error) {
+    console.warn(`[Data] ${id} getExtent failed:`, error);
+  }
+  const swiss = /^ch-/.test(String(id)) || /swisstopo|meteoswiss|meteoschweiz|geo\.admin|bafu|glamos|\bsbb\b/i.test(`${module?.source || ''} ${module?.name || ''}`);
+  return [...(swiss ? SWISS_EXTENT : WORLD_EXTENT)];
+}
+
+/** Zoom auf einen Layer des Contents Pane. */
+export async function zoomToLayer(id, module) {
+  return zoomToExtent(await layerExtent(id, module));
+}

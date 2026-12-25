@@ -1,0 +1,536 @@
+import { formatNumber, msg, t } from '../i18n/index.js';
+import { assetYearLabel, assetsCovering } from '../geoprocessing/assets.js';
+import { alignedGrid } from '../geoprocessing/dsmDiff.js';
+import { readCopcBox } from '../layers/swissSpecialFlights/pointCloudLayer.js';
+import { pointInRing, ringArea, ringBbox } from './zonal.js';
+import { MAX_TOOL_CELLS, areaText, drawnAreas } from './rasterSources.js';
+
+/**
+ * @file Ribbon ▸ Punktwolken-Funktionen (nach RustGIS: lidar.grid und
+ * LiDAR-Statistik, crates/analysis/src/tools/lidar.rs; Apache-2.0, hier neu
+ * geschrieben), für die COPC-Punktwolken der Spezialbefliegungen:
+ * - DSM aus Punktwolke: die Punkte im Ausschnitt bzw. einer gezeichneten
+ *   Fläche in ein LV95-Raster (höchster, tiefster, mittlerer Punkt je Zelle
+ *   oder Punktdichte), wahlweise nur eine Klasse; Ergebnis-Layer, Export COG.
+ * - Punktwolken-Statistik in einer gezeichneten Fläche: Punktzahl, Dichte,
+ *   mittlerer Abstand, Höhen und Klassen.
+ * Gelesen werden nur die Oktree-Knoten im Gebiet (HTTP-Range, wie die Ebene).
+ * @module gisTools/pointCloudTools
+ */
+
+const RESOLUTIONS = [0.25, 0.5, 1, 2, 5, 10];
+/** Höchstens so viele Zellen für die "Fläche mit Punkten". */
+const MAX_COVER_CELLS = 4_000_000;
+const MAX_POINTS = 25_000_000;
+const metres = (value, digits = 2) => `${formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits })} m`;
+
+/** Klassen nach ASPRS LAS 1.4 (Auswahl). */
+export const LAS_CLASSES = Object.freeze({
+  0: msg('Never classified'),
+  1: msg('Unclassified'),
+  2: msg('Ground'),
+  3: msg('Low vegetation'),
+  4: msg('Medium vegetation'),
+  5: msg('High vegetation'),
+  6: msg('Building'),
+  7: msg('Low noise'),
+  9: msg('Water'),
+  17: msg('Bridge deck'),
+  18: msg('High noise'),
+});
+
+/** Klassenfilter: welche Punkte zählen. */
+export const CLASS_FILTERS = Object.freeze({
+  all: { label: msg('All points'), test: () => true },
+  'no-noise': { label: msg('Without noise (7, 18)'), test: (c) => c !== 7 && c !== 18 },
+  ground: { label: msg('Ground (2)'), test: (c) => c === 2 },
+  vegetation: { label: msg('Vegetation (3–5)'), test: (c) => c >= 3 && c <= 5 },
+  building: { label: msg('Buildings (6)'), test: (c) => c === 6 },
+});
+
+/**
+ * Punkte in ein Raster (Zellmitten-Raster `grid`): `statistic` 'max', 'min',
+ * 'mean' oder 'density' (Punkte je m²). Gibt Funktionen zum Sammeln und
+ * Abschliessen zurück (rein, testbar).
+ */
+export function createPointGridder(grid, statistic = 'max', classTest = () => true) {
+  const { originX, originY, width, height, res } = grid;
+  const cells = width * height;
+  const values = new Float32Array(cells).fill(Number.NaN);
+  const counts = new Uint32Array(cells);
+  const sums = statistic === 'mean' ? new Float64Array(cells) : null;
+  let used = 0;
+  return {
+    add(xs, ys, zs, cls, count) {
+      for (let i = 0; i < count; i += 1) {
+        if (!classTest(cls[i])) continue;
+        const col = Math.floor((xs[i] - originX) / res);
+        const row = Math.floor((originY - ys[i]) / res);
+        if (col < 0 || row < 0 || col >= width || row >= height) continue;
+        const cell = row * width + col;
+        const z = zs[i];
+        counts[cell] += 1;
+        used += 1;
+        if (statistic === 'max') {
+          if (!(values[cell] >= z)) values[cell] = z;
+        } else if (statistic === 'min') {
+          if (!(values[cell] <= z)) values[cell] = z;
+        } else if (statistic === 'mean') sums[cell] += z;
+      }
+    },
+    finish() {
+      if (statistic === 'mean') for (let c = 0; c < cells; c += 1) values[c] = counts[c] ? sums[c] / counts[c] : Number.NaN;
+      if (statistic === 'density') {
+        const area = res * res;
+        for (let c = 0; c < cells; c += 1) values[c] = counts[c] / area;
+      }
+      return { grid: { ...grid, values }, used, empty: counts.reduce((n, c) => n + (c === 0 ? 1 : 0), 0) };
+    },
+  };
+}
+
+/**
+ * Wählbare Punktwolken (COPC): importierte im Kartenausschnitt zuerst, dann
+ * die Spezialbefliegungen im Gebiet, zuletzt importierte ausserhalb.
+ */
+export async function cloudSources(ctx) {
+  const front = [];
+  const back = [];
+  const view = ctx.area()?.wgs84 ?? null;
+  for (const item of ctx.imports?.list?.() ?? []) {
+    if (item.kind !== 'copc') continue;
+    const source = ctx.imports.sourceOf?.(item.id);
+    if (!source) continue;
+    const b = source.bbox;
+    const inside = !view || !b || (b[0] < view[2] && b[2] > view[0] && b[1] < view[3] && b[3] > view[1]);
+    (inside ? front : back).push({
+      id: `import:${item.id}`,
+      label: `${t('Import')} · ${item.name}${inside ? '' : ` · ${t('outside the map view')}`}`,
+      href: source.url,
+    });
+  }
+  let flights = [];
+  try {
+    await ctx.index.ensure?.();
+    const assets = await assetsCovering(ctx.index.entries(), ctx.area(), ['pointcloud'], { fetchImpl: ctx.fetchImpl });
+    flights = assets.map((asset) => ({ id: asset.id, label: assetYearLabel(asset), href: asset.href }));
+  } catch (error) {
+    console.warn('[GIS] point cloud list failed:', error);
+  }
+  return [...front, ...flights, ...back];
+}
+
+/**
+ * Die Fläche, auf der Punkte liegen (für eine ehrliche Dichte, wenn eine
+ * gezeichnete Fläche über den Rand der Befliegung reicht): Punktzahlen in
+ * einem feinen Raster; zu dünn besetzte Zellen (im Mittel < 3 Punkte) werden
+ * zu 2×2 zusammengefasst, damit Lücken zwischen den Punkten nicht als leer
+ * zählen. Zellen am Rand zählen ganz.
+ * @param {Uint32Array} counts Punkte je Zelle, zeilenweise.
+ * @param {number} width
+ * @param {number} height
+ * @param {number} cell Zellgrösse (m).
+ * @returns {{area: number, cell: number}}
+ */
+export function coveredArea(counts, width, height, cell) {
+  let grid = counts;
+  let w = width;
+  let h = height;
+  let size = cell;
+  for (;;) {
+    let occupied = 0;
+    let points = 0;
+    for (let i = 0; i < grid.length; i += 1)
+      if (grid[i]) {
+        occupied += 1;
+        points += grid[i];
+      }
+    if (!occupied || points / occupied >= 3 || size >= 16 || (w < 2 && h < 2)) return { area: occupied * size * size, cell: size };
+    const nw = Math.ceil(w / 2);
+    const nh = Math.ceil(h / 2);
+    const next = new Uint32Array(nw * nh);
+    for (let r = 0; r < h; r += 1)
+      for (let c = 0; c < w; c += 1) next[(r >> 1) * nw + (c >> 1)] += grid[r * w + c];
+    grid = next;
+    w = nw;
+    h = nh;
+    size *= 2;
+  }
+}
+
+function tooManyText(error) {
+  return t('{points} million points in this area are too many (at most {max} million): zoom in, draw a smaller area or choose a larger cell size.', {
+    points: formatNumber((error.points || 0) / 1e6, { maximumFractionDigits: 1 }),
+    max: formatNumber(MAX_POINTS / 1e6),
+  });
+}
+
+// ── DSM aus Punktwolke ──────────────────────────────────────────────────────
+export function createPointCloudDsmTool(ctx) {
+  let state = null;
+  let controller = null;
+
+  function present() {
+    if (!state) {
+      ctx.publish('pc-dsm', { open: false, icon: 'blur_on', startLabel: t('New raster from point cloud') });
+      return;
+    }
+    const areas = drawnAreas(ctx.annotations?.list?.() || []);
+    ctx.publish('pc-dsm', {
+      open: true,
+      note: t('Rasterises the points of a special-flight point cloud (COPC) in the map view or a drawn area: highest point (DSM), lowest, mean or point density per cell. Only the octree nodes of the area are read.'),
+      fields: [
+        {
+          id: 'cloud',
+          type: 'select',
+          label: t('Point cloud'),
+          value: state.cloudId,
+          options: state.clouds.map((cloud) => ({ value: cloud.id, label: cloud.label })),
+          hint: state.loading ? t('Looking for point clouds in the map view …') : !state.clouds.length ? t('No point cloud in this view. Move the map to a special flight (Switzerland › swisstopo).') : '',
+        },
+        {
+          id: 'statistic',
+          type: 'segmented',
+          label: t('Value per cell'),
+          value: state.statistic,
+          options: [
+            { value: 'max', label: t('Max (DSM)'), title: t('Highest point per cell: surface model') },
+            { value: 'min', label: t('Min'), title: t('Lowest point per cell') },
+            { value: 'mean', label: t('Mean') },
+            { value: 'density', label: t('Density'), title: t('Points per m²') },
+          ],
+        },
+        {
+          id: 'classes',
+          type: 'select',
+          label: t('Classes'),
+          value: state.classes,
+          options: Object.entries(CLASS_FILTERS).map(([value, entry]) => ({ value, label: t(entry.label) })),
+        },
+        {
+          id: 'resolution',
+          type: 'select',
+          label: t('Cell size'),
+          value: String(state.resolution),
+          options: RESOLUTIONS.map((res) => ({ value: String(res), label: `${formatNumber(res)} m` })),
+        },
+        {
+          id: 'area',
+          type: 'select',
+          label: t('Area'),
+          value: state.areaId,
+          options: [{ value: 'view', label: t('Map view') }, ...areas.map((area) => ({ value: area.id, label: `${t('Drawn area')}: ${area.name}` }))],
+        },
+        { id: 'name', type: 'text', label: t('Output name (temporary layer)'), value: state.name, placeholder: t('Raster from point cloud') },
+      ],
+      busy: Boolean(controller),
+      progress: state.progress,
+      message: state.message,
+      rows: state.rows,
+      actions: [
+        { id: 'close', label: t('Close') },
+        ...(controller ? [{ id: 'cancel', label: t('Cancel') }] : []),
+        { id: 'compute', label: t('Calculate'), primary: true, disabled: Boolean(controller) || !state.cloudId },
+      ],
+    });
+  }
+
+  async function refresh() {
+    state.loading = true;
+    present();
+    state.clouds = await cloudSources(ctx);
+    state.loading = false;
+    if (!state.clouds.some((cloud) => cloud.id === state.cloudId)) state.cloudId = state.clouds[0]?.id ?? null;
+    present();
+  }
+
+  async function compute() {
+    const cloud = state.clouds.find((entry) => entry.id === state.cloudId);
+    if (!cloud) return;
+    const drawn = drawnAreas(ctx.annotations?.list?.() || []).find((entry) => entry.id === state.areaId);
+    const bbox = drawn ? ringBbox(drawn.ring) : ctx.area()?.lv95;
+    if (!bbox) return;
+    const res = Number(state.resolution);
+    const grid = alignedGrid(bbox, res);
+    state.rows = null;
+    if (!grid.width || !grid.height || grid.width * grid.height > MAX_TOOL_CELLS) {
+      state.message = { kind: 'warn', text: t('The area is too large for this cell size: zoom in or choose a larger cell size.') };
+      present();
+      return;
+    }
+    controller?.abort();
+    controller = new AbortController();
+    const own = controller;
+    state.message = { kind: 'info', text: t('Reading the point cloud …') };
+    state.progress = 0;
+    present();
+    try {
+      const filter = CLASS_FILTERS[state.classes] ?? CLASS_FILTERS.all;
+      const gridder = createPointGridder(grid, state.statistic, filter.test);
+      const density = state.statistic === 'density';
+      const read = await readCopcBox(cloud.href, bbox, {
+        // Für ein Raster genügt etwa ein halber Zellabstand; die Dichte braucht alle Punkte.
+        spacing: density ? 0 : res / 2,
+        maxPoints: MAX_POINTS,
+        // Zu viele Punkte: für Höhen gröbere Oktree-Stufen lesen statt abbrechen.
+        thin: !density,
+        signal: own.signal,
+        fetchImpl: ctx.fetchImpl,
+        onPoints: (xs, ys, zs, cls, count) => gridder.add(xs, ys, zs, cls, count),
+        onProgress: (done, total) => {
+          state.progress = done / Math.max(1, total);
+          present();
+        },
+      });
+      const { grid: result, used, empty } = gridder.finish();
+      if (!used) throw new Error(t('No points of these classes in this area.'));
+      const kind = { max: t('Max (DSM)'), min: t('Min'), mean: t('Mean'), density: t('Density') }[state.statistic];
+      const name = state.name.trim() || `${kind} · ${cloud.label.split(' · ')[0]} · ${formatNumber(res)} m`;
+      ctx.addAnalysisResult({
+        kind: 'grid',
+        name,
+        grid: result,
+        ramp: state.statistic === 'density' ? 'viridis' : 'terrain',
+        unit: state.statistic === 'density' ? t('pts/m²') : 'm',
+        info: `${kind} · ${formatNumber(res)} m · ${formatNumber(used)} ${t('points')}`,
+        source: `${t('Point cloud')} ${cloud.label}`,
+      });
+      state.rows = [
+        { label: t('Point cloud'), value: cloud.label },
+        { label: t('Points used'), value: `${formatNumber(used)} ${t('of')} ${formatNumber(read.points)} (${t('octree depth {d}', { d: read.depth })})` },
+        ...(read.thinned
+          ? [
+              {
+                label: t('Thinned'),
+                value: t('point spacing ≈ {spacing}: more than {max} million points in this area', {
+                  spacing: metres(read.spacing),
+                  max: formatNumber(MAX_POINTS / 1e6),
+                }),
+              },
+            ]
+          : []),
+        { label: t('Cells'), value: `${formatNumber(grid.width)} × ${formatNumber(grid.height)} · ${formatNumber(res)} m` },
+        { label: t('Cells without points'), value: formatNumber(empty) },
+        { label: t('Reference system'), value: 'LV95 (EPSG:2056) · LN02' },
+      ];
+      state.message = { kind: 'ok', text: t('"{name}" is listed under Temporary layers › Analysis results; Export saves it as COG.', { name }) };
+      state.name = '';
+    } catch (error) {
+      if (error?.name !== 'AbortError')
+        state.message = { kind: 'error', text: error?.code === 'too-many-points' ? tooManyText(error) : error?.message || String(error) };
+    } finally {
+      if (controller === own) controller = null;
+      state.progress = null;
+      present();
+    }
+  }
+
+  return {
+    id: 'pc-dsm',
+    open() {
+      state ||= { clouds: [], cloudId: null, statistic: 'max', classes: 'no-noise', resolution: 1, areaId: 'view', name: '', progress: null, message: null, rows: null, loading: false };
+      present();
+      void refresh();
+    },
+    close() {
+      controller?.abort();
+      controller = null;
+      state = null;
+      present();
+    },
+    get isOpen() {
+      return Boolean(state);
+    },
+    field(id, value) {
+      if (!state) return;
+      if (id === 'cloud') state.cloudId = value;
+      else if (id === 'statistic') state.statistic = value;
+      else if (id === 'classes') state.classes = value;
+      else if (id === 'resolution') state.resolution = Number(value);
+      else if (id === 'area') state.areaId = value;
+      else if (id === 'name') state.name = String(value).slice(0, 120);
+      present();
+    },
+    action(id) {
+      if (id === 'compute') void compute();
+      else if (id === 'cancel') {
+        controller?.abort();
+        controller = null;
+        present();
+      } else if (id === 'close') this.close();
+    },
+    present,
+  };
+}
+
+// ── Punktwolken-Statistik ───────────────────────────────────────────────────
+export function createPointCloudStatsTool(ctx) {
+  let state = null;
+  let controller = null;
+
+  function present() {
+    if (!state) {
+      ctx.publish('pc-stats', { open: false, icon: 'scatter_plot', startLabel: t('New point cloud statistics') });
+      return;
+    }
+    const areas = drawnAreas(ctx.annotations?.list?.() || []);
+    if (!areas.some((area) => area.id === state.areaId)) state.areaId = areas[0]?.id ?? null;
+    ctx.publish('pc-stats', {
+      open: true,
+      note: t('All points of a special-flight point cloud inside a drawn area: number, density, mean spacing, heights and classes.'),
+      fields: [
+        {
+          id: 'cloud',
+          type: 'select',
+          label: t('Point cloud'),
+          value: state.cloudId,
+          options: state.clouds.map((cloud) => ({ value: cloud.id, label: cloud.label })),
+          hint: state.loading ? t('Looking for point clouds in the map view …') : !state.clouds.length ? t('No point cloud in this view. Move the map to a special flight (Switzerland › swisstopo).') : '',
+        },
+        {
+          id: 'area',
+          type: 'select',
+          label: t('Drawn area'),
+          value: state.areaId,
+          options: areas.map((area) => ({ value: area.id, label: area.name })),
+          hint: areas.length ? '' : t('Draw an area first: Create › Draw › Area.'),
+        },
+      ],
+      busy: Boolean(controller),
+      progress: state.progress,
+      message: state.message,
+      rows: state.rows,
+      actions: [
+        { id: 'close', label: t('Close') },
+        ...(controller ? [{ id: 'cancel', label: t('Cancel') }] : []),
+        { id: 'compute', label: t('Calculate'), primary: true, disabled: Boolean(controller) || !state.cloudId || !state.areaId },
+      ],
+    });
+  }
+
+  async function compute() {
+    const cloud = state.clouds.find((entry) => entry.id === state.cloudId);
+    const area = drawnAreas(ctx.annotations?.list?.() || []).find((entry) => entry.id === state.areaId);
+    if (!cloud || !area) return;
+    controller?.abort();
+    controller = new AbortController();
+    const own = controller;
+    state.rows = null;
+    state.message = { kind: 'info', text: t('Reading the point cloud …') };
+    state.progress = 0;
+    present();
+    try {
+      let count = 0;
+      let sum = 0;
+      let sumSq = 0;
+      let min = Infinity;
+      let max = -Infinity;
+      const classes = new Map();
+      // Punkte je Zelle für die Fläche mit Punkten (1 m, bei grossen Flächen gröber).
+      const box = ringBbox(area.ring);
+      const cell = Math.max(1, Math.sqrt(((box[2] - box[0]) * (box[3] - box[1])) / MAX_COVER_CELLS));
+      const coverW = Math.max(1, Math.ceil((box[2] - box[0]) / cell));
+      const coverH = Math.max(1, Math.ceil((box[3] - box[1]) / cell));
+      const cover = new Uint32Array(coverW * coverH);
+      await readCopcBox(cloud.href, box, {
+        maxPoints: MAX_POINTS,
+        signal: own.signal,
+        fetchImpl: ctx.fetchImpl,
+        onPoints: (xs, ys, zs, cls, n) => {
+          for (let i = 0; i < n; i += 1) {
+            if (!pointInRing(xs[i], ys[i], area.ring)) continue;
+            const z = zs[i];
+            count += 1;
+            sum += z;
+            sumSq += z * z;
+            if (z < min) min = z;
+            if (z > max) max = z;
+            classes.set(cls[i], (classes.get(cls[i]) || 0) + 1);
+            const col = Math.min(coverW - 1, Math.floor((xs[i] - box[0]) / cell));
+            const row = Math.min(coverH - 1, Math.floor((box[3] - ys[i]) / cell));
+            cover[row * coverW + col] += 1;
+          }
+        },
+        onProgress: (done, total) => {
+          state.progress = done / Math.max(1, total);
+          present();
+        },
+      });
+      if (!count) throw new Error(t('No points in this area.'));
+      const polygon = ringArea(area.ring);
+      // Dichte nur über der Fläche mit Punkten: reicht die gezeichnete Fläche
+      // über den Rand der Befliegung, wäre sie sonst viel zu klein.
+      const covered = Math.min(polygon, coveredArea(cover, coverW, coverH, cell).area);
+      const density = count / covered;
+      const mean = sum / count;
+      const rows = [
+        { label: t('Drawn area'), value: `${area.name} · ${areaText(polygon)}` },
+        { label: t('Point cloud'), value: cloud.label },
+        { label: t('Points'), value: formatNumber(count) },
+        { label: t('Area with points'), value: `${areaText(covered)} (${formatNumber((100 * covered) / polygon, { maximumFractionDigits: 0 })} %)` },
+        { label: t('Density'), value: `${formatNumber(density, { maximumFractionDigits: 1 })} ${t('pts/m²')}` },
+        { label: t('Mean point spacing'), value: metres(Math.sqrt(1 / density)) },
+        { label: 'Min / Max', value: `${metres(min)} / ${metres(max)}` },
+        { label: t('Mean'), value: metres(mean) },
+        { label: t('Standard deviation'), value: metres(Math.sqrt(Math.max(0, sumSq / count - mean * mean))) },
+      ];
+      for (const [code, n] of [...classes].sort((a, b) => b[1] - a[1]))
+        rows.push({
+          label: `${t('Class')} ${code}`,
+          value: `${LAS_CLASSES[code] ? t(LAS_CLASSES[code]) : t('other')} · ${formatNumber(n)} (${formatNumber((100 * n) / count, { maximumFractionDigits: 1 })} %)`,
+        });
+      rows.push({ label: t('Heights'), value: 'LN02 (EPSG:5728)' });
+      state.rows = rows;
+      state.message = null;
+    } catch (error) {
+      if (error?.name !== 'AbortError')
+        state.message = { kind: 'error', text: error?.code === 'too-many-points' ? tooManyText(error) : error?.message || String(error) };
+    } finally {
+      if (controller === own) controller = null;
+      state.progress = null;
+      present();
+    }
+  }
+
+  return {
+    id: 'pc-stats',
+    open() {
+      state ||= { clouds: [], cloudId: null, areaId: null, progress: null, message: null, rows: null, loading: false };
+      present();
+      state.loading = true;
+      present();
+      void cloudSources(ctx).then((clouds) => {
+        if (!state) return;
+        state.clouds = clouds;
+        state.loading = false;
+        if (!clouds.some((cloud) => cloud.id === state.cloudId)) state.cloudId = clouds[0]?.id ?? null;
+        present();
+      });
+    },
+    close() {
+      controller?.abort();
+      controller = null;
+      state = null;
+      present();
+    },
+    get isOpen() {
+      return Boolean(state);
+    },
+    field(id, value) {
+      if (!state) return;
+      if (id === 'cloud') state.cloudId = value;
+      else if (id === 'area') state.areaId = value;
+      state.rows = null;
+      present();
+    },
+    action(id) {
+      if (id === 'compute') void compute();
+      else if (id === 'cancel') {
+        controller?.abort();
+        controller = null;
+        present();
+      } else if (id === 'close') this.close();
+    },
+    present,
+  };
+}

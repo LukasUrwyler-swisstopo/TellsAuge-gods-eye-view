@@ -242,7 +242,7 @@ export function ln02OffsetAtWgs84(lonDeg, latDeg, height = 0) {
  * auf einem groben Gitter: streng gerechnet an den Knoten, dazwischen
  * interpoliert der Aufrufer bilinear (`lv95At`).
  */
-export function mercatorTileLattice(x, y, level, size = 256, step = 8) {
+export function mercatorTileLattice(x, y, level, size = 256, step = 8, project = wgs84ToLv95) {
   const n = 2 ** level;
   const nodes = Math.ceil(size / step) + 1;
   const eastAt = new Float64Array(nodes * nodes);
@@ -257,7 +257,8 @@ export function mercatorTileLattice(x, y, level, size = 256, step = 8) {
       Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + py / size)) / n))) / RAD;
     for (let c = 0; c < nodes; c += 1) {
       const lon = ((x + (c * step + 0.5) / size) / n) * 360 - 180;
-      const [east, north] = wgs84ToLv95(lon, lat);
+      // `project`: LV95 als Vorgabe, sonst ein anderes System (Importe, Werkzeuge).
+      const [east, north] = project(lon, lat);
       eastAt[r * nodes + c] = east;
       northAt[r * nodes + c] = north;
       if (east < eastMin) eastMin = east;

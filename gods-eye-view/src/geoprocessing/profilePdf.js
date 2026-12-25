@@ -170,6 +170,16 @@ export function drawMapOverlay(ctx, profile, bbox, width, height, { unit = width
     ctx.fillStyle = '#1f1f1f';
     ctx.fillText(label, x + 5 * unit, y - 5 * unit);
   }
+  drawMapFurniture(ctx, bbox, width, height, { unit });
+}
+
+/**
+ * Massstabsbalken (unten links), Nordpfeil (Gitternord LV95, oben rechts)
+ * und Quelle (unten rechts) auf ein Kartenbild in LV95 zeichnen; auch für
+ * die Karte der Zonenstatistik (gisTools/zonalReport.js).
+ */
+export function drawMapFurniture(ctx, bbox, width, height, { unit = width / 300 } = {}) {
+  const [e0, , e1] = bbox;
   // Massstabsbalken (eben in LV95) unten links
   const metresPerPx = (e1 - e0) / width;
   const length = niceScaleLength(metresPerPx * width * 0.3);

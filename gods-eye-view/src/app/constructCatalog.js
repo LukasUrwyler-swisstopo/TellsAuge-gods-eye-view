@@ -38,6 +38,8 @@ import { createSwisstopoOverlayLayers } from '../data/swisstopoOverlays.js';
 import { createMeteoswissRadarLayer } from '../layers/meteoswissRadar/index.js';
 import { createSpecialFlightLayers } from '../layers/swissSpecialFlights/index.js';
 import { createDsmDiffLayer } from '../geoprocessing/dsmDiffLayer.js';
+import { createDrawingsLayer } from '../annotations/drawingsLayer.js';
+import { createAnalysisLayer } from '../gisTools/analysisLayer.js';
 import { createImportedLayers } from '../import/importedLayers.js';
 import { createApplicationStreetLevel } from './layers/streetLevel.js';
 import { createInfrastructureLayers } from '../data/infrastructure.js';
@@ -55,6 +57,10 @@ export const LOCAL_ONLY_LAYER_METADATA = Object.freeze([
   Object.freeze({ id: 'osm-places', disposition: 'local-only' }),
   // Temporäre Resultate der Geoverarbeitung (DSM-DIFF) gelten nur hier.
   Object.freeze({ id: 'ch-dsm-diff', disposition: 'local-only' }),
+  // Zeichnungen (Werkzeug Zeichnen) ebenso, wie das Whiteboard selbst.
+  Object.freeze({ id: 'drawings', disposition: 'local-only' }),
+  // Ergebnisse der Raster- und Punktwolken-Funktionen ebenso.
+  Object.freeze({ id: 'analysis-results', disposition: 'local-only' }),
   // Importierte Dateien und Online-Daten (Daten ▸ Import) ebenso.
   Object.freeze({ id: 'imported-layers', disposition: 'local-only' }),
 ]);
@@ -199,6 +205,8 @@ export function createApplicationCatalog({
         createMeteoswissRadarLayer(),
         ...createSpecialFlightLayers(),
         createDsmDiffLayer(),
+        createDrawingsLayer(),
+        createAnalysisLayer(),
         createImportedLayers(),
         ...createInfrastructureLayers(localGeoJsonServices),
         createApplicationCables({ source: sources.cables }),

@@ -1,6 +1,6 @@
 <script setup>
 import { storeToRefs } from 'pinia';
-import { computed, nextTick, watch } from 'vue';
+import { computed, h, nextTick, watch } from 'vue';
 import { t } from '../../../i18n/index.js';
 import UiButton from '../../kit/UiButton.vue';
 import { TOOL_GROUPS, useRibbonTools } from '../../ribbonTools.js';
@@ -14,6 +14,7 @@ import MeasurePanel from './MeasurePanel.vue';
 import ProfilePanel from './ProfilePanel.vue';
 import StacMonitorPanel from './StacMonitorPanel.vue';
 import SwipePanel from './SwipePanel.vue';
+import ToolFormPanel from './ToolFormPanel.vue';
 
 // Bereich "Werkzeuge": alle Werkzeuge des Ribbons, nach seinen Gruppen
 // geordnet. Jedes Werkzeug mit Einstellungen klappt hier auf, sobald es
@@ -29,7 +30,8 @@ const { expanded, focus } = storeToRefs(pane);
 const LABELS = {
   search: () => t('Search', { context: 'tool group' }),
   analysis: () => t('Analysis', { context: 'tool group' }),
-  geoprocessing: () => t('Geoprocessing', { context: 'tool group' }),
+  heights: () => t('Raster DSM/DTM functions'),
+  pointcloud: () => t('DSM/DTM point cloud functions'),
   create: () => t('Create', { context: 'tool group' }),
   data: () => t('Data', { context: 'tool group' }),
   share: () => t('Share', { context: 'tool group' }),
@@ -44,6 +46,13 @@ const PANELS = {
   profile: { component: ProfilePanel, persistent: true },
   'dsm-diff': { component: DsmDiffPanel, persistent: true },
   'map-layout': { component: MapLayoutDialog, persistent: true },
+  // Nach RustGIS (gisTools/): ein Formular-Panel für alle, je mit seiner Id.
+  ...Object.fromEntries(
+    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'vpc'].map((id) => [
+      id,
+      { component: { name: `ToolForm-${id}`, render: () => h(ToolFormPanel, { toolId: id, embedded: true }) }, persistent: true },
+    ]),
+  ),
 };
 
 const groups = computed(() =>

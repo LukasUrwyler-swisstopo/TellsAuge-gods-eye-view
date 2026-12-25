@@ -1,0 +1,725 @@
+import { formatNumber, msg, t } from '../i18n/index.js';
+import { crsFor, crsSync, gridTransform, inSwissArea, transformBox } from '../data/crsRegistry.js';
+import { cogBox, gridFromBand } from '../data/cogBands.js';
+import { lv95ToWgs84, wgs84ToLv95 } from '../data/lv95.js';
+import { rampRgb } from '../data/colorRamps.js';
+import { utmZone } from '../map2d/projections.js';
+import { writeGeoTiffBands, writeGeoTiffStreamed } from './geotiff.js';
+import { toKml } from './kml.js';
+import { shapefileFiles } from './shapefile.js';
+import { zipStored } from './zip.js';
+import {
+  ascText,
+  csvText,
+  dxfText,
+  geoJsonText,
+  gpxText,
+  pointsXyzText,
+  prjFor,
+  projectGeometry,
+  textBytes,
+  worldFile,
+  writeLas,
+  xyzText,
+} from './exportFormats.js';
+
+/**
+ * @file Das Pop-up "Export-Eigenschaften": jeder Export (Contents Pane,
+ * Werkzeuge, Ribbon) geht hier durch. Gewählt werden Dateiname, Format,
+ * Koordinatensystem (EPSG, mit Umprojektion), Ausdehnung (alles,
+ * Kartenausschnitt, gezeichnete Fläche) und je Art die Einstellungen:
+ * Raster Zellgrösse, Resampling, Bänder, Datentyp, NoData; Vektoren
+ * Nachkommastellen; Punktwolken Ausdünnung. Ziel: Download oder ein Ordner.
+ *
+ * Beschreibungen (`requestExport`):
+ * - `{kind: 'raster', raster: {grid} | {cog, crs, fetchImpl, bands, heights, style}}`
+ * - `{kind: 'vector', vector: {features}}` (WGS 84, `{name, kind, color, geometry, properties}`)
+ * - `{kind: 'pointcloud', pointcloud: {url, fetchImpl}}` (COPC, LV95)
+ * - `{kind: 'files', files: async () => [{name, bytes, type}]}` (fertige Dateien)
+ * je mit `title`, `baseName`, `bbox` (WGS 84) und `sourceEpsg`.
+ * @module export/exportDialog
+ */
+
+export const RASTER_FORMATS = Object.freeze([
+  { id: 'cog', label: msg('Cloud Optimized GeoTIFF (COG)') },
+  { id: 'tif', label: msg('GeoTIFF') },
+  { id: 'asc', label: msg('ESRI ASCII Grid (.asc, one band)') },
+  { id: 'xyz', label: msg('XYZ text (.xyz, one band)') },
+  { id: 'png', label: msg('Image PNG with world file (as shown)') },
+]);
+export const VECTOR_FORMATS = Object.freeze([
+  { id: 'geojson', label: msg('GeoJSON') },
+  { id: 'shp', label: msg('Shapefile (ZIP)') },
+  { id: 'kml', label: msg('KML (Google Earth, WGS 84)'), wgs84: true },
+  { id: 'gpx', label: msg('GPX (GPS, WGS 84)'), wgs84: true },
+  { id: 'dxf', label: msg('DXF (CAD, R12)') },
+  { id: 'csv', label: msg('CSV with WKT') },
+]);
+export const POINT_FORMATS = Object.freeze([
+  { id: 'las', label: msg('LAS 1.2') },
+  { id: 'xyz', label: msg('XYZ text (x y z class)') },
+]);
+const MAX_EXPORT_CELLS = 64_000_000;
+/** Raster-Funktionen, blockweise als GeoTIFF: bis 1 Mrd. Zellen (Dateigrenze 4 GB). */
+const MAX_STREAMED_CELLS = 1_000_000_000;
+const MAX_EXPORT_POINTS = 20_000_000;
+
+let current = null;
+
+/**
+ * Einen Export anfragen: öffnet immer das Pop-up "Export-Eigenschaften".
+ * @returns {boolean} false ohne Pop-up (Tests, vor dem Start).
+ */
+export function requestExport(descriptor) {
+  if (!current) {
+    console.warn('[Export] no export dialog');
+    return false;
+  }
+  current.open(descriptor);
+  return true;
+}
+
+/**
+ * Die wählbaren Koordinatensysteme für ein Gebiet (WGS 84): Quelle, in der
+ * Schweiz LV95/LV03, WGS 84, Web Mercator, UTM der Mitte, in Europa ETRS89
+ * UTM und LAEA, dazu "anderer Code".
+ */
+export function crsChoices(bbox, sourceEpsg) {
+  const lon = bbox ? (bbox[0] + bbox[2]) / 2 : 8.2;
+  const lat = bbox ? (bbox[1] + bbox[3]) / 2 : 46.8;
+  const zone = utmZone(lon);
+  const codes = [];
+  if (sourceEpsg) codes.push(sourceEpsg);
+  if (!bbox || inSwissArea(bbox)) codes.push(2056, 21781);
+  codes.push(4326, 3857, (lat < 0 ? 32700 : 32600) + zone);
+  if (lon > -32 && lon < 45 && lat > 30 && lat < 72) codes.push(25800 + zone, 3035);
+  return [...new Set(codes)];
+}
+
+/** Zellgrösse von einem System ins andere (Grad ↔ Meter an der Breite `lat`). */
+export function convertRes(res, from, to, lat) {
+  const perDegree = 111_320 * Math.cos((lat * Math.PI) / 180);
+  if (from.geographic && !to.geographic) return res * perDegree;
+  if (!from.geographic && to.geographic) return res / perDegree;
+  return res;
+}
+
+/** Ein Rechteck an der Zellgrösse ausgerichtet. */
+export function alignGrid(box, res) {
+  const originX = Math.floor(box[0] / res) * res;
+  const originY = Math.ceil(box[3] / res) * res;
+  return { originX, originY, width: Math.max(1, Math.ceil((box[2] - originX) / res)), height: Math.max(1, Math.ceil((originY - box[1]) / res)), res };
+}
+
+/** Ein Band aus einem Raster im Speicher in ein anderes Gitter (bilinear/nächster). */
+export function resampleGrid(source, sourceCrs, target, targetCrs, resampling = 'bilinear') {
+  const at = gridTransform(target, targetCrs, sourceCrs);
+  const out = new Float32Array(target.width * target.height);
+  const { values, width, height, originX, originY, res } = source;
+  const pixel = (c, r) => (c < 0 || r < 0 || c >= width || r >= height ? Number.NaN : values[r * width + c]);
+  for (let row = 0; row < target.height; row += 1)
+    for (let col = 0; col < target.width; col += 1) {
+      const [x, y] = at(col, row);
+      const fc = (x - originX) / res - 0.5;
+      const fr = (originY - y) / res - 0.5;
+      let v;
+      if (resampling === 'nearest') v = pixel(Math.round(fc), Math.round(fr));
+      else {
+        const c = Math.floor(fc);
+        const r = Math.floor(fr);
+        const wx = fc - c;
+        const wy = fr - r;
+        const a = pixel(c, r);
+        const b = pixel(c + 1, r);
+        const d = pixel(c, r + 1);
+        const e = pixel(c + 1, r + 1);
+        v = [a, b, d, e].some(Number.isNaN) ? pixel(Math.round(fc), Math.round(fr)) : (a * (1 - wx) + b * wx) * (1 - wy) + (d * (1 - wx) + e * wx) * wy;
+      }
+      out[row * target.width + col] = v;
+    }
+  return out;
+}
+
+/** Bänder als RGBA nach einer Symbolisierung (PNG "wie dargestellt"). */
+export function colorizeBands(bands, style, heights) {
+  const n = bands[0].length;
+  const rgba = new Uint8ClampedArray(n * 4);
+  const rgb = style?.mode === 'rgb' && bands.length >= 3;
+  let lo = style?.min?.[0];
+  let hi = style?.max?.[0];
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+    lo = Infinity;
+    hi = -Infinity;
+    for (const v of bands[0]) if (Number.isFinite(v)) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+  }
+  for (let i = 0; i < n; i += 1) {
+    if (rgb) {
+      let ok = true;
+      for (let k = 0; k < 3; k += 1) {
+        const v = bands[k][i];
+        if (!Number.isFinite(v)) ok = false;
+        const min = style.min?.[k] ?? 0;
+        const max = style.max?.[k] ?? 255;
+        rgba[i * 4 + k] = (255 * (v - min)) / (max - min || 1);
+      }
+      rgba[i * 4 + 3] = ok ? 255 : 0;
+    } else {
+      const v = bands[0][i];
+      if (!Number.isFinite(v)) continue;
+      const [r, g, b] = rampRgb(style?.ramp || (heights ? 'height' : 'gray'), (v - lo) / (hi - lo || 1), style?.invert);
+      rgba.set([r, g, b, 255], i * 4);
+    }
+  }
+  return rgba;
+}
+
+async function pngBytes(rgba, width, height) {
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(width, height);
+  image.data.set(rgba);
+  context.putImageData(image, 0, 0);
+  const blob = await canvas.convertToBlob({ type: 'image/png' });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+const safe = (name, fallback = 'export') =>
+  String(name || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .replace(/\s+/g, '_')
+    .slice(0, 100) || fallback;
+
+/**
+ * Das Pop-up "Export-Eigenschaften".
+ * @param {object} options
+ * @param {(view: object|null) => void} options.publish
+ * @param {object} options.saver export/fileSaver.js
+ * @param {() => ({wgs84: number[]}|null)} [options.viewArea] Kartenausschnitt
+ * @param {() => Array<{id: string, name: string, bbox: number[]}>} [options.areas] gezeichnete Flächen (WGS 84)
+ * @param {Function} [options.readCopcBox] Punktwolken lesen
+ * @param {(text: string) => void} [options.toast]
+ */
+export function initExportDialog({ publish, saver, viewArea = () => null, areas = () => [], readCopcBox = null, toast = () => {}, fetchImpl = (...args) => globalThis.fetch(...args) }) {
+  let state = null;
+  let controller = null;
+
+  const formatsOf = (kind) => (kind === 'raster' ? RASTER_FORMATS : kind === 'vector' ? VECTOR_FORMATS : kind === 'pointcloud' ? POINT_FORMATS : []);
+  const formatOf = () => formatsOf(state.descriptor.kind).find((entry) => entry.id === state.format);
+  const lockedWgs84 = () => Boolean(formatOf()?.wgs84);
+
+  function sourceCrs() {
+    const d = state.descriptor;
+    if (d.kind === 'raster' && d.raster.crs) return d.raster.crs;
+    if (d.kind === 'raster' && d.raster.function) return d.raster.function.crs;
+    return crsSync(d.sourceEpsg || (d.kind === 'vector' ? 4326 : 2056));
+  }
+
+  /** Natürliche Zellgrösse der Quelle in ihrem System. */
+  function nativeRes() {
+    const r = state.descriptor.raster;
+    if (r.function) return r.function.nativeRes;
+    return r.grid ? r.grid.res : r.cog.pixelSize;
+  }
+
+  function defaultRes(target) {
+    const d = state.descriptor;
+    const lat = d.bbox ? (d.bbox[1] + d.bbox[3]) / 2 : 46.8;
+    return convertRes(nativeRes(), sourceCrs(), target, lat);
+  }
+
+  function epsgValue() {
+    if (lockedWgs84()) return 4326;
+    return state.crs === 'custom' ? Number(state.customEpsg) : Number(state.crs);
+  }
+
+  function present() {
+    if (!state) {
+      publish(null);
+      return;
+    }
+    const d = state.descriptor;
+    const kind = d.kind;
+    const fields = [{ id: 'name', type: 'text', label: t('File name'), value: state.name }];
+    if (kind !== 'files') {
+      fields.push({
+        id: 'format',
+        type: 'select',
+        label: t('Format'),
+        value: state.format,
+        options: formatsOf(kind).map((entry) => ({ value: entry.id, label: t(entry.label) })),
+        hint: d.raster?.function && (state.format === 'cog' || state.format === 'tif') ? t('Calculated block by block in full resolution: a tiled GeoTIFF with overviews, also for the whole input raster.') : '',
+      });
+      const choices = crsChoices(d.bbox, d.sourceEpsg);
+      fields.push({
+        id: 'crs',
+        type: 'select',
+        label: t('Coordinate system'),
+        value: lockedWgs84() ? '4326' : state.crs,
+        disabled: lockedWgs84(),
+        options: [
+          ...choices.map((code) => ({ value: String(code), label: `EPSG:${code} · ${crsSync(code)?.name ?? ''}${code === d.sourceEpsg ? ` (${t('source')})` : ''}` })),
+          { value: 'custom', label: t('Other EPSG code …') },
+        ],
+        hint: lockedWgs84() ? t('This format is always WGS 84 (EPSG:4326).') : '',
+      });
+      if (state.crs === 'custom' && !lockedWgs84())
+        fields.push({ id: 'customEpsg', type: 'text', label: t('EPSG code'), value: state.customEpsg, placeholder: 'z. B. 25832' });
+    }
+    if (kind === 'raster' || kind === 'pointcloud')
+      fields.push({
+        id: 'extent',
+        type: 'select',
+        label: t('Extent'),
+        value: state.extent,
+        options: [
+          { value: 'full', label: t('Whole layer') },
+          { value: 'view', label: t('Map view') },
+          ...areas().map((area) => ({ value: `area:${area.id}`, label: `${t('Drawn area')}: ${area.name}` })),
+        ],
+      });
+    if (kind === 'raster') {
+      const r = d.raster;
+      const bandCount = r.grid ? 1 : r.bands || 1;
+      fields.push({ id: 'res', type: 'number', label: t('Cell size ({unit})', { unit: epsgValue() === 4326 || crsSync(epsgValue())?.geographic ? '°' : 'm' }), value: state.res, min: 0, step: 'any', hint: state.resHint });
+      fields.push({
+        id: 'resampling',
+        type: 'segmented',
+        label: t('Resampling'),
+        value: state.resampling,
+        options: [
+          { value: 'bilinear', label: t('Bilinear'), title: t('Smooth: heights and continuous values') },
+          { value: 'nearest', label: t('Nearest'), title: t('Unchanged values: classes, codes') },
+        ],
+      });
+      if (bandCount > 1)
+        fields.push({
+          id: 'bands',
+          type: 'select',
+          label: t('Bands'),
+          value: state.bands,
+          options: [{ value: 'all', label: t('All {n} bands', { n: bandCount }) }, ...Array.from({ length: bandCount }, (_, i) => ({ value: String(i), label: `${t('Band')} ${i + 1}` }))],
+        });
+      if (state.format === 'cog' || state.format === 'tif')
+        fields.push({
+          id: 'dataType',
+          type: 'select',
+          label: t('Data type'),
+          value: state.dataType,
+          options: [
+            { value: 'float32', label: 'Float32' },
+            { value: 'uint16', label: 'UInt16' },
+            { value: 'uint8', label: 'UInt8' },
+          ],
+        });
+      if (state.format !== 'png') fields.push({ id: 'noData', type: 'number', label: t('NoData value'), value: state.noData, step: 'any' });
+    }
+    if (kind === 'vector') fields.push({ id: 'digits', type: 'number', label: t('Decimal places of coordinates'), value: state.digits, min: 0, max: 12, step: 1 });
+    if (kind === 'pointcloud')
+      fields.push({
+        id: 'spacing',
+        type: 'select',
+        label: t('Points'),
+        value: state.spacing,
+        options: [
+          { value: '0', label: t('All points') },
+          { value: '0.5', label: t('Thinned to ≈ {d}', { d: '0.5 m' }) },
+          { value: '1', label: t('Thinned to ≈ {d}', { d: '1 m' }) },
+          { value: '2', label: t('Thinned to ≈ {d}', { d: '2 m' }) },
+        ],
+      });
+    if (saver?.canPickFolder)
+      fields.push({
+        id: 'destination',
+        type: 'segmented',
+        label: t('Save to'),
+        value: state.destination,
+        options: [
+          { value: 'download', label: t('Downloads') },
+          { value: 'folder', label: saver.folderName?.() ? `${t('Folder')}: ${saver.folderName()}` : t('Choose folder …') },
+        ],
+      });
+    publish({
+      open: true,
+      title: t('Export properties'),
+      subtitle: d.title,
+      fields,
+      busy: Boolean(controller),
+      progress: state.progress,
+      message: state.message,
+      actions: [
+        { id: controller ? 'cancel' : 'close', label: controller ? t('Cancel') : t('Close') },
+        { id: 'export', label: t('Export'), icon: 'download', primary: true, disabled: Boolean(controller) },
+      ],
+    });
+  }
+
+  function open(descriptor) {
+    controller?.abort();
+    controller = null;
+    const kind = descriptor?.kind;
+    if (!['raster', 'vector', 'pointcloud', 'files'].includes(kind)) return;
+    const formats = formatsOf(kind);
+    const heights = descriptor.raster?.heights ?? true;
+    const bits = descriptor.raster?.cog?.bits;
+    state = {
+      descriptor,
+      name: safe(descriptor.baseName || descriptor.title),
+      format: formats[0]?.id ?? null,
+      crs: String(descriptor.sourceEpsg || (kind === 'vector' ? (descriptor.bbox && inSwissArea(descriptor.bbox) ? 2056 : 4326) : 2056)),
+      customEpsg: '',
+      extent: 'full',
+      res: 0,
+      resHint: '',
+      resampling: heights ? 'bilinear' : 'nearest',
+      bands: 'all',
+      dataType: !descriptor.raster || heights || descriptor.raster.grid ? 'float32' : bits === 16 ? 'uint16' : 'uint8',
+      noData: !descriptor.raster || heights || descriptor.raster.grid ? -9999 : 0,
+      digits: 3,
+      spacing: '0',
+      destination: 'download',
+      progress: null,
+      message: null,
+    };
+    if (kind === 'vector' && state.crs === '4326') state.digits = 7;
+    if (kind === 'raster') updateRes();
+    present();
+  }
+
+  /** Zellgrösse auf die natürliche der Quelle im gewählten System setzen. */
+  function updateRes() {
+    const target = crsSync(epsgValue());
+    if (!target) return;
+    const res = defaultRes(target);
+    state.res = Number(res.toPrecision(6));
+    state.resHint = t('Source: {res}', { res: `${formatNumber(state.res, { maximumSignificantDigits: 6 })} ${target.geographic ? '°' : 'm'}` });
+  }
+
+  function field(id, value) {
+    if (!state || controller) return;
+    if (id === 'name') state.name = String(value).slice(0, 120);
+    else if (id === 'format') {
+      state.format = value;
+      if (value === 'asc' || value === 'xyz') state.bands = state.bands === 'all' ? '0' : state.bands;
+    } else if (id === 'crs') {
+      state.crs = value;
+      if (state.descriptor.kind === 'raster') updateRes();
+      if (state.descriptor.kind === 'vector') state.digits = value === '4326' ? 7 : 3;
+    } else if (id === 'customEpsg') state.customEpsg = String(value).replace(/\D/g, '').slice(0, 6);
+    else if (id === 'extent') state.extent = value;
+    else if (id === 'res') state.res = Number(value);
+    else if (id === 'resampling') state.resampling = value;
+    else if (id === 'bands') state.bands = value;
+    else if (id === 'dataType') state.dataType = value;
+    else if (id === 'noData') state.noData = Number(value);
+    else if (id === 'digits') state.digits = Math.max(0, Math.min(12, Math.round(Number(value) || 0)));
+    else if (id === 'spacing') state.spacing = value;
+    else if (id === 'destination') {
+      state.destination = value;
+      // Die Ordnerwahl muss im Klick beginnen.
+      if (value === 'folder') void saver.pickFolder().then(present, () => {});
+    }
+    state.message = null;
+    present();
+  }
+
+  /** Das Gebiet in WGS 84 nach der Wahl "Ausdehnung". */
+  function extentWgs84() {
+    if (state.extent === 'view') return viewArea()?.wgs84 ?? null;
+    if (state.extent.startsWith('area:')) return areas().find((area) => `area:${area.id}` === state.extent)?.bbox ?? null;
+    return null;
+  }
+
+  async function rasterFiles(target, signal) {
+    const d = state.descriptor;
+    const r = d.raster;
+    const source = sourceCrs();
+    const res = Number(state.res);
+    if (!(res > 0)) throw new Error(t('Please enter a cell size greater than 0.'));
+    const own = r.function ? r.function.box : r.grid ? [r.grid.originX, r.grid.originY - r.grid.height * r.grid.res, r.grid.originX + r.grid.width * r.grid.res, r.grid.originY] : cogBox(r.cog);
+    let box = transformBox(own, source, target);
+    const cut = extentWgs84();
+    if (cut) {
+      const area = transformBox(cut, crsSync(4326), target);
+      box = box && area ? [Math.max(box[0], area[0]), Math.max(box[1], area[1]), Math.min(box[2], area[2]), Math.min(box[3], area[3])] : null;
+    }
+    if (!box || box[0] >= box[2] || box[1] >= box[3]) throw new Error(t('The layer has no data in this extent.'));
+    const grid = alignGrid(box, res);
+    const name0 = safe(state.name);
+    // Raster-Funktion als GeoTIFF: Kachelzeile für Kachelzeile in voller Auflösung.
+    if (r.function && (state.format === 'cog' || state.format === 'tif')) {
+      if (grid.width * grid.height > MAX_STREAMED_CELLS)
+        throw new Error(t('Too many cells ({n} million): choose a larger cell size or a smaller extent.', { n: formatNumber((grid.width * grid.height) / 1e6, { maximumFractionDigits: 0 }) }));
+      const blob = await writeGeoTiffStreamed({
+        width: grid.width,
+        height: grid.height,
+        originX: grid.originX,
+        originY: grid.originY,
+        res: grid.res,
+        epsg: target.epsg,
+        geographic: target.geographic,
+        dataType: state.dataType,
+        noData: state.noData,
+        description: d.title,
+        unit: r.unit || '',
+        metadata: { SOURCE: d.title, CRS: `EPSG:${target.epsg} ${target.name}`, SOFTWARE: "Tell's Auge", CREATED: new Date().toISOString() },
+        signal,
+        rows: (row0, count) => r.function.computeBlock({ originX: grid.originX, originY: grid.originY - row0 * grid.res, width: grid.width, height: count, res: grid.res }, target, { signal }),
+        onProgress: (share) => {
+          state.progress = share;
+          present();
+        },
+      });
+      return [{ name: `${name0}.tif`, bytes: blob, type: 'image/tiff' }];
+    }
+    if (grid.width * grid.height > MAX_EXPORT_CELLS) throw new Error(t('Too many cells ({n} million): choose a larger cell size or a smaller extent.', { n: formatNumber((grid.width * grid.height) / 1e6, { maximumFractionDigits: 0 }) }));
+    const single = state.format === 'asc' || state.format === 'xyz';
+    const total = r.grid ? 1 : r.bands || 1;
+    const wanted = state.bands === 'all' && !single ? Array.from({ length: total }, (_, i) => i) : [Number(state.bands === 'all' ? 0 : state.bands)];
+    const bands = [];
+    for (const [k, band] of wanted.entries()) {
+      if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      if (r.grid) bands.push(resampleGrid(r.grid, source, grid, target, state.resampling));
+      else if (r.function) {
+        const values = new Float32Array(grid.width * grid.height);
+        for (let row0 = 0; row0 < grid.height; row0 += 512) {
+          const count = Math.min(512, grid.height - row0);
+          values.set(await r.function.computeBlock({ originX: grid.originX, originY: grid.originY - row0 * grid.res, width: grid.width, height: count, res: grid.res }, target, { signal }), row0 * grid.width);
+          state.progress = (row0 + count) / grid.height;
+          present();
+        }
+        bands.push(values);
+      } else {
+        const out = await gridFromBand({ cog: r.cog, crs: source, band }, target, box, res, {
+          fetchImpl: r.fetchImpl,
+          signal,
+          resampling: state.resampling,
+          grid,
+          maxCells: MAX_EXPORT_CELLS,
+          onProgress: (share) => {
+            state.progress = (k + share) / wanted.length;
+            present();
+          },
+        });
+        bands.push(out.values);
+      }
+    }
+    const name = safe(state.name);
+    const prj = await prjFor(target.epsg, fetchImpl);
+    const extras = prj ? [{ name: `${name}.prj`, bytes: textBytes(prj), type: 'text/plain' }] : [];
+    if (state.format === 'cog' || state.format === 'tif') {
+      const bytes = await writeGeoTiffBands({
+        bands,
+        ...grid,
+        epsg: target.epsg,
+        geographic: target.geographic,
+        dataType: state.dataType,
+        noData: state.noData,
+        cog: state.format === 'cog',
+        description: d.title,
+        unit: r.unit || '',
+        metadata: { SOURCE: d.title, CRS: `EPSG:${target.epsg} ${target.name}`, SOFTWARE: "Tell's Auge", CREATED: new Date().toISOString() },
+      });
+      return [{ name: `${name}.tif`, bytes, type: 'image/tiff' }];
+    }
+    if (state.format === 'asc') return [{ name: `${name}.asc`, bytes: textBytes(ascText({ ...grid, values: bands[0] }, state.noData)), type: 'text/plain' }, ...extras];
+    if (state.format === 'xyz') return [{ name: `${name}.xyz`, bytes: textBytes(xyzText({ ...grid, values: bands[0] }, 3, target.geographic ? 8 : 3)), type: 'text/plain' }, ...extras];
+    const rgba = colorizeBands(bands, r.style, r.heights ?? Boolean(r.grid));
+    return [
+      { name: `${name}.png`, bytes: await pngBytes(rgba, grid.width, grid.height), type: 'image/png' },
+      { name: `${name}.pgw`, bytes: textBytes(worldFile(grid)), type: 'text/plain' },
+      ...extras,
+    ];
+  }
+
+  async function vectorFiles(target) {
+    const d = state.descriptor;
+    const features = typeof d.vector.features === 'function' ? await d.vector.features() : d.vector.features;
+    if (!features?.length) throw new Error(t('Nothing to export.'));
+    const name = safe(state.name);
+    const digits = state.digits;
+    const project = (lon, lat) => target.forward(lon, lat);
+    const projected = features.map((feature) => ({ ...feature, geometry: target.epsg === 4326 ? feature.geometry : projectGeometry(feature.geometry, project) }));
+    const prj = await prjFor(target.epsg, fetchImpl);
+    const extras = prj ? [{ name: `${name}.prj`, bytes: textBytes(prj), type: 'text/plain' }] : [];
+    switch (state.format) {
+      case 'geojson':
+        return [{ name: `${name}.geojson`, bytes: textBytes(geoJsonText(projected, target.epsg, digits)), type: 'application/geo+json' }];
+      case 'kml':
+        return [{ name: `${name}.kml`, bytes: textBytes(toKml(features.map((f) => ({ ...f, color: f.color || 'primary' })), { name: d.title, created: new Date().toISOString() })), type: 'application/vnd.google-earth.kml+xml' }];
+      case 'gpx':
+        return [{ name: `${name}.gpx`, bytes: textBytes(gpxText(features, { name: d.title })), type: 'application/gpx+xml' }];
+      case 'dxf':
+        return [{ name: `${name}.dxf`, bytes: textBytes(dxfText(projected, digits)), type: 'application/dxf' }, ...extras];
+      case 'csv':
+        return [{ name: `${name}.csv`, bytes: textBytes(csvText(projected, digits)), type: 'text/csv' }, ...extras];
+      case 'shp': {
+        const files = shapefileFiles(
+          features.map((f) => ({ ...f, color: f.color || 'primary' })),
+          { project, prj: prj || '' },
+          name,
+        );
+        return [{ name: `${name}.zip`, bytes: zipStored(files.filter((file) => file.bytes?.length || !file.name.endsWith('.prj'))), type: 'application/zip' }];
+      }
+      default:
+        throw new Error(`Unknown format ${state.format}`);
+    }
+  }
+
+  async function pointFiles(target, signal) {
+    const d = state.descriptor;
+    if (!readCopcBox) throw new Error(t('Point clouds cannot be exported here.'));
+    const cut = extentWgs84() || d.bbox;
+    const [w, s, e, n] = cut;
+    const corners = [[w, s], [e, s], [w, n], [e, n]].map(([lon, lat]) => wgs84ToLv95(lon, lat));
+    const box = [Math.min(...corners.map((c) => c[0])), Math.min(...corners.map((c) => c[1])), Math.max(...corners.map((c) => c[0])), Math.max(...corners.map((c) => c[1]))];
+    let capacity = 1 << 20;
+    let x = new Float64Array(capacity);
+    let y = new Float64Array(capacity);
+    let z = new Float64Array(capacity);
+    let cls = new Uint8Array(capacity);
+    let count = 0;
+    const grow = (need) => {
+      if (need <= capacity) return;
+      while (capacity < need) capacity *= 2;
+      const copy = (old, Type) => {
+        const next = new Type(capacity);
+        next.set(old.subarray(0, count));
+        return next;
+      };
+      x = copy(x, Float64Array);
+      y = copy(y, Float64Array);
+      z = copy(z, Float64Array);
+      cls = copy(cls, Uint8Array);
+    };
+    const toTarget = target.epsg === 2056 ? null : (east, north) => target.forward(...lv95ToWgs84(east, north).slice(0, 2));
+    await readCopcBox(d.pointcloud.url, box, {
+      spacing: Number(state.spacing),
+      maxPoints: MAX_EXPORT_POINTS,
+      thin: Number(state.spacing) > 0,
+      signal,
+      fetchImpl: d.pointcloud.fetchImpl,
+      onPoints: (xs, ys, zs, cs, kept) => {
+        grow(count + kept);
+        for (let i = 0; i < kept; i += 1) {
+          if (toTarget) {
+            const [px, py] = toTarget(xs[i], ys[i]);
+            x[count] = px;
+            y[count] = py;
+          } else {
+            x[count] = xs[i];
+            y[count] = ys[i];
+          }
+          z[count] = zs[i];
+          cls[count] = cs[i];
+          count += 1;
+        }
+      },
+      onProgress: (done, total) => {
+        state.progress = done / Math.max(1, total);
+        present();
+      },
+    });
+    if (!count) throw new Error(t('No points in this extent.'));
+    const name = safe(state.name);
+    const points = { x, y, z, cls, count };
+    if (state.format === 'las') return [{ name: `${name}.las`, bytes: writeLas(points, { epsg: target.epsg, geographic: target.geographic }), type: 'application/octet-stream' }];
+    const prj = await prjFor(target.epsg, fetchImpl);
+    return [{ name: `${name}.xyz`, bytes: textBytes(pointsXyzText(points, target.geographic ? 8 : 3)), type: 'text/plain' }, ...(prj ? [{ name: `${name}.prj`, bytes: textBytes(prj), type: 'text/plain' }] : [])];
+  }
+
+  async function run() {
+    const d = state.descriptor;
+    const own = new AbortController();
+    controller = own;
+    state.progress = 0;
+    state.message = { kind: 'info', text: t('Exporting …') };
+    present();
+    try {
+      let files;
+      if (d.kind === 'files') {
+        files = await d.files();
+        // Eine Datei: der Name aus dem Pop-up, die Endung bleibt.
+        if (files.length === 1) {
+          const extension = files[0].name.match(/\.[^.]+$/)?.[0] || '';
+          files = [{ ...files[0], name: `${safe(state.name)}${extension}` }];
+        }
+      } else {
+        const epsg = epsgValue();
+        if (!Number.isInteger(epsg) || epsg <= 0) throw new Error(t('Please enter an EPSG code.'));
+        let target;
+        try {
+          target = await crsFor(epsg, { fetchImpl });
+        } catch {
+          throw new Error(t('Unknown coordinate system EPSG:{code}.', { code: epsg }));
+        }
+        if (d.kind === 'raster') files = await rasterFiles(target, own.signal);
+        else if (d.kind === 'vector') files = await vectorFiles(target);
+        else files = await pointFiles(target, own.signal);
+      }
+      if (own.signal.aborted) return;
+      let result;
+      if (state.destination === 'folder' && saver?.canPickFolder) result = await saver.writeFiles(files, { overwrite: true });
+      else {
+        for (const file of files) saver.download(file.name, file.bytes, file.type);
+        result = { status: 'downloaded', names: files.map((file) => file.name) };
+      }
+      const names = result.names.join(', ');
+      state.message =
+        result.status === 'saved'
+          ? { kind: 'ok', text: t('Saved in "{folder}": {names}', { folder: result.folder, names }) }
+          : result.status === 'cancelled'
+            ? { kind: 'warn', text: t('Export cancelled.') }
+            : { kind: 'ok', text: t('Downloaded: {names}', { names }) };
+      if (result.status !== 'cancelled') toast(state.message.text);
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        console.warn('[Export] failed:', error);
+        state.message = { kind: 'error', text: error?.message || String(error) };
+      }
+    } finally {
+      if (controller === own) controller = null;
+      if (state) {
+        state.progress = null;
+        present();
+      }
+    }
+  }
+
+  function action(id) {
+    if (!state) return;
+    if (id === 'export') {
+      if (controller) return;
+      // Ordner: die Wahl beginnt im Klick (Benutzeraktion), das Schreiben danach.
+      if (state.destination === 'folder' && saver?.canPickFolder && !saver.folderName?.())
+        void saver.ensureFolder().then(() => run(), () => {});
+      else void run();
+    } else if (id === 'cancel') {
+      controller?.abort();
+      controller = null;
+      state.message = { kind: 'warn', text: t('Export cancelled.') };
+      present();
+    } else if (id === 'close') close();
+  }
+
+  function close() {
+    controller?.abort();
+    controller = null;
+    state = null;
+    present();
+  }
+
+  const api = { open, field, action, close, get isOpen() { return Boolean(state); } };
+  current = api;
+  present();
+  return {
+    ...api,
+    destroy() {
+      close();
+      if (current === api) current = null;
+    },
+  };
+}

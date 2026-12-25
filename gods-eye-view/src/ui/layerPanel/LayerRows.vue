@@ -5,9 +5,12 @@ import RowSlider from './RowSlider.vue';
 import RowSublayers from './RowSublayers.vue';
 import RowSwitch from './RowSwitch.vue';
 import RowText from './RowText.vue';
-import { computed } from 'vue';
+import { computed, nextTick, ref } from 'vue';
+import { storeToRefs } from 'pinia';
 import { vClassToggle } from '../rail/classToggle.js';
 import { t } from '../../i18n/index.js';
+import { useGlobeActionsStore } from '../stores/globeActions.js';
+import { applicationPinia } from '../vueRuntime.js';
 import { BASEMAP_OPEN, openGroups, toggleGroup } from './groupState.js';
 
 // The data layer rows under their group headings. LayerPanel presents every
@@ -16,6 +19,8 @@ import { BASEMAP_OPEN, openGroups, toggleGroup } from './groupState.js';
 const props = defineProps({
   items: { type: Array, required: true },
   onToggle: { type: Function, default: () => {} },
+  // Zoom auf Layer (Symbol rechts neben der Checkbox).
+  onZoom: { type: Function, default: () => {} },
   onChip: { type: Function, default: () => {} },
   onListItem: { type: Function, default: () => {} },
   onSlider: { type: Function, default: () => {} },
@@ -27,7 +32,16 @@ const props = defineProps({
   basemap: { type: Object, default: null },
   onBasemap: { type: Function, default: () => {} },
   onDarkCanvas: { type: Function, default: () => {} },
+  // Darstellungsreihenfolge (drawOrder.js): (key, Zielgeschwister, 'before'|'after')
+  // nach Ziehen und Ablegen; (key, −1|+1) mit Alt+↑/↓.
+  onMove: { type: Function, default: () => {} },
+  onMoveBy: { type: Function, default: () => {} },
 });
+
+// "Datenebenen ausschalten" zuunterst: dieselbe Aktion wie früher im Ribbon
+// (Globus-Aktionen, ui/clearLayersControl.js), samt "läuft"-Zustand.
+const globe = useGlobeActionsStore(applicationPinia());
+const { clearBusy } = storeToRefs(globe);
 
 // Gruppen lassen sich wie Gruppenlayer ein- und ausklappen und sind
 // standardmässig eingeklappt, der Basemap-Abschnitt ebenso; der Zustand liegt
@@ -36,6 +50,13 @@ const basemapOpen = computed(() => openGroups.has(BASEMAP_OPEN));
 // Die gewählte Karte, beschrieben unter der Überschrift "Hintergrund Modelle".
 const activeBasemap = computed(
   () => props.basemap?.options?.find((option) => option.selected) || null,
+);
+// Beschreibung zu Dark Canvas: im ArcGIS-Layout nur als Tooltip am Namen, die
+// Zeile darunter ist ausgeblendet (arcgis.css .data-toggle-meta).
+const darkCanvasNote = computed(() =>
+  props.basemap?.darkCanvasAuto
+    ? t('On for Zoom to Asset · goes off with its layers')
+    : t('Basemap dark / layers in colour'),
 );
 // `toggle.classes` ist ein Objekt { active, 'feed-…' } (layerPanel.js).
 const isActive = (item) => Boolean(item.toggle?.classes?.active);
@@ -66,8 +87,95 @@ const entries = computed(() => {
       });
     }
   }
+  // Block eines Group Layers: bis vor die nächste Überschrift gleicher oder
+  // höherer Stufe; sein letzter sichtbarer Eintrag trägt die Ablagelinie
+  // "dahinter" (zugeklappt: die Überschrift selbst).
+  list.forEach((entry, index) => {
+    entry.blockEnd = entry.item.key;
+    if (!entry.item.heading) return;
+    const level = entry.item.level || 0;
+    for (let next = index + 1; next < list.length; next += 1) {
+      const other = list[next];
+      if (other.item.heading ? (other.item.level || 0) <= level : other.depth <= level) break;
+      if (!other.hidden) entry.blockEnd = other.item.key;
+    }
+  });
   return list;
 });
+
+// ── Darstellungsreihenfolge: Ziehen und Ablegen unter Geschwistern ──
+const dragging = ref(null);
+const drop = ref(null);
+const parentOf = computed(() => new Map(props.items.map((item) => [item.key, item.parent])));
+const blockEndOf = computed(() => new Map(entries.value.map((entry) => [entry.item.key, entry.blockEnd])));
+/** Das Geschwister des gezogenen Eintrags, über dem der Zeiger steht (oder ein Vorfahr davon). */
+function siblingFor(key, parent) {
+  let current = key;
+  for (let guard = 0; current && guard < 12; guard += 1) {
+    if (parentOf.value.get(current) === parent) return current;
+    current = parentOf.value.get(current);
+  }
+  return null;
+}
+const selectorFor = (key) => `[data-order-key="${String(key).replace(/["\\]/g, '\\$&')}"]`;
+function dragStart(event, item) {
+  if (!item.parent) return;
+  dragging.value = { key: item.key, parent: item.parent };
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move';
+    try {
+      event.dataTransfer.setData('text/plain', item.key);
+    } catch {
+      /* manche Browser erlauben nur bestimmte Typen */
+    }
+  }
+}
+function dragOver(event, item) {
+  const from = dragging.value;
+  if (!from) return;
+  const target = siblingFor(item.key, from.parent);
+  if (!target || target === from.key) {
+    drop.value = null;
+    return;
+  }
+  // Nur hier ablegbar: unter Geschwistern im selben Group Layer.
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  const scope = event.currentTarget?.parentElement;
+  const top = scope?.querySelector(selectorFor(target))?.getBoundingClientRect();
+  const end = blockEndOf.value.get(target) || target;
+  const bottom = scope?.querySelector(selectorFor(end))?.getBoundingClientRect();
+  const middle = top && bottom ? (top.top + bottom.bottom) / 2 : 0;
+  const place = event.clientY < middle ? 'before' : 'after';
+  drop.value = { key: target, place, mark: place === 'after' ? end : target };
+}
+function dragEnd() {
+  dragging.value = null;
+  drop.value = null;
+}
+function onDrop(event) {
+  const from = dragging.value;
+  const target = drop.value;
+  event.preventDefault();
+  dragEnd();
+  if (from && target) props.onMove(from.key, target.key, target.place);
+}
+const dropClass = (key) => ({
+  'is-drop-before': drop.value?.mark === key && drop.value.place === 'before',
+  'is-drop-after': drop.value?.mark === key && drop.value.place === 'after',
+  'is-dragging': dragging.value?.key === key,
+});
+/** Alt+↑/↓: ein Geschwister nach oben/unten; der Fokus bleibt auf dem Eintrag. */
+function moveBy(event, item, delta) {
+  if (!item.parent) return;
+  event.preventDefault();
+  const scope = event.currentTarget?.parentElement;
+  props.onMoveBy(item.key, delta);
+  void nextTick(() => {
+    const element = scope?.querySelector(selectorFor(item.key));
+    (element?.matches?.('h3') ? element : element?.querySelector?.('.data-toggle-btn'))?.focus?.();
+  });
+}
 </script>
 
 <template>
@@ -81,14 +189,24 @@ const entries = computed(() => {
       :class="{
         'is-collapsed': !open,
         'data-layer-group-heading--sub': item.level > 0,
+        ...dropClass(item.key),
       }"
       :style="{ '--group-level': item.level || 0 }"
       role="button"
       tabindex="0"
       :aria-expanded="String(open)"
+      :data-order-key="item.key"
+      :draggable="item.parent ? 'true' : undefined"
+      :title="item.parent ? t('Drag to change the drawing order (Alt+↑/↓)') : undefined"
       @click="toggleGroup(item.key)"
       @keydown.enter.prevent="toggleGroup(item.key)"
       @keydown.space.prevent="toggleGroup(item.key)"
+      @keydown.alt.up="moveBy($event, item, -1)"
+      @keydown.alt.down="moveBy($event, item, 1)"
+      @dragstart="dragStart($event, item)"
+      @dragover="dragOver($event, item)"
+      @drop="onDrop"
+      @dragend="dragEnd"
       >{{ item.heading
       }}<span v-if="active" class="data-layer-group-count">{{ active }}</span></h3
     ><div
@@ -98,13 +216,27 @@ const entries = computed(() => {
       v-class-toggle="{
         'data-toggle-row--count-line': item.count?.countLine,
         'data-toggle-row--nested': depth > 1,
+        ...dropClass(item.key),
       }"
       :style="{ '--row-depth': depth || 0 }"
       :data-layer-id="item.id"
       :data-layer-name="item.englishName"
-      ><div class="data-toggle-top"
+      :data-order-key="item.key"
+      @keydown.alt.up="moveBy($event, item, -1)"
+      @keydown.alt.down="moveBy($event, item, 1)"
+      @dragover="dragOver($event, item)"
+      @drop="onDrop"
+      ><div
+        class="data-toggle-top"
+        :draggable="item.parent ? 'true' : undefined"
+        @dragstart="dragStart($event, item)"
+        @dragend="dragEnd"
         ><div class="data-toggle-left"
-          ><RowText class="data-name" :text="item.name" /></div
+          ><RowText
+            class="data-name"
+            :text="item.name"
+            :title="item.meta || undefined"
+          /></div
         ><div class="data-toggle-right"
           ><RowText
             v-if="item.count"
@@ -120,6 +252,14 @@ const entries = computed(() => {
             :aria-label="item.toggle.ariaLabel"
             @click="onToggle(item.id)"
             >{{ item.toggle.text }}</button
+          ><button
+            v-if="item.zoomLabel"
+            type="button"
+            class="data-zoom-btn"
+            :title="item.zoomLabel"
+            :aria-label="item.zoomLabel"
+            @click="onZoom(item.id)"
+            ><span class="material-symbols-outlined" aria-hidden="true">zoom_in_map</span></button
           ></div
         ></div
       ><RowText tag="div" class="data-toggle-meta" :text="item.meta" /><template
@@ -197,7 +337,12 @@ const entries = computed(() => {
       :data-basemap-id="option.id"
       ><div class="data-toggle-top"
         ><div class="data-toggle-left"
-          ><span class="data-name" translate="no">{{ option.label }}</span></div
+          ><span
+            class="data-name"
+            translate="no"
+            :title="option.meta || undefined"
+            >{{ option.label }}</span
+          ></div
         ><div class="data-toggle-right"
           ><button
             type="button"
@@ -223,7 +368,9 @@ const entries = computed(() => {
       data-basemap-id="dark-canvas"
       ><div class="data-toggle-top"
         ><div class="data-toggle-left"
-          ><span class="data-name">{{ t('Dark Canvas') }}</span></div
+          ><span class="data-name" :title="darkCanvasNote">{{
+            t('Dark Canvas')
+          }}</span></div
         ><div class="data-toggle-right"
           ><button
             type="button"
@@ -236,11 +383,26 @@ const entries = computed(() => {
             >{{ basemap.darkCanvas ? t('ON') : t('OFF') }}</button
           ></div
         ></div
-      ><div class="data-toggle-meta">{{
-        basemap.darkCanvasAuto
-          ? t('On for Zoom to Asset · goes off with its layers')
-          : t('Basemap dark / layers in colour')
-      }}</div></div
+      ><div class="data-toggle-meta">{{ darkCanvasNote }}</div></div
+    ><!-- Zuunterst, nach einer Trennlinie: alle eingeschalteten Datenebenen
+      aus (früher im Ribbon unter "Navigieren"). --><div
+      class="data-layer-divider data-layer-divider--minor"
+      role="separator"
+    ></div
+    ><div class="data-toggle-row basemap-row data-toggle-row--top data-clear-row"
+      ><button
+        id="contents-clear-layers"
+        type="button"
+        class="data-clear-btn"
+        :aria-busy="clearBusy == null ? undefined : String(clearBusy)"
+        :aria-disabled="clearBusy == null ? undefined : String(clearBusy)"
+        :title="t('Turn off all selected data layers')"
+        @click="!clearBusy && globe.act('clear')"
+        ><span class="material-symbols-outlined" aria-hidden="true">layers_clear</span
+        ><span class="data-name">{{
+          clearBusy ? t('Clearing selected data layers') : t('Clear selected data layers')
+        }}</span></button
+      ></div
     ></template
   >
 </template>

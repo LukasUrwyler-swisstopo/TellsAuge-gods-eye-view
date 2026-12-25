@@ -61,7 +61,7 @@ test('LV95-Rechteck → WGS84 umschliessend (Bern), Kachelstufe aus der Pixelgr�
   assert.ok(maximumLevelFor(10, 46.9) < maximumLevelFor(0.25, 46.9));
 });
 
-test('Online-COG: LV95 wird importiert, steht als Unterzeile; andere Systeme und 16 Bit abgelehnt', async () => {
+test('Online-COG: jedes System mit EPSG-Code und 8/16/32 Bit, als Unterzeile mit Export; ohne EPSG abgelehnt', async () => {
   const cogs = {
     'https://x/ok.tif': cogDouble(),
     'https://x/lv03.tif': cogDouble({ epsg: 21781 }),
@@ -82,20 +82,25 @@ test('Online-COG: LV95 wird importiert, steht als Unterzeile; andere Systeme und
   assert.equal(result.kind, 'cog');
   assert.equal(result.name, 'Mein DOP');
   assert.equal(layers.showInTogglePanel, true);
-  await assert.rejects(layers.importUrl({ url: 'https://x/lv03.tif' }), /EPSG:21781/);
+  assert.equal((await layers.importUrl({ url: 'https://x/lv03.tif' })).kind, 'cog', 'LV03 (proj4)');
   await assert.rejects(layers.importUrl({ url: 'https://x/none.tif' }), /no coordinate system/);
-  await assert.rejects(layers.importUrl({ url: 'https://x/wide.tif' }), /8-bit/);
   await assert.rejects(layers.importUrl({ url: 'https://x/missing.tif' }), /404/);
+  assert.equal((await layers.importUrl({ url: 'https://x/wide.tif' })).kind, 'cog', '16 Bit, 4 Bänder');
   const heights = await layers.importUrl({ url: 'https://x/dsm.tif' });
   assert.equal(heights.name, 'dsm.tif', 'ohne Namen der Dateiname');
   const rows = layers.getRowControls().sublayers;
-  assert.deepEqual(rows.map((row) => row.name), ['dsm.tif', 'Mein DOP'], 'jüngster zuoberst');
-  assert.match(rows[1].info, /COG · 3 × 8 Bit · 0.25 m · LV95/);
-  assert.ok(rows[1].slider, 'Transparenz für Raster');
-  rows[1].onToggle();
+  assert.deepEqual(rows.map((row) => row.name), ['dsm.tif', 'wide.tif', 'lv03.tif', 'Mein DOP'], 'jüngster zuoberst');
+  assert.match(rows[3].info, /COG · 3 × 8 Bit · 0.25 m · LV95/);
+  assert.match(rows[2].info, /EPSG:21781/);
+  assert.match(rows[1].info, /4 × 16 Bit/);
+  assert.equal(typeof rows[0].onExport, 'function', 'Export-Symbol im Contents Pane');
+  assert.equal(layers.sourceOf(rows[0].id).product, 'dsmRaster');
+  assert.equal(layers.sourceOf(rows[2].id).epsg, 21781);
+  assert.ok(rows[3].slider, 'Transparenz für Raster');
+  rows[3].onToggle();
   assert.equal(layers.list().find((entry) => entry.name === 'Mein DOP').visible, false);
-  rows[1].onRemove();
-  assert.deepEqual(layers.list().map((entry) => entry.name), ['dsm.tif']);
+  rows[3].onRemove();
+  assert.deepEqual(layers.list().map((entry) => entry.name), ['lv03.tif', 'wide.tif', 'dsm.tif']);
 });
 
 test('Online-COPC: LV95 laut WKT als Punktwolke, ohne WKT abgelehnt', async () => {
@@ -236,8 +241,8 @@ test('Lokaler COG: gelesen über File.slice, steht als "Lokale Datei", ohne Pseu
   assert.equal(layers.list()[0].origin, 'local');
   await assert.rejects(layers.importFile(new File(['x'], 'notiz.txt')), ImportError);
   await assert.rejects(
-    createImportedLayers({ open: async () => cogDouble({ epsg: 21781 }), marks: marksDouble() }).importFile(local),
-    /EPSG:21781/,
+    createImportedLayers({ open: async () => cogDouble({ epsg: null }), marks: marksDouble() }).importFile(local),
+    /no coordinate system/,
   );
 });
 

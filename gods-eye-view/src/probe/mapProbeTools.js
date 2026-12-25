@@ -1,3 +1,5 @@
+import { LAS_CLASSES } from '../gisTools/pointCloudTools.js';
+import { drawRankOf } from '../data/swissImageryOrder.js';
 import * as Cesium from 'cesium';
 import { onLocaleChange, t, translateKnown } from '../i18n/index.js';
 import {
@@ -294,23 +296,74 @@ export function initMapProbeTools({
   }
 
   /**
-   * Sektionen eingeschalteter Ebenen für Info-XYZ (`probeSection(point)`,
-   * z.B. Δh von DSM-DIFF); sie stehen zuoberst im Pop-up.
+   * Sektionen eingeschalteter Ebenen für Info-XYZ (`probeSection(point)`):
+   * die Werte der Rasterzelle (DSM-Höhe, Grauwert der Schummerung, Bänder
+   * eines Imports, Δh von DSM-DIFF …); sie stehen zuoberst im Pop-up.
+   * Sofort verfügbare gleich, gelesene (Promise) sobald da (`onLate`).
    */
-  function layerSections(swiss) {
+  let layerCache = { key: '', sections: [] };
+  /** Abschnitte nach der Darstellungsreihenfolge: oberster Layer zuerst (stabil). */
+  const byDrawOrder = (found) =>
+    found
+      .map((item, index) => ({ ...item, index, draw: drawRankOf(item.id) }))
+      .sort((a, b) => (b.draw ?? -Infinity) - (a.draw ?? -Infinity) || a.index - b.index)
+      .flatMap((item) => (Array.isArray(item.section) ? item.section : [item.section]))
+      .filter(Boolean);
+  function layerSections(swiss, onLate) {
     if (!swiss) return [];
-    const sections = [];
+    const key = `${swiss.east.toFixed(3)}|${swiss.north.toFixed(3)}`;
+    if (layerCache.key === key) return layerCache.sections;
+    const ready = [];
+    const pending = [];
     for (const [id, entry] of dataManager?.layers || []) {
       const module = entry?.module;
       if (typeof module?.probeSection !== 'function' || !dataManager.isEnabled(id)) continue;
       try {
-        const section = module.probeSection({ east: swiss.east, north: swiss.north });
-        if (section) sections.push(section);
+        const result = module.probeSection({ east: swiss.east, north: swiss.north });
+        if (result && typeof result.then === 'function')
+          pending.push(
+            result
+              .then((section) => ({ id, section }))
+              .catch((error) => {
+                console.warn(`[Probe:${id}] probeSection failed:`, error);
+                return null;
+              }),
+          );
+        else if (result) ready.push({ id, section: result });
       } catch (error) {
         console.warn(`[Probe:${id}] probeSection failed:`, error);
       }
     }
-    return sections;
+    layerCache = { key, sections: byDrawOrder(ready) };
+    if (pending.length) {
+      const token = generation;
+      void Promise.all(pending).then((list) => {
+        if (layerCache.key !== key || token !== generation || destroyed) return;
+        layerCache = { key, sections: byDrawOrder([...ready, ...list.filter(Boolean)]) };
+        onLate?.();
+      });
+    }
+    return layerCache.sections;
+  }
+
+  /** Der Punkt der Punktwolke mit seinen Attributen (Klasse, Intensität …). */
+  function pointSection(original, attributes) {
+    if (!original) return null;
+    const rows = [
+      { label: 'E / N', value: `${formatMetres(original.east, 3)} / ${formatMetres(original.north, 3)}`, crs: 'EPSG:2056' },
+      { label: 'Z', value: `${formatMetres(original.height, 3)} (LN02)`, crs: 'EPSG:5728' },
+    ];
+    if (attributes) {
+      if (Number.isFinite(attributes.classification)) {
+        const name = LAS_CLASSES[attributes.classification];
+        rows.push({ label: t('Class'), value: `${attributes.classification} · ${name ? t(name) : t('other')}` });
+      }
+      if (Number.isFinite(attributes.intensity)) rows.push({ label: t('Intensity'), value: String(attributes.intensity) });
+      if (Number.isFinite(attributes.returnNumber) && attributes.numberOfReturns)
+        rows.push({ label: t('Return'), value: `${attributes.returnNumber} ${t('of')} ${attributes.numberOfReturns}` });
+      if (Array.isArray(attributes.rgb)) rows.push({ label: 'RGB', value: attributes.rgb.join(' / ') });
+    }
+    return { title: t('Point of the point cloud'), accent: true, rows, copy: `${original.east.toFixed(3)} ${original.north.toFixed(3)} ${original.height.toFixed(3)}` };
   }
 
   const positionLine = (point) =>
@@ -330,7 +383,15 @@ export function initMapProbeTools({
         photoreal: 'Google 3D',
         swisstopo: t('swisstopo terrain'),
       }[basemap.id] || t('World terrain');
+    let lastBuild = null;
+    // Gelesene Zellwerte kommen nach: das Pop-up mit denselben Angaben neu.
+    const rebuild = () => {
+      if (!lastBuild || token !== generation || destroyed) return;
+      popup = build(...lastBuild);
+      present();
+    };
     const build = (height, view) => {
+      lastBuild = [height, view];
       const point = describePoint({ lon, lat, height });
       // Punktwolke: E, N und Z so, wie sie in der Datei stehen.
       if (view.original && point.swiss)
@@ -352,7 +413,8 @@ export function initMapProbeTools({
         anchor,
         busy: view.busy === true,
         sections: [
-          ...layerSections(point.swiss),
+          ...[pointSection(view.original, view.attributes)].filter(Boolean),
+          ...layerSections(point.swiss, rebuild),
           ...coordinateSections(point, {
             t,
             target: view.target,
@@ -387,6 +449,7 @@ export function initMapProbeTools({
           distance: point.across.toFixed(2),
         }),
         original: point.original,
+        attributes: point.attributes,
         heightSource: t(
           'Point {index} of the point cloud {flight} (node {node}): the point nearest to the click in the complete, unthinned data of the file ({nodes} nodes read near the click ray). E, N and Z are the values stored in the file.',
           {
@@ -675,9 +738,19 @@ export function initMapProbeTools({
       ground,
     ]);
     if (token !== generation || destroyed) return;
-    const data = [...picked, ...located].sort(
-      (left, right) => (left.rank ?? 5) - (right.rank ?? 5),
-    );
+    // Angeklickte Objekte zuerst, dann die Layer in der Darstellungsreihenfolge
+    // des Contents Pane (oberster sichtbarer zuerst), sonst nach Rang.
+    const drawOf = (section) => (section.layerId ? drawRankOf(section.layerId) : null);
+    const data = [...picked, ...located]
+      .map((section, index) => ({ section, index, picked: (section.rank ?? 5) < 0, draw: drawOf(section) }))
+      .sort(
+        (left, right) =>
+          Number(right.picked) - Number(left.picked) ||
+          (right.draw ?? -Infinity) - (left.draw ?? -Infinity) ||
+          (left.section.rank ?? 5) - (right.section.rank ?? 5) ||
+          left.index - right.index,
+      )
+      .map((item) => item.section);
     // Die Quellen aller übrigen eingeschalteten Layer.
     const sources = [];
     const covered = new Set(data.map((section) => section.layerId));
@@ -862,9 +935,69 @@ export function initMapProbeTools({
   });
   present();
 
+  /**
+   * Info-XYZ in der 2D-Karte: Lage aus dem Klick, die Höhe in der Schweiz vom
+   * Höhendienst (swissALTI3D, LN02); ohne 3D-Szene keine Punktwolken.
+   */
+  async function probeCoordinates2d(lon, lat, anchor, token) {
+    const point = describePoint({ lon, lat, height: null });
+    let lastView = null;
+    const rebuild = () => {
+      if (!lastView || token !== generation || destroyed) return;
+      popup = make(lastView);
+      present();
+    };
+    const make = (view) => ({
+      tool: 'coordinates',
+      title: t('Info XYZ'),
+      subtitle: positionLine(point),
+      anchor,
+      busy: view.busy === true,
+      sections: [
+        ...layerSections(point.swiss, rebuild),
+        ...coordinateSections(point, {
+          t,
+          target: t('2D map'),
+          heightSource: view.heightSource,
+          terrainLn02: view.terrainLn02 ?? null,
+        }),
+      ],
+    });
+    lastView = { busy: true, heightSource: t('Reading the terrain height …') };
+    popup = make(lastView);
+    present();
+    const terrainLn02 = point.swiss ? await terrainService(point.swiss.east, point.swiss.north) : null;
+    if (token !== generation || destroyed) return;
+    lastView = {
+      heightSource: point.swiss
+        ? t('2D map: terrain height from the swissALTI3D height service of swisstopo (LN02).')
+        : t('2D map: no terrain height outside Switzerland.'),
+      terrainLn02,
+    };
+    popup = make(lastView);
+    present();
+  }
+
+  /**
+   * Dieselbe Abfrage aus der 2D-Karte (map2d/map2dView.js): Data-Info fragt
+   * die eingeschalteten Layer und die Basemap an der Stelle, Info-XYZ die
+   * Koordinaten. `anchor`: Seitenkoordinaten für das Pop-up.
+   */
+  function probeAt({ lon, lat }, anchor) {
+    if (!active || destroyed || !Number.isFinite(lon) || !Number.isFinite(lat)) return false;
+    generation += 1;
+    const pending =
+      active === 'coordinates'
+        ? probeCoordinates2d(lon, lat, anchor, generation)
+        : probeData(Cesium.Cartesian3.fromDegrees(lon, lat, 0), anchor, generation, null);
+    void pending.catch((error) => console.warn('[Probe] 2D query failed:', error));
+    return true;
+  }
+
   return {
     setActive,
     closePopup,
+    probeAt,
     getState: () => ({ active, popup }),
     /** Für Prüfungen: was ein Klick an dieser Bildschirmstelle träfe. */
     locate: (screen) => locate(screen),

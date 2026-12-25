@@ -256,6 +256,7 @@ export function createSwisstopoOverlayLayer(
             hostInfo.collection,
             layer,
             SWISS_IMAGERY_RANK.base,
+            { layerId: overlay.id },
           );
           owned = { layer, collection: hostInfo.collection, year };
         } catch (error) {
@@ -423,13 +424,15 @@ export function createSwisstopoOverlayLayer(
       return [{ rank: 2, title: overlay.name, rows, links }];
     },
     /**
-     * Datenstand in der Layer-Zeile. Ohne Deckkraft-Regler (Vorgabe für die
+     * Datenstand in der Layer-Zeile, nur wenn ein älterer Stand gezeigt wird
+     * (Zeitachse nicht live); der aktuelle Stand braucht keine Zeile, die
+     * Liste bleibt kompakt. Ohne Deckkraft-Regler (Vorgabe für die
      * swisstopo-Ebenen); die Deckkraft bleibt über setParams einstellbar.
      */
     getRowControls() {
-      const state = year === null ? t('current') : String(year);
+      if (year === null) return null;
       return {
-        info: `${t('Data state')}: ${state}`,
+        info: `${t('Data state')}: ${year}`,
         infoTitle: CREDIT,
       };
     },

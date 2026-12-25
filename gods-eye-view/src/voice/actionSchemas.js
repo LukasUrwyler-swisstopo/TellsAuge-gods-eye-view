@@ -1,3 +1,4 @@
+import { XYZ_BASEMAPS } from '../maps/catalog.js';
 import { HUD_LAYOUTS } from '../hudLayoutPolicy.js';
 import {
   AREA_CANDIDATE_ID_PATTERN,
@@ -348,6 +349,7 @@ const schemas = [
             'esri-imagery',
             'osm',
             'swisstopo',
+            ...XYZ_BASEMAPS.map((entry) => entry.id),
           ],
         },
       },

@@ -69,9 +69,26 @@ export const useDisplayStore = defineStore('gev-display', () => {
   const onlineImport = shallowRef(null);
   /** Register "Einstellungen" (settings/settingsController.js). */
   const appSettings = shallowRef(null);
+  /** Navigieren ▸ Projektion: Globus oder 2D-Karte (map2d/map2dView.js). */
+  const mapProjection = shallowRef(null);
+  /** Pop-up "Export-Eigenschaften" (export/exportDialog.js), oder null. */
+  const exportDialog = shallowRef(null);
+  /** Einstellungen ▸ Darstellung der aktiven Layer (settings/activeLayerSettings.js). */
+  const activeLayers = shallowRef(null);
+  /** Ribbon ▸ Viewer ▸ Basemap: die Galerie (maps/basemapControl.js). */
+  const basemapGallery = shallowRef(null);
+  /**
+   * Raster-/Punktwolken-Funktionen und STAC-Suche (gisTools/): je Werkzeug-Id
+   * die Beschreibung seines Panels (ToolFormPanel.vue).
+   */
+  const gisTools = shallowRef({});
+  /** @param {string} id @param {object|null} next */
+  function publishGisTool(id, next) {
+    gisTools.value = { ...gisTools.value, [id]: next && markRaw(next) };
+  }
   /** @param {string} slot @param {object|null} next */
   function publishGeo(slot, next) {
-    const target = { dsmDiff, profileTool, measure, assetExport, swipe, stacMonitor, mapViewers, onlineImport, appSettings }[slot];
+    const target = { dsmDiff, profileTool, measure, assetExport, swipe, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, basemapGallery }[slot];
     if (target) target.value = next && markRaw(next);
   }
 
@@ -188,6 +205,12 @@ export const useDisplayStore = defineStore('gev-display', () => {
     mapViewers,
     onlineImport,
     appSettings,
+    mapProjection,
+    gisTools,
+    publishGisTool,
+    exportDialog,
+    activeLayers,
+    basemapGallery,
     publishGeo,
     coordinateEntry,
     publishCoordinateEntry,

@@ -11,6 +11,16 @@ export function createOsmImagery() {
   });
 }
 
+/** Eine 2D-Basemap aus XYZ-Kacheln (maps/catalog.js XYZ_BASEMAPS). */
+export function createXyzImagery(descriptor) {
+  return new Cesium.UrlTemplateImageryProvider({
+    url: descriptor.url,
+    subdomains: descriptor.subdomains || undefined,
+    credit: descriptor.credit,
+    maximumLevel: descriptor.maxZoom || 19,
+  });
+}
+
 export function createEsriImagery() {
   return Cesium.ArcGisMapServerImageryProvider.fromUrl(
     'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',

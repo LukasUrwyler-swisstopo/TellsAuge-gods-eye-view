@@ -6,6 +6,7 @@ import {
   createOsmImagery,
   createEsriImagery,
   createIonImagery,
+  createXyzImagery,
   ESRI_ATTRIBUTION_HTML,
 } from './imagery.js';
 import { createWorldTerrain, createKeylessTerrain } from './terrain.js';
@@ -71,9 +72,11 @@ export function createDefaultMapSources({
       const imagery =
         descriptor.kind === 'ion'
           ? () => createIonImagery(descriptor.style, ionToken)
-          : descriptor.id === 'osm'
-            ? createOsmImagery
-            : createEsriImagery;
+          : descriptor.kind === 'xyz'
+            ? () => createXyzImagery(descriptor)
+            : descriptor.id === 'osm'
+              ? createOsmImagery
+              : createEsriImagery;
       if (descriptor.kind === 'swisstopo')
         return {
           ...common,
@@ -89,6 +92,7 @@ export function createDefaultMapSources({
         ...common,
         imagery,
         terrain,
+        ...(descriptor.kind === 'xyz' ? { credit: descriptor.credit } : {}),
         ...(descriptor.id === 'esri-imagery'
           ? {
               credit: ESRI_ATTRIBUTION_HTML,

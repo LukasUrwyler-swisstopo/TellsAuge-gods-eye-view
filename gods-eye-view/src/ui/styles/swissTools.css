@@ -3,6 +3,7 @@
    (arcgis.css); in den anderen Layouts bleiben sie ausgeblendet. */
 
 #stac-monitor-toggle,
+#stac-search-toggle,
 #coordinate-entry-toggle,
 #cursor-readout {
   display: none;

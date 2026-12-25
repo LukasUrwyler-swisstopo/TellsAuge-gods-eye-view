@@ -7,6 +7,7 @@ import {
 } from '../data/swisstopoOverlays.js';
 import { inSwissAutoZone } from './swissTerrainModel.js';
 import { alpsInView } from './alpsZone.js';
+import { BASEMAP_THUMBS } from './catalog.js';
 
 /**
  * @file Basemap-Auswahl für das Contents Pane.
@@ -364,7 +365,20 @@ export function createBasemapControl({
         available,
       });
     }
+    // Ribbon ▸ Viewer ▸ Basemap: alle Karten als Galerie; eine dort gewählte
+    // 2D-Karte steht auch im Contents Pane, solange sie aktiv ist.
+    const gallery = [];
+    for (const stack of stacks.values()) {
+      if (stack.kind === 'ion' && !stack.available) continue;
+      const listed = options.find((entry) => entry.id === stack.id);
+      const item = listed
+        ? { ...listed }
+        : { id: stack.id, label: stack.label, meta: '', selected: stack.id === active, available: stack.available !== false };
+      gallery.push({ ...item, kind: stack.kind, thumb: BASEMAP_THUMBS[stack.id] || '' });
+      if (!listed && stack.id === active) options.push(item);
+    }
     return {
+      gallery,
       options,
       activeLabel: stacks.get(active)?.label || '',
       darkCanvas,
@@ -404,7 +418,8 @@ export function createBasemapControl({
     /** Eine Basemap wählen; false, wenn sie gerade nicht wählbar ist. */
     async select(id) {
       if (destroyed) return false;
-      const option = present().options.find((entry) => entry.id === id);
+      const state = present();
+      const option = state.options.find((entry) => entry.id === id) || state.gallery.find((entry) => entry.id === id);
       if (!option?.available) return false;
       const swiss = id === SWISS_STACK_ID;
       swissPreferred = swiss;
@@ -452,6 +467,27 @@ export function createBasemapControl({
       if (activeId() !== id) await switchTo(id);
       else notify();
       return activeId() === id;
+    },
+    /**
+     * Zoom auf einen Layer in der Schweiz (ui/zoomToLayer.js): swisstopo 3D
+     * wie von Hand wählen. Greift, sobald die Kamera in der Schweizer Zone
+     * ist (auch erst nach dem Flug), und bleibt, bis eine andere Basemap
+     * gewählt wird; die Alpen-Regel schaltet nicht mehr auf Google 3D zurück.
+     * @returns {boolean} false ohne swisstopo 3D
+     */
+    preferSwiss() {
+      if (destroyed || !controller.isStackAvailable(SWISS_STACK_ID)) return false;
+      swissPreferred = true;
+      swissAuto = false;
+      alpsAuto = false;
+      returnPending = false;
+      const active = activeId();
+      if (active !== SWISS_STACK_ID) {
+        previousId = active;
+        if (locate()) void switchTo(SWISS_STACK_ID);
+      }
+      notify();
+      return true;
     },
     /**
      * Ein Werkzeug braucht den Globus (Swipe): swisstopo 3D wählen (greift,

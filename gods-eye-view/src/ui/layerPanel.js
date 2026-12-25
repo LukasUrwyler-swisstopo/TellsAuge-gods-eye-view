@@ -14,6 +14,7 @@ import {
 } from './layerNames.js';
 export { localizeLayerName } from './layerNames.js';
 import { createWeatherPanel } from './weatherPanel.js';
+import { ROOT_KEY, createDrawOrder, groupKey } from './layerPanel/drawOrder.js';
 import {
   translateFeedError,
   translateStatusLine,
@@ -53,15 +54,46 @@ function headingText(label) {
 }
 
 // Presentation order is independent of catalog registration and startup order.
-// Reihenfolge im Contents Pane: Schweiz, (Temporäre Layer), Gesamte Erde
-// ("World"); der Abschnitt "Hintergrund Modelle" (Basemap) steht zuunterst
-// (LayerRows.vue).
+// Die Liste ist die Darstellungsreihenfolge (ui/layerPanel/drawOrder.js): was
+// weiter oben steht, wird im Viewer darüber gezeichnet; Layer und Group Layer
+// lassen sich im Contents Pane unter ihren Geschwistern verschieben. Diese
+// Reihenfolge ist die Vorgabe und entspricht der bisherigen Darstellung:
+// (Temporäre Layer), (Importierte Layer), Schweiz (MeteoSchweiz über
+// swisstopo, darin die Spezialbefliegungen über den Standardbefliegungen),
+// Gesamte Erde ("World"); der Abschnitt "Hintergrund Modelle" (Basemap) steht
+// zuunterst (LayerRows.vue).
 // A group with `parents` sits inside those groups (outermost first), e.g.
 // Schweiz › swisstopo › Spezialbefliegungen - GLAMOS. Groups of one parent follow
 // each other here, the parent's own layers before its sub-groups.
 const PANEL_GROUPS = [
-  // Gruppenlayer "Schweiz" › "swisstopo": die Standardbefliegungen, dann je
-  // Auftrag der Spezialbefliegungen eine Untergruppe.
+  // Resultate der Geoverarbeitung und Zeichnungen (nur diese Sitzung); die
+  // Gruppe steht erst da, wenn ein Resultat existiert.
+  {
+    label: msg('Temporary layers'),
+    ids: ['ch-dsm-diff', 'analysis-results', 'drawings'],
+  },
+  // Daten ▸ Import (lokal und online); die Gruppe steht erst mit einem Import.
+  {
+    label: msg('Imported layers'),
+    ids: ['imported-layers'],
+  },
+  {
+    label: msg('MeteoSchweiz'),
+    parents: [msg('Switzerland')],
+    ids: ['ch-meteoswiss-radar'],
+  },
+  // Gruppenlayer "Schweiz" › "swisstopo": je Auftrag der Spezialbefliegungen
+  // eine Untergruppe, darunter die Standardbefliegungen.
+  {
+    label: msg('Special flights - Rapid Mapping'),
+    parents: [msg('Switzerland'), msg('swisstopo')],
+    ids: ['ch-rm-dsm', 'ch-rm-dsm-raster', 'ch-rm-dsm-diff', 'ch-rm-pointcloud', 'ch-rm-dop', 'ch-rm-qdop'],
+  },
+  {
+    label: msg('Special flights - GLAMOS'),
+    parents: [msg('Switzerland'), msg('swisstopo')],
+    ids: ['ch-glamos-dsm', 'ch-glamos-dsm-raster', 'ch-glamos-pointcloud', 'ch-glamos-dop'],
+  },
   {
     label: msg('Standard flights - swisstopo'),
     parents: [msg('Switzerland'), msg('swisstopo')],
@@ -71,32 +103,6 @@ const PANEL_GROUPS = [
       'ch-swissalti3d-relief',
       'ch-swisssurface3d-relief',
     ],
-  },
-  {
-    label: msg('Special flights - GLAMOS'),
-    parents: [msg('Switzerland'), msg('swisstopo')],
-    ids: ['ch-glamos-dsm', 'ch-glamos-dsm-raster', 'ch-glamos-pointcloud', 'ch-glamos-dop'],
-  },
-  {
-    label: msg('Special flights - Rapid Mapping'),
-    parents: [msg('Switzerland'), msg('swisstopo')],
-    ids: ['ch-rm-dsm', 'ch-rm-dsm-raster', 'ch-rm-dsm-diff', 'ch-rm-pointcloud', 'ch-rm-dop', 'ch-rm-qdop'],
-  },
-  {
-    label: msg('MeteoSchweiz'),
-    parents: [msg('Switzerland')],
-    ids: ['ch-meteoswiss-radar'],
-  },
-  // Resultate der Geoverarbeitung (nur diese Sitzung) unter der Schweiz; die
-  // Gruppe steht erst da, wenn ein Resultat existiert.
-  {
-    label: msg('Temporary layers'),
-    ids: ['ch-dsm-diff'],
-  },
-  // Daten ▸ Import (lokal und online); die Gruppe steht erst mit einem Import.
-  {
-    label: msg('Imported layers'),
-    ids: ['imported-layers'],
   },
   {
     label: msg('Movement'),
@@ -182,6 +188,17 @@ const PANEL_ORDER = PANEL_GROUPS.flatMap(
 const PANEL_POSITIONS = new Map(
   PANEL_ORDER.map(({ id }, index) => [id, index]),
 );
+const OTHER_PATH = [msg('Other layers')];
+
+/**
+ * Die Darstellungsreihenfolge der Seite: Vorgabe wie `PANEL_GROUPS`, eigene
+ * Verschiebungen im Browser gemerkt. Die Rasterebenen und die 2D-Karte richten
+ * sich danach (app/tools.js).
+ */
+export const drawOrder = createDrawOrder({ entries: PANEL_ORDER, otherPath: OTHER_PATH });
+
+/** Der Group Layer über einem Pfad-Stück (Wurzel für die obersten). */
+const parentOfPath = (path, length) => (length > 0 ? groupKey(path.slice(0, length)) : ROOT_KEY);
 
 /** Die sichtbaren Zeilen als Schlüssel (sortiert, unabhängig von der Reihenfolge). */
 function visibleRowsKey(layers) {
@@ -352,6 +369,7 @@ export class LayerPanel {
     onHiddenRefresh = () => {},
     weatherClock,
     basemap = null,
+    zoomToLayer = null,
   }) {
     this.weatherClock = weatherClock;
     // Basemap-Auswahl über den Datenebenen (maps/basemapControl.js).
@@ -364,6 +382,8 @@ export class LayerPanel {
     this.hasRowControls = hasRowControls;
     this.subscribeRowControls = subscribeRowControls;
     this.onHiddenRefresh = onHiddenRefresh;
+    // Zoom auf Layer (ui/zoomToLayer.js); ohne: kein Symbol.
+    this.zoomToLayer = typeof zoomToLayer === 'function' ? zoomToLayer : null;
     this._generation = 0;
     this._removers = [];
     this._destroyed = false;
@@ -451,16 +471,14 @@ export class LayerPanel {
   _renderToggles() {
     if (this._destroyed || !this._toggleContainer) return;
     this._releaseBindings();
-    // The rows are fixed here, in panel order under their group headings;
-    // refreshes repaint them. A layer whose row is a rail readout keeps only
-    // its toggle and metadata.
+    // The rows are fixed here, in drawing order under their group headings
+    // (ui/layerPanel/drawOrder.js); refreshes repaint them. A layer whose row
+    // is a rail readout keeps only its toggle and metadata.
     const layers = this.getAll()
       .slice()
-      .sort(
-        (a, b) =>
-          (PANEL_POSITIONS.get(a.id) ?? PANEL_ORDER.length) -
-          (PANEL_POSITIONS.get(b.id) ?? PANEL_ORDER.length),
-      );
+      .sort((a, b) => drawOrder.indexOf(a.id) - drawOrder.indexOf(b.id));
+    // Eine Verschiebung im Contents Pane ordnet die Zeilen neu.
+    this._removers.push(drawOrder.subscribe(() => this._renderToggles()));
     this._rows = [];
     this._rowViews = new Map();
     // Welche Zeilen sichtbar sind; eine temporäre Ebene (DSM-DIFF) erscheint
@@ -472,7 +490,7 @@ export class LayerPanel {
     for (const layer of layers) {
       if (!layer.showInTogglePanel) continue;
       const position = PANEL_ORDER[PANEL_POSITIONS.get(layer.id)];
-      const path = position?.path ?? [msg('Other layers')];
+      const path = position?.path ?? OTHER_PATH;
       const containerId = position?.containerId;
       const container = this._groupContainers.has(containerId)
         ? containerId
@@ -486,9 +504,10 @@ export class LayerPanel {
           level += 1;
         for (; level < path.length; level += 1)
           this._rows.push({
-            key: `group:${path.slice(0, level + 1).join('/')}`,
+            key: groupKey(path.slice(0, level + 1)),
             heading: path[level],
             level,
+            parent: parentOfPath(path, level),
           });
         previousPath = path;
       }
@@ -510,6 +529,7 @@ export class LayerPanel {
         count: !readout,
         controls: controls && !readout,
         info: false,
+        parent: parentOfPath(path, path.length),
       });
     }
     const offBasemap = this.basemap?.subscribe?.(() => this._paint());
@@ -544,6 +564,7 @@ export class LayerPanel {
           key: row.key,
           heading: headingText(row.heading),
           level: row.level || 0,
+          parent: row.parent,
         };
       else {
         const layer = layers.get(row.id);
@@ -574,6 +595,7 @@ export class LayerPanel {
               this.basemap?.setDarkCanvas?.(enabled);
           },
           onToggle: (layerId) => this._toggle(layerId, generation),
+          onZoom: (layerId) => this._zoom(layerId, generation),
           onChip: (layerId, chipId) =>
             this._selectChip(layerId, chipId, generation),
           onListItem: (layerId, itemId) =>
@@ -582,6 +604,16 @@ export class LayerPanel {
             this._moveSlider(layerId, sliderId, value, generation),
           onSublayer: (layerId, subId, action, value) =>
             this._sublayerAction(layerId, subId, action, value, generation),
+          // Darstellungsreihenfolge: unter Geschwistern verschieben (Ziehen
+          // und Ablegen bzw. Alt+↑/↓); nur die gezeigten Zeilen zählen.
+          onMove: (key, target, place) => {
+            if (this._generation === generation) drawOrder.move(key, { [place === 'after' ? 'after' : 'before']: target });
+          },
+          onMoveBy: (key, delta) => {
+            if (this._generation !== generation) return;
+            const shown = new Set(this._rows.map((row) => row.key));
+            drawOrder.moveBy(key, delta, (sibling) => shown.has(sibling));
+          },
         }),
         id === null ? this._toggleContainer : this._groupContainers.get(id),
       );
@@ -626,6 +658,7 @@ export class LayerPanel {
       layers: named,
       actions: {
         toggle: (layerId) => current() && this._toggle(layerId, generation),
+        zoom: (layerId) => current() && this._zoom(layerId, generation),
         chip: (layerId, chipId) => this._selectChip(layerId, chipId, generation),
         slider: (layerId, sliderId, value) =>
           this._moveSlider(layerId, sliderId, value, generation),
@@ -649,12 +682,16 @@ export class LayerPanel {
     return {
       key: layer.id,
       id: layer.id,
+      // Group Layer der Zeile (Darstellungsreihenfolge: nur darin verschiebbar).
+      parent: row.parent,
       // English name for voice tools, which must not receive translated text.
       englishName: englishPanelLabel(layer),
       icon: layer.icon,
       name: panelLabel(layer),
       count: row.count ? presentLayerCount(layer.stats) : null,
       toggle,
+      // Zoom auf Layer: Symbol rechts neben der Checkbox.
+      ...(this.zoomToLayer ? { zoomLabel: t('Zoom to layer {name}', { name: panelLabel(layer) }) } : {}),
       meta: this._buildMetaText(layer),
       // Spezialbefliegungen: Anzahl Befliegungen und Jahr (Register "Kontext").
       flightCount: flightCountOf(layer),
@@ -691,7 +728,15 @@ export class LayerPanel {
     const segmented = controls?.segmented || null;
     const slider = controls?.slider || null;
     // Mehrere Ergebnisse eines Layers (DSM-DIFF): je eine Unterzeile.
-    const sublayers = controls?.sublayers?.length ? controls.sublayers : null;
+    // Mit `onExport`: ein Export-Symbol neben dem Namen (Pop-up "Export-Eigenschaften").
+    const sublayers = controls?.sublayers?.length
+      ? controls.sublayers.map((sub) => ({
+          ...sub,
+          exportable: typeof sub.onExport === 'function',
+          zoomable: typeof sub.onZoom === 'function',
+          zoomLabel: sub.zoomLabel || t('Zoom to {name}', { name: sub.name }),
+        }))
+      : null;
     // The info line, once shown, stays in place and hides when empty.
     if (infoText) row.info = true;
     return {
@@ -712,6 +757,14 @@ export class LayerPanel {
       list: controls?.list || null,
       sublayers,
     };
+  }
+
+  /** Zoom auf Layer: die Ausdehnung liefert das Modul (ui/zoomToLayer.js). */
+  _zoom(id, generation = this._generation) {
+    if (this._destroyed || this._generation !== generation || !this.zoomToLayer) return;
+    Promise.resolve()
+      .then(() => this.zoomToLayer(id))
+      .catch((error) => console.warn(`[Data] ${id} zoom error:`, error));
   }
 
   async _toggle(id, generation) {
@@ -779,6 +832,8 @@ export class LayerPanel {
     try {
       if (action === 'toggle') sub.onToggle?.();
       else if (action === 'remove') sub.onRemove?.();
+      else if (action === 'export') sub.onExport?.();
+      else if (action === 'zoom') sub.onZoom?.();
       else if (action === 'slider') sub.onTransparency?.(value);
     } catch (error) {
       console.warn(`[Data] ${id} sublayer ${action} error:`, error);

@@ -263,3 +263,376 @@ export function worldFile({ originX, originY, res }) {
   const lines = [res, 0, 0, -res, originX + res / 2, originY - res / 2];
   return `${lines.map((value) => value.toFixed(6)).join('\r\n')}\r\n`;
 }
+
+/** Eine Bandkachel im Zieltyp (Little-Endian; Float mit Gleitkomma-Predictor). */
+async function encodeBandTile(values, width, height, tx, ty, tileSize, dataType, noData) {
+  const n = tileSize * tileSize;
+  if (dataType === 'float32') {
+    const big = new Uint8Array(n * 4);
+    const view = new DataView(big.buffer);
+    for (let y = 0; y < tileSize; y += 1)
+      for (let x = 0; x < tileSize; x += 1) {
+        const sx = tx * tileSize + x;
+        const sy = ty * tileSize + y;
+        const value = sx < width && sy < height ? values[sy * width + sx] : Number.NaN;
+        view.setFloat32((y * tileSize + x) * 4, value === value ? value : noData, false);
+      }
+    return deflate(predictFloatRows(big, tileSize, tileSize));
+  }
+  const bytes = dataType === 'uint16' ? 2 : 1;
+  const max = dataType === 'uint16' ? 65535 : 255;
+  const out = new Uint8Array(n * bytes);
+  const view = new DataView(out.buffer);
+  for (let y = 0; y < tileSize; y += 1)
+    for (let x = 0; x < tileSize; x += 1) {
+      const sx = tx * tileSize + x;
+      const sy = ty * tileSize + y;
+      const raw = sx < width && sy < height ? values[sy * width + sx] : Number.NaN;
+      const value = raw === raw ? Math.min(max, Math.max(0, Math.round(raw))) : noData;
+      if (bytes === 2) view.setUint16((y * tileSize + x) * 2, value, true);
+      else out[y * tileSize + x] = value;
+    }
+  return deflate(out);
+}
+
+/** Eine Kachel mehrerer Bänder, pixelweise verschachtelt (Little-Endian, ohne Predictor). */
+async function encodeInterleavedTile(bands, width, height, tx, ty, tileSize, dataType, noData) {
+  const count = bands.length;
+  const bytes = dataType === 'float32' ? 4 : dataType === 'uint16' ? 2 : 1;
+  const max = dataType === 'uint16' ? 65535 : 255;
+  const out = new Uint8Array(tileSize * tileSize * count * bytes);
+  const view = new DataView(out.buffer);
+  for (let y = 0; y < tileSize; y += 1)
+    for (let x = 0; x < tileSize; x += 1) {
+      const sx = tx * tileSize + x;
+      const sy = ty * tileSize + y;
+      const inside = sx < width && sy < height;
+      for (let k = 0; k < count; k += 1) {
+        const raw = inside ? bands[k][sy * width + sx] : Number.NaN;
+        const at = ((y * tileSize + x) * count + k) * bytes;
+        if (dataType === 'float32') view.setFloat32(at, raw === raw ? raw : noData, true);
+        else {
+          const value = raw === raw ? Math.min(max, Math.max(0, Math.round(raw))) : noData;
+          if (bytes === 2) view.setUint16(at, value, true);
+          else out[at] = value;
+        }
+      }
+    }
+  return deflate(out);
+}
+
+/**
+ * Ein Raster mit einem oder mehreren Bändern als GeoTIFF bzw. COG, in jedem
+ * Koordinatensystem mit EPSG-Code (projiziert oder geografisch), als Float32,
+ * UInt8 oder UInt16. Mehrere Bänder pixelweise verschachtelt
+ * (PlanarConfiguration 1, wie GDAL INTERLEAVE=PIXEL), Deflate; 3 Bänder
+ * UInt8/UInt16 als RGB.
+ * @param {object} options
+ * @param {Float32Array[]} options.bands je Band zeilenweise von Norden (NaN = keine Daten)
+ * @param {number} options.width
+ * @param {number} options.height
+ * @param {number} options.originX linke Kante
+ * @param {number} options.originY obere Kante
+ * @param {number} options.res Zellgrösse (Einheit des Systems)
+ * @param {number} [options.epsg]
+ * @param {boolean} [options.geographic] Grad statt Meter
+ * @param {'float32'|'uint8'|'uint16'} [options.dataType]
+ * @param {number} [options.noData]
+ * @param {boolean} [options.cog] mit Übersichten
+ * @returns {Promise<Uint8Array>}
+ */
+export async function writeGeoTiffBands({
+  bands,
+  width,
+  height,
+  originX,
+  originY,
+  res,
+  epsg = 2056,
+  geographic = false,
+  dataType = 'float32',
+  noData = dataType === 'float32' ? -9999 : 0,
+  cog = false,
+  tileSize = 256,
+  metadata = {},
+  description = '',
+  unit = '',
+}) {
+  const count = bands.length;
+  const levels = [{ bands, width, height }];
+  if (cog)
+    while (Math.max(levels.at(-1).width, levels.at(-1).height) > tileSize) {
+      const last = levels.at(-1);
+      const halves = last.bands.map((values) => halve(values, last.width, last.height));
+      levels.push({ bands: halves.map((h) => h.values), width: halves[0].width, height: halves[0].height });
+    }
+  const encoded = [];
+  for (const level of levels) {
+    const across = Math.ceil(level.width / tileSize);
+    const down = Math.ceil(level.height / tileSize);
+    const tiles = [];
+    for (let ty = 0; ty < down; ty += 1)
+      for (let tx = 0; tx < across; tx += 1)
+        tiles.push(
+          count > 1
+            ? await encodeInterleavedTile(level.bands, level.width, level.height, tx, ty, tileSize, dataType, noData)
+            : await encodeBandTile(level.bands[0], level.width, level.height, tx, ty, tileSize, dataType, noData),
+        );
+    encoded.push(tiles);
+  }
+  const bits = dataType === 'float32' ? 32 : dataType === 'uint16' ? 16 : 8;
+  const format = dataType === 'float32' ? 3 : 1;
+  const rgb = count >= 3 && dataType !== 'float32';
+  const extra = rgb ? count - 3 : count - 1;
+  const geoKeys = geographic
+    ? [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, epsg]
+    : [1, 1, 0, 4, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, epsg, 3076, 0, 1, 9001];
+  const metadataText = `${gdalMetadata(metadata, description, unit)}\0`;
+  const noDataText = `${noData}\0`;
+  const entriesOf = (index) => {
+    const level = levels[index];
+    const list = [
+      [254, LONG, [index ? 1 : 0]],
+      [256, LONG, [level.width]],
+      [257, LONG, [level.height]],
+      [258, SHORT, new Array(count).fill(bits)],
+      [259, SHORT, [8]],
+      [262, SHORT, [rgb ? 2 : 1]],
+      [277, SHORT, [count]],
+      [284, SHORT, [1]],
+      [317, SHORT, [dataType === 'float32' && count === 1 ? 3 : 1]],
+      [322, SHORT, [tileSize]],
+      [323, SHORT, [tileSize]],
+      [324, LONG, new Array(encoded[index].length).fill(0)],
+      [325, LONG, encoded[index].map((tile) => tile.length)],
+    ];
+    if (extra > 0) list.push([338, SHORT, new Array(extra).fill(0)]);
+    list.push([339, SHORT, new Array(count).fill(format)]);
+    if (index === 0)
+      list.push(
+        [33550, DOUBLE, [res, res, 0]],
+        [33922, DOUBLE, [0, 0, 0, originX, originY, 0]],
+        [34735, SHORT, geoKeys],
+        [42112, ASCII, metadataText],
+      );
+    list.push([42113, ASCII, noDataText]);
+    return list;
+  };
+  const sizeOf = (type, value) => value.length * (type === SHORT ? 2 : type === DOUBLE ? 8 : type === ASCII ? 1 : 4);
+  const ifds = levels.map((_, index) => {
+    const entries = entriesOf(index);
+    const more = entries.reduce((sum, [, type, value]) => {
+      const size = sizeOf(type, value);
+      return sum + (size > 4 ? size + (size % 2) : 0);
+    }, 0);
+    return { entries, size: 2 + entries.length * 12 + 4, extra: more };
+  });
+  let offset = 8;
+  for (const ifd of ifds) {
+    ifd.offset = offset;
+    offset += ifd.size + ifd.extra;
+  }
+  const order = levels.map((_, index) => index).reverse();
+  const tileOffsets = levels.map(() => []);
+  for (const index of order)
+    for (const tile of encoded[index]) {
+      tileOffsets[index].push(offset);
+      offset += tile.length;
+    }
+  for (const [index, ifd] of ifds.entries()) ifd.entries.find(([tag]) => tag === 324)[2] = tileOffsets[index];
+  const out = new Uint8Array(offset);
+  const view = new DataView(out.buffer);
+  out.set([0x49, 0x49]);
+  view.setUint16(2, 42, true);
+  view.setUint32(4, ifds[0].offset, true);
+  const writeValues = (at, type, value) => {
+    if (type === ASCII) {
+      for (let i = 0; i < value.length; i += 1) out[at + i] = value.charCodeAt(i) & 0x7f;
+      return;
+    }
+    value.forEach((number, i) => {
+      if (type === SHORT) view.setUint16(at + i * 2, number, true);
+      else if (type === DOUBLE) view.setFloat64(at + i * 8, number, true);
+      else view.setUint32(at + i * 4, number, true);
+    });
+  };
+  for (const [index, ifd] of ifds.entries()) {
+    let at = ifd.offset;
+    let extraAt = ifd.offset + ifd.size;
+    view.setUint16(at, ifd.entries.length, true);
+    at += 2;
+    for (const [tag, type, value] of ifd.entries) {
+      view.setUint16(at, tag, true);
+      view.setUint16(at + 2, type, true);
+      view.setUint32(at + 4, value.length, true);
+      const size = sizeOf(type, value);
+      if (size <= 4) writeValues(at + 8, type, value);
+      else {
+        view.setUint32(at + 8, extraAt, true);
+        writeValues(extraAt, type, value);
+        extraAt += size + (size % 2);
+      }
+      at += 12;
+    }
+    view.setUint32(at, index + 1 < ifds.length ? ifds[index + 1].offset : 0, true);
+  }
+  for (const index of order) encoded[index].forEach((tile, i) => out.set(tile, tileOffsets[index][i]));
+  return out;
+}
+
+/**
+ * Ein grosses einbandiges Raster als gekacheltes GeoTIFF, Kachelzeile für
+ * Kachelzeile gerechnet (`rows`) und gleich kodiert: es liegt nie ganz im
+ * Speicher. Übersichten aus mitlaufenden Mittelwerten (Faktoren 2, 4, 8 …,
+ * soweit je höchstens 16 Mio. Zellen; bei sehr grossen Rastern ab 1/8).
+ * Die IFDs stehen am Ende der Datei (gültiges TIFF; GDAL liest es).
+ * @param {object} options
+ * @param {(row0: number, count: number) => Promise<Float32Array>} options.rows Zeilen row0 … row0+count−1
+ * @returns {Promise<Blob>}
+ */
+export async function writeGeoTiffStreamed({
+  width,
+  height,
+  originX,
+  originY,
+  res,
+  epsg = 2056,
+  geographic = false,
+  dataType = 'float32',
+  noData = dataType === 'float32' ? -9999 : 0,
+  tileSize = 256,
+  metadata = {},
+  description = '',
+  unit = '',
+  rows,
+  onProgress = () => {},
+  signal,
+}) {
+  const parts = [new Uint8Array(8)];
+  let offset = 8;
+  const levels = [{ width, height, offsets: [], counts: [] }];
+  const factors = [];
+  for (let f = 2; Math.max(width, height) / f >= tileSize / 2; f *= 2) if ((width / f) * (height / f) <= 16_000_000) factors.push(f);
+  const accumulators = factors.map((f) => {
+    const w = Math.ceil(width / f);
+    const h = Math.ceil(height / f);
+    return { f, w, h, sum: new Float64Array(w * h), count: new Uint32Array(w * h) };
+  });
+  const push = (level, tile) => {
+    parts.push(tile);
+    level.offsets.push(offset);
+    level.counts.push(tile.length);
+    offset += tile.length;
+  };
+  const down = Math.ceil(height / tileSize);
+  const across = Math.ceil(width / tileSize);
+  for (let ty = 0; ty < down; ty += 1) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const row0 = ty * tileSize;
+    const count = Math.min(tileSize, height - row0);
+    const block = await rows(row0, count);
+    for (let tx = 0; tx < across; tx += 1) push(levels[0], await encodeBandTile(block, width, count, tx, 0, tileSize, dataType, noData));
+    for (const acc of accumulators)
+      for (let r = 0; r < count; r += 1) {
+        const base = Math.floor((row0 + r) / acc.f) * acc.w;
+        for (let c = 0; c < width; c += 1) {
+          const v = block[r * width + c];
+          if (v === v) {
+            const k = base + Math.floor(c / acc.f);
+            acc.sum[k] += v;
+            acc.count[k] += 1;
+          }
+        }
+      }
+    onProgress((ty + 1) / down);
+  }
+  for (const acc of accumulators) {
+    const values = new Float32Array(acc.w * acc.h);
+    for (let i = 0; i < values.length; i += 1) values[i] = acc.count[i] ? acc.sum[i] / acc.count[i] : Number.NaN;
+    const level = { width: acc.w, height: acc.h, offsets: [], counts: [] };
+    for (let ty = 0; ty < Math.ceil(acc.h / tileSize); ty += 1)
+      for (let tx = 0; tx < Math.ceil(acc.w / tileSize); tx += 1) push(level, await encodeBandTile(values, acc.w, acc.h, tx, ty, tileSize, dataType, noData));
+    levels.push(level);
+  }
+  const bits = dataType === 'float32' ? 32 : dataType === 'uint16' ? 16 : 8;
+  const geoKeys = geographic
+    ? [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, epsg]
+    : [1, 1, 0, 4, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, epsg, 3076, 0, 1, 9001];
+  const metadataText = `${gdalMetadata(metadata, description, unit)}\0`;
+  const noDataText = `${noData}\0`;
+  const sizeOf = (type, value) => value.length * (type === SHORT ? 2 : type === DOUBLE ? 8 : type === ASCII ? 1 : 4);
+  const ifds = levels.map((level, index) => {
+    const entries = [
+      [254, LONG, [index ? 1 : 0]],
+      [256, LONG, [level.width]],
+      [257, LONG, [level.height]],
+      [258, SHORT, [bits]],
+      [259, SHORT, [8]],
+      [262, SHORT, [1]],
+      [277, SHORT, [1]],
+      [284, SHORT, [1]],
+      [317, SHORT, [dataType === 'float32' ? 3 : 1]],
+      [322, SHORT, [tileSize]],
+      [323, SHORT, [tileSize]],
+      [324, LONG, level.offsets],
+      [325, LONG, level.counts],
+      [339, SHORT, [dataType === 'float32' ? 3 : 1]],
+    ];
+    if (index === 0) entries.push([33550, DOUBLE, [res, res, 0]], [33922, DOUBLE, [0, 0, 0, originX, originY, 0]], [34735, SHORT, geoKeys], [42112, ASCII, metadataText]);
+    entries.push([42113, ASCII, noDataText]);
+    const extra = entries.reduce((sum, [, type, value]) => {
+      const size = sizeOf(type, value);
+      return sum + (size > 4 ? size + (size % 2) : 0);
+    }, 0);
+    return { entries, size: 2 + entries.length * 12 + 4, extra };
+  });
+  if (offset % 2) {
+    parts.push(new Uint8Array(1));
+    offset += 1;
+  }
+  let at = offset;
+  for (const ifd of ifds) {
+    ifd.offset = at;
+    at += ifd.size + ifd.extra;
+  }
+  const tail = new Uint8Array(at - offset);
+  const view = new DataView(tail.buffer);
+  const writeValues = (pos, type, value) => {
+    if (type === ASCII) {
+      for (let i = 0; i < value.length; i += 1) tail[pos + i] = value.charCodeAt(i) & 0x7f;
+      return;
+    }
+    value.forEach((number, i) => {
+      if (type === SHORT) view.setUint16(pos + i * 2, number, true);
+      else if (type === DOUBLE) view.setFloat64(pos + i * 8, number, true);
+      else view.setUint32(pos + i * 4, number, true);
+    });
+  };
+  for (const [index, ifd] of ifds.entries()) {
+    let pos = ifd.offset - offset;
+    let extraAt = pos + ifd.size;
+    view.setUint16(pos, ifd.entries.length, true);
+    pos += 2;
+    for (const [tag, type, value] of ifd.entries) {
+      view.setUint16(pos, tag, true);
+      view.setUint16(pos + 2, type, true);
+      view.setUint32(pos + 4, value.length, true);
+      const size = sizeOf(type, value);
+      if (size <= 4) writeValues(pos + 8, type, value);
+      else {
+        view.setUint32(pos + 8, extraAt + offset, true);
+        writeValues(extraAt, type, value);
+        extraAt += size + (size % 2);
+      }
+      pos += 12;
+    }
+    view.setUint32(pos, index + 1 < ifds.length ? ifds[index + 1].offset : 0, true);
+  }
+  parts.push(tail);
+  const head = new DataView(parts[0].buffer);
+  parts[0][0] = 0x49;
+  parts[0][1] = 0x49;
+  head.setUint16(2, 42, true);
+  head.setUint32(4, ifds[0].offset, true);
+  return new Blob(parts, { type: 'image/tiff' });
+}

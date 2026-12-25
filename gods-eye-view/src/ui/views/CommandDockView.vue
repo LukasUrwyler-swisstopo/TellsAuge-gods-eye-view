@@ -5,7 +5,7 @@ import { vPanelState } from '../rail/panelState.js';
 import UiButton from '../kit/UiButton.vue';
 import { vClassToggle } from '../rail/classToggle.js';
 import { useDisplayStore } from '../stores/display.js';
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useLocationStore } from '../stores/location.js';
 import { usePanelChromeStore } from '../stores/panelChrome.js';
 import { usePointerReticleStore } from '../stores/pointerReticle.js';
@@ -18,7 +18,7 @@ import ShareRibbon from './panels/ShareRibbon.vue';
 import ProbePopup from './panels/ProbePopup.vue';
 import DrawExportDialog from './panels/DrawExportDialog.vue';
 import CursorReadout from './panels/CursorReadout.vue';
-import GeoprocessingRibbon from './panels/GeoprocessingRibbon.vue';
+import ToolGroupRibbon from './panels/ToolGroupRibbon.vue';
 import CreateRibbon from './panels/CreateRibbon.vue';
 import DataRibbon from './panels/DataRibbon.vue';
 import AssetExportDialog from './panels/AssetExportDialog.vue';
@@ -29,6 +29,9 @@ import { TOOL_PANE_ID } from '../stores/toolPane.js';
 import { useRibbonTools } from '../ribbonTools.js';
 import CoordinateEntryDialog from './panels/CoordinateEntryDialog.vue';
 import OnlineImportDialog from './panels/OnlineImportDialog.vue';
+import { attachRibbonFit } from '../ribbonFit.js';
+import ExportPropertiesDialog from './panels/ExportPropertiesDialog.vue';
+import ZonalReportDialog from './panels/ZonalReportDialog.vue';
 
 // Das Register "Visuelle Presets" (Stile, Ansichten, Kartenquelle) entfällt:
 // Tell’s Auge zeigt nur den Stil "Normal", die Basemap wählt das Contents
@@ -50,6 +53,8 @@ const toggleCoordinateEntry = () => {
 // Suche ▸ STAC - Item/Asset: derselbe Knopf wie im Bereich "Werkzeuge".
 const { search: searchTools } = useRibbonTools();
 const stacTool = computed(() => searchTools.value.find((tool) => tool.id === 'stac-monitor') ?? null);
+// Gleich neben dem STAC-Monitor: die STAC-Suche (gisTools/stacSearchTool.js).
+const stacSearchTool = computed(() => searchTools.value.find((tool) => tool.id === 'stac-search') ?? null);
 // LocationControls publishes the location tray; pills call the controls,
 // and the search field keeps their listeners.
 const { view: loc, controls: locationControls } = storeToRefs(useLocationStore());
@@ -79,13 +84,22 @@ const dockOrder = computed(() =>
   voice.value ? ['location', 'voice'] : ['location'],
 );
 
+// Adaptives Ribbon: zu breit für das Fenster → Gruppen von rechts her klein
+// bzw. nur Symbole (ribbonFit.js).
+const dockEl = ref(null);
+let detachRibbonFit = () => {};
+onMounted(() => {
+  detachRibbonFit = attachRibbonFit(dockEl.value);
+});
+onBeforeUnmount(() => detachRibbonFit());
+
 // Where the user pointed while a voice turn is live (PointerReticle).
 const { reticles } = storeToRefs(usePointerReticleStore());
 </script>
 
 <template>
   <!-- Unified command dock: locations and voice (Ribbon im Layout ArcGIS Pro) -->
-  <div id="command-dock" class="ui-scroll" :aria-label="t('Navigation and voice controls')">
+  <div id="command-dock" ref="dockEl" class="ui-scroll" :aria-label="t('Navigation and voice controls')">
   <template v-for="slot in dockOrder" :key="slot">
   <VoiceControl v-if="slot === 'voice'" :key="voice.id" :view="voice" />
 
@@ -96,6 +110,7 @@ const { reticles } = storeToRefs(usePointerReticleStore());
       <div class="location-toolbar">
         <!-- Suche ▸ STAC - Item/Asset, vor "Ort / Suche" (nur im Layout ArcGIS Pro; ribbonTools.js) -->
         <button v-if="stacTool" id="stac-monitor-toggle" class="analysis-tool" :class="{ active: stacTool.pressed }" type="button" data-tool="stac-monitor" :aria-pressed="String(stacTool.pressed)" :title="stacTool.title" @click="stacTool.run()"><span class="material-symbols-outlined" aria-hidden="true">{{ stacTool.icon }}</span><span class="analysis-tool-label">{{ stacTool.label }}</span></button>
+        <button v-if="stacSearchTool" id="stac-search-toggle" class="analysis-tool" :class="{ active: stacSearchTool.pressed }" type="button" data-tool="stac-search" :aria-pressed="String(stacSearchTool.pressed)" :title="stacSearchTool.title" @click="stacSearchTool.run()"><span class="material-symbols-outlined" aria-hidden="true">{{ stacSearchTool.icon }}</span><span class="analysis-tool-label">{{ stacSearchTool.label }}</span></button>
         <button id="location-bar-toggle" class="dock-tray-toggle" type="button" data-dock-toggle-target="location-bar" aria-controls="location-bar-popover" :aria-expanded="String(panels['location-bar']?.collapsed === false)" :aria-label="trayWords('location-bar', t('LOCATION'), t('Expand LOCATION'))" :title="trayWords('location-bar', t('LOCATION'), t('Expand LOCATION'))">
           <!-- Layout ArcGIS Pro: "Ort / Suche" mit Lupe (arcgis.css); sonst "LOCATION". -->
           <span class="location-toolbar-label"><span class="dock-label-icon dock-label-icon-location" aria-hidden="true"></span><span class="location-toolbar-name">{{ t('LOCATION') }}</span><span class="location-toolbar-ribbon-name">{{ t('Place / search') }}</span></span>
@@ -128,12 +143,17 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   </template>
   <RegisterRibbon />
   <AnalysisRibbon />
-  <GeoprocessingRibbon />
+  <ToolGroupRibbon group-id="heights-ribbon" group="heights" :label="t('Raster DSM/DTM functions')" />
+  <ToolGroupRibbon group-id="pointcloud-ribbon" group="pointcloud" :label="t('DSM/DTM point cloud functions')" />
   <CreateRibbon />
   <DataRibbon />
   <ShareRibbon />
   <ProbePopup />
   <DrawExportDialog />
+  <!-- Jeder Export: Format, EPSG, Ausdehnung … (export/exportDialog.js) -->
+  <ExportPropertiesDialog />
+  <!-- Zonenstatistik: Bericht als Pop-up mit PDF (gisTools/zonalReport.js) -->
+  <ZonalReportDialog />
   <!-- Koordinaten als Pop-up, solange das Pane "Werkzeuge" zu ist (sonst eingebettet dort) -->
   <CoordinateEntryDialog v-if="panels[TOOL_PANE_ID]?.collapsed !== false" />
   <!-- Daten ▸ Import ▸ Online: Adresse eines COG / einer COPC-Punktwolke -->

@@ -53,7 +53,7 @@ test('Farben wie die temporären DSM-DIFF; |Δh| < 1 m, NoData und Unplausibles 
   assert.ok(pixel(5)[1] > pixel(5)[0], 'Ablagerung grün');
 });
 
-test('Zeile: Legende und Transparenz wie die temporären DSM-DIFF (85 % Deckkraft)', () => {
+test('Zeile: Legende und Transparenz wie die temporären DSM-DIFF (deckend, Transparenz 0 %)', () => {
   const layer = SPECIAL_FLIGHT_LAYERS.find((entry) => entry.id === 'ch-rm-dsm-diff');
   const module = createSpecialFlightRasterLayer(layer, {
     index: {
@@ -78,7 +78,7 @@ test('Zeile: Legende und Transparenz wie die temporären DSM-DIFF (85 % Deckkraf
   const controls = module.getRowControls();
   assert.deepEqual(controls.legend, diffLegend());
   assert.equal(controls.slider.label, 'Transparency');
-  assert.equal(controls.slider.value, 15);
+  assert.equal(controls.slider.value, 0, 'Vorgabe: Transparenz 0 %');
   assert.deepEqual(controls.slider.params(40), { opacity: 0.6 });
   assert.equal(controls.segmented, null, 'keine Bänder-Wahl');
   assert.match(controls.infoTitle, /lower than before.*higher/);

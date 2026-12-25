@@ -1,0 +1,201 @@
+/* ── 2D-Karte (map2d/map2dView.js) und Navigieren ▸ Projektion
+   (ProjectionControl.vue). Die Karte liegt im Cesium-Container über dem
+   Canvas; Panes, Ribbon und Statusleiste bleiben darüber. Nur die nötigen
+   OpenLayers-Regeln (Massstab, Quellenangabe), im Stil des Layouts. ── */
+
+.map2d {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: #1e1e1e;
+  outline: none;
+}
+.map2d[hidden] {
+  display: none !important;
+}
+.map2d .ol-viewport {
+  touch-action: none;
+}
+.map2d .ol-unselectable {
+  user-select: none;
+}
+.map2d .ol-hidden {
+  display: none;
+}
+/* Die Beschriftungen und Karten des Globus gehören nicht in die 2D-Karte.
+   Die Quellenangabe von Cesium bleibt immer sichtbar (creditAttribution.test). */
+body.gev-map2d #world-overlay-root {
+  display: none !important;
+}
+/* Kamera und Ausschnitt des ruhenden Globus sagen in 2D nichts; die
+   Statusleiste zeigt den Zeiger in der Projektion der Karte. */
+:root[data-ui-theme] body.gev-map2d #intel-hud #hud-position,
+body.gev-map2d #cursor-readout .cursor-readout-view {
+  display: none !important;
+}
+
+/* Massstab oben links in der Karte: unten liegen die Zeitachse und die
+   Quellenzeile von Cesium (#cesium-credits, die sichtbar bleibt). */
+.map2d .ol-scale-line {
+  position: absolute;
+  left: calc(var(--agp-left-w, 0px) + 12px);
+  top: calc(var(--agp-top, 96px) + var(--agp-tab-h, 32px) + 12px);
+  padding: 2px 4px;
+  border-radius: 2px;
+  background: rgba(30, 30, 30, 0.72);
+}
+.map2d .ol-scale-line-inner {
+  border: 1px solid #e2e2e2;
+  border-top: 0;
+  color: #e2e2e2;
+  font: 11px/1.4 var(--agp-font, system-ui, sans-serif);
+  text-align: center;
+  will-change: contents, width;
+}
+/* Quellenangabe unten rechts, klein. */
+.map2d .ol-attribution {
+  position: absolute;
+  right: calc(var(--agp-right-w, 0px) + 8px);
+  bottom: calc(var(--agp-status-h, 28px) + 6px);
+  max-width: 50%;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: rgba(30, 30, 30, 0.72);
+  color: #bdbdbd;
+  font: 10px/1.4 var(--agp-font, system-ui, sans-serif);
+}
+.map2d .ol-attribution ul {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.map2d .ol-attribution li {
+  display: inline;
+}
+.map2d .ol-attribution li + li::before {
+  content: ' · ';
+}
+.map2d .ol-attribution button {
+  display: none;
+}
+.map2d .ol-attribution a {
+  color: inherit;
+}
+
+/* ── Navigieren ▸ Projektion: Knopf, Pfeil und Menü ── */
+.map-projection {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+:root[data-ui-theme] body #top-center-actions #map-projection-menu {
+  width: 16px;
+  margin-left: -2px;
+}
+:root[data-ui-theme] body #top-center-actions #map-projection-menu .material-symbols-outlined {
+  font-size: 18px;
+}
+.map-projection-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  min-width: 380px;
+  max-height: min(70vh, 640px);
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 3px;
+  background: var(--agp-pane, #2b2b2b);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font: 12px/1.3 var(--agp-font, system-ui, sans-serif);
+  color: var(--agp-text, #e2e2e2);
+}
+/* Die Regeln für die Ribbon-Knöpfe (40 × 44 px) gelten hier nicht. */
+:root[data-ui-theme] body #top-center-actions .map-projection-menu button.map-projection-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  min-height: 24px;
+  padding: 3px 12px 3px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--agp-text, #e2e2e2);
+  font: inherit;
+  text-align: left;
+}
+:root[data-ui-theme] body #top-center-actions .map-projection-menu button.map-projection-item:hover,
+:root[data-ui-theme] body #top-center-actions .map-projection-menu button.map-projection-item:focus-visible {
+  background: var(--agp-hover, #3a3a3a);
+  outline: none;
+}
+.map-projection-mark {
+  flex: 0 0 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.map-projection-item[aria-checked='true'] .map-projection-mark {
+  background: var(--agp-blue, #2f96e0);
+}
+.map-projection-label {
+  flex: 1 1 auto;
+}
+.map-projection-code {
+  flex: 0 0 auto;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.map-projection-group {
+  margin: 6px 0 2px;
+  padding: 4px 12px 2px;
+  border-top: 1px solid var(--agp-line, #474747);
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 11px;
+}
+.map-projection-lookup {
+  display: flex;
+  gap: 6px;
+  padding: 2px 12px 4px;
+}
+.map-projection-lookup input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: var(--agp-field, #1f1f1f);
+  color: var(--agp-text, #e2e2e2);
+  font: inherit;
+}
+:root[data-ui-theme] body #top-center-actions .map-projection-lookup button {
+  width: auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: #3a3a3a;
+  color: var(--agp-text, #e2e2e2);
+  font: inherit;
+}
+:root[data-ui-theme] body #top-center-actions .map-projection-lookup button:disabled {
+  opacity: 0.5;
+}
+.map-projection-note,
+.map-projection-error {
+  margin: 0;
+  padding: 0 12px 4px;
+  font-size: 11px;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.map-projection-error {
+  color: #ff8a80;
+}

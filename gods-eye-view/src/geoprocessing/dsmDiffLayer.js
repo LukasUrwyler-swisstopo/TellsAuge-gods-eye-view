@@ -4,6 +4,8 @@ import { NO_IMAGERY_HOST, resolveImageryHost } from '../maps/imageryHost.js';
 import { lv95ToWgs84, mercatorTileLattice } from '../data/lv95.js';
 import { SWISS_IMAGERY_RANK, addRankedImageryLayer } from '../data/swissImageryOrder.js';
 import { writeGeoTiff } from '../export/geotiff.js';
+import { requestExport } from '../export/exportDialog.js';
+import { unionBoxes, zoomToExtent } from '../ui/zoomToLayer.js';
 
 /**
  * @file Temporärer Layer "DSM-DIFF": das Ergebnis des Werkzeugs
@@ -138,7 +140,8 @@ export function diffLegend() {
 }
 
 /** Vorgabe für die Deckkraft eines neuen Ergebnisses (Transparenz 15 %). */
-export const DEFAULT_DIFF_OPACITY = 0.85;
+// Deckend als Vorgabe: Transparenz 0 % (Vorgabe von Lukas, 2026-12-25).
+export const DEFAULT_DIFF_OPACITY = 1;
 const clampOpacity = (value) => Math.min(1, Math.max(0.05, value));
 
 /**
@@ -300,7 +303,10 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
         const layer = new Cesium.ImageryLayer(provider(entry));
         layer.alpha = entry.opacity;
         // Über allen Schweizer Rasterebenen, das jüngste Ergebnis zuoberst.
-        addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.survey + 0.5 + index / 1000);
+        addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.survey + 0.5 + index / 1000, {
+          layerId: DSM_DIFF_LAYER_ID,
+          offset: index / 1000,
+        });
         owned.set(entry.id, { layer, collection, grid: entry.grid });
       });
     viewer.scene?.requestRender?.();
@@ -442,6 +448,8 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     },
     /** Für "Exportieren": alle Ergebnisse als Dateien (COG). */
     getExports: () => results.map(exportOf),
+    /** Zoom auf Layer: alle Differenzen. */
+    getExtent: () => unionBoxes(results.map((entry) => gridBoundsWgs84(entry.grid))),
     getParams: () => ({
       opacity: latest()?.opacity ?? DEFAULT_DIFF_OPACITY,
       results: Object.fromEntries(results.map((entry) => [entry.id, { visible: entry.visible, opacity: entry.opacity }])),
@@ -493,6 +501,17 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
           onToggle: () => updateResult(entry.id, { visible: !entry.visible }),
           onTransparency: (value) => updateResult(entry.id, { opacity: 1 - Number(value) / 100 }),
           onRemove: () => removeResult(entry.id),
+          exportLabel: t('Export {name}', { name: entry.name }),
+          onZoom: () => zoomToExtent(gridBoundsWgs84(entry.grid)),
+          onExport: () =>
+            requestExport({
+              kind: 'raster',
+              title: entry.name,
+              baseName: entry.name === 'DSM-DIFF' ? `DSM-DIFF_${entry.a.date}_${entry.b.date}` : entry.name,
+              bbox: gridBoundsWgs84(entry.grid),
+              sourceEpsg: 2056,
+              raster: { grid: entry.grid, heights: false, unit: 'm', style: { mode: 'single', bands: [0], ramp: 'rdbu', min: [-5], max: [5] } },
+            }),
         };
       });
       return {
@@ -550,7 +569,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
         list.push({
           rank: 0,
           title: entry.name || 'DSM-DIFF',
-          subtitle: `${entry.a.flightId} − ${entry.b.flightId}`,
+          subtitle: `${entry.a.date} − ${entry.b.date} · ${entry.a.flightId} − ${entry.b.flightId}`,
           rows: [
             { label: 'Δh (DSM-1 − DSM-2)', value: value === value ? signed(value) : t('No data') },
             { label: 'DSM-1', value: `${entry.a.date} · ${entry.a.groupLabel}` },

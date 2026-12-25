@@ -1,4 +1,5 @@
 import * as Cesium from 'cesium';
+import { XYZ_BASEMAPS } from '../../maps/catalog.js';
 
 export const BASE_CABLE_COLOR = '#39d5ff';
 
@@ -78,7 +79,8 @@ export const CABLE_LABEL_DEPTH_DECISION = Object.freeze({
  */
 
 export const CABLE_GLOBE_STACK_IDS = Object.freeze(
-  new Set(['bing-aerial', 'bing-labels', 'esri-imagery', 'osm', 'swisstopo']),
+  // Die 2D-Basemaps (Ribbon ▸ Viewer ▸ Basemap) liegen ebenfalls auf dem Globus.
+  new Set(['bing-aerial', 'bing-labels', 'esri-imagery', 'osm', 'swisstopo', ...XYZ_BASEMAPS.map((entry) => entry.id)]),
 );
 
 /** EntityCluster's private marker collections and their required types. */

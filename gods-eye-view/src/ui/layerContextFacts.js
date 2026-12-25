@@ -186,6 +186,22 @@ const LAYER_FACTS = {
     ],
     tools: ['dsm-diff', 'data-info', 'profile'],
   },
+  'analysis-results': {
+    about: msg('Results of the raster and point cloud tools (contour lines, rasters from point clouds). Exist only in this session.'),
+    facts: [
+      fact('type', msg('Raster Float32 (export as COG) or contour lines (export as GeoJSON)')),
+      LV95,
+    ],
+    tools: ['data-info', 'export'],
+  },
+  drawings: {
+    about: msg('Areas, lines and pins drawn with the Draw tool. Exist only in this session.'),
+    facts: [
+      fact('type', msg('Vector: areas, lines, pins (export as KML / Shapefile)')),
+      fact('crs', 'WGS 84 (EPSG:4326)', true),
+    ],
+    tools: ['measure', 'map-layout'],
+  },
   'imported-layers': {
     about: msg('Your own data from Import: files from this computer stay on this device, online sources are read from their URL.'),
     facts: [

@@ -7,11 +7,15 @@ import {
   burstFlight,
   burstSource,
   createSatellites,
+  densityRamp,
   easeInOutCubic,
   globeColor,
   globeSample,
+  globeSpot,
   orbitPoint,
+  shadeChar,
   textureCell,
+  textureGrain,
 } from './loaderIntro.js';
 import { landAt } from './introLandMask.js';
 
@@ -132,4 +136,49 @@ test('Explosionsbahn: beginnt genau am Start, schiesst über das Ziel hinaus, la
     const flown = Math.hypot(early.x - start.x, early.y - start.y) / Math.hypot(target.x - start.x, target.y - start.y);
     assert.ok(flown > 0.4, `früh ${flown}`);
   }
+});
+
+test('Globus fein: Zeichen nach Dichte – Land dichter als Meer, Licht verdichtet, Körnung variiert', () => {
+  const ramp = densityRamp(['q', '-', '@', '~', '(', 'O', 'x', '!']);
+  assert.deepEqual(ramp, ['!', '~', '-', '(', 'x', 'O', 'q', '@'], 'locker → dicht wie die Rampe der Art');
+  const rank = (char) => ramp.indexOf(char);
+  assert.ok(rank(shadeChar(ramp, 'land', 1)) > rank(shadeChar(ramp, 'ocean', 1)), 'Land dichter als Meer');
+  assert.ok(rank(shadeChar(ramp, 'land', 1)) > rank(shadeChar(ramp, 'land', 0.22)), 'Tagseite dichter');
+  assert.ok(rank(shadeChar(ramp, 'ocean', 0.6, 0.5)) > rank(shadeChar(ramp, 'ocean', 0.6, -0.5)), 'Körnung verschiebt');
+  // Ränder der Rampe werden nie überschritten.
+  assert.equal(shadeChar(ramp, 'land', 1, 0.5), '@');
+  assert.equal(shadeChar(ramp, 'ocean', 0.22, -0.5), '!');
+  // Körnung je Zelle in −0.5…0.5, und sie wechselt von Zelle zu Zelle.
+  const grain = textureGrain(['qq q', '@-~O'], 2, 4, ramp);
+  assert.equal(grain.length, 8);
+  assert.ok(grain.every((value) => value >= -0.5 && value <= 0.5));
+  assert.ok(new Set(grain).size >= 6);
+  // Auf einem echten Globusausschnitt kommen viele verschiedene Zeichen vor.
+  const art = densityRamp([...'qwertzuiopasdfghjklyxcvbnm@#%$*!~+-_()[]{}|/QWERTZUIOPASDFGHJKLYXCVBNM0123456789']);
+  const lines = Array.from({ length: 143 }, (_, r) =>
+    Array.from({ length: 200 }, (_, c) => art[(r * 7 + c * 13) % art.length]).join(''),
+  );
+  const fineGrain = textureGrain(lines, 143, 200, art);
+  const seen = new Set();
+  for (let i = -20; i <= 20; i += 1)
+    for (let j = -20; j <= 20; j += 1) {
+      const sample = globeSample(i / 20, j / 20, 0.4);
+      if (!sample) continue;
+      const { row, col } = textureCell(sample.latitude, sample.longitude, 143, 200);
+      seen.add(shadeChar(art, sample.kind, sample.level, fineGrain[row * 200 + col]));
+    }
+  assert.ok(seen.size >= 30, `${seen.size} verschiedene Zeichen`);
+});
+
+test('Globus: fester Teil je Stelle (globeSpot), die Drehung verschiebt nur die Länge', () => {
+  assert.equal(globeSpot(0.9, 0.9), null);
+  const spot = globeSpot(0.3, -0.2);
+  const sample = globeSample(0.3, -0.2, 0.8);
+  assert.equal(sample.latitude, spot.latitude);
+  assert.equal(sample.level, spot.level);
+  assert.ok(Math.abs(sample.longitude - spot.longitude - (0.8 * 180) / Math.PI) < 1e-9);
+  // globeColor schreibt in ein vorhandenes Array (ohne neue Arrays je Bild).
+  const out = [0, 0, 0];
+  assert.equal(globeColor([150, 140, 110], 'ocean', 0.7, out), out);
+  assert.deepEqual(out, globeColor([150, 140, 110], 'ocean', 0.7));
 });

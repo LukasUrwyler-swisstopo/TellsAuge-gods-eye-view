@@ -2,7 +2,7 @@ import * as Cesium from 'cesium';
 import { formatNumber, onLocaleChange, t, translateKnown } from '../i18n/index.js';
 import { pointerOwner } from '../data/inputOwnership.js';
 import { pointerOwnerName } from '../data/pointerOwnerNames.js';
-import { showResultLine, startSketch } from './sketch.js';
+import { showResultLine, sketchPoint, startSketch } from './sketch.js';
 
 /**
  * @file Werkzeug "Messen" (Ribbon ▸ Geoverarbeitung): Strecke oder Fläche.
@@ -254,6 +254,24 @@ export function initMeasureTool({ viewer, publish, connect, toast = () => {} }) 
     present();
   }
 
+  /**
+   * Aus der 2D-Karte (map2d/map2dView.js): die Punkte einer dort fertig
+   * gezeichneten Strecke bzw. Fläche übernehmen. Ohne 3D-Szene gibt es keine
+   * Höhen: Längen, Fläche und Azimut, aber keine Höhendifferenz.
+   * @param {Array<[number, number]>} coordinates [Länge, Breite] in Grad
+   */
+  function measureLonLat(coordinates) {
+    if (!state || !Array.isArray(coordinates)) return false;
+    sketch?.cancel();
+    sketch = null;
+    clearResult();
+    state.points = coordinates
+      .filter(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat))
+      .map(([lon, lat]) => ({ ...sketchPoint(Cesium.Cartesian3.fromDegrees(lon, lat, 0)), height: null, ln02: null }));
+    present();
+    return true;
+  }
+
   const disconnect = connect({
     openMeasure: () => open(state?.mode || 'line'),
     setMeasureMode: (mode) => open(mode),
@@ -266,6 +284,7 @@ export function initMeasureTool({ viewer, publish, connect, toast = () => {} }) 
   return {
     open,
     close,
+    measureLonLat,
     destroy() {
       if (destroyed) return;
       close();

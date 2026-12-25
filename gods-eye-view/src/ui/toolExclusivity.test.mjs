@@ -54,6 +54,27 @@ test('STAC-Monitor wählen: Kartenwerkzeuge werden abgewählt, das Register blei
 test('jedes Ribbon-Werkzeug ist erfasst', () => {
   assert.deepEqual(
     EXCLUSIVE_TOOLS.map((tool) => tool.id).sort(),
-    ['coordinate-entry', 'coordinates', 'data-info', 'draw', 'dsm-diff', 'export', 'map-layout', 'measure', 'profile', 'stac-monitor', 'swipe'],
+    [
+      'contours',
+      'coordinate-entry',
+      'coordinates',
+      'data-info',
+      'draw',
+      'dsm-diff',
+      'export',
+      'hillshade',
+      'map-layout',
+      'measure',
+      'pc-dsm',
+      'pc-stats',
+      'point-series',
+      'profile',
+      'slope-aspect',
+      'stac-monitor',
+      'stac-search',
+      'swipe',
+      'vpc',
+      'zonal-stats',
+    ],
   );
 });

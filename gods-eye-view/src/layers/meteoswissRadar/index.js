@@ -190,6 +190,7 @@ export function createMeteoswissRadarLayer({
         hostInfo.collection,
         layer,
         SWISS_IMAGERY_RANK.radar,
+        { layerId: id },
       );
       owned = { layer, collection: hostInfo.collection };
     }

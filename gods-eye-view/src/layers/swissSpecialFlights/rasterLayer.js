@@ -3,7 +3,11 @@ import { formatNumber, t } from '../../i18n/index.js';
 import { NO_IMAGERY_HOST, resolveImageryHost } from '../../maps/imageryHost.js';
 import { worldClock } from '../../time/worldClock.js';
 import { maskImplausibleHeights, openCog, readCogRaster, readCogTile } from '../../data/cogReader.js';
-import { mercatorTileBounds, mercatorTileLattice } from '../../data/lv95.js';
+import { unionBoxes } from '../../ui/zoomToLayer.js';
+import { lv95ToWgs84, mercatorTileBounds, mercatorTileLattice } from '../../data/lv95.js';
+import { pixelValues } from '../../data/cogBands.js';
+import { rampRgb } from '../../data/colorRamps.js';
+import { terrainDerivative } from '../../gisTools/terrain.js';
 import {
   SWISS_IMAGERY_RANK,
   addRankedImageryLayer,
@@ -80,11 +84,22 @@ const MARKER_BELOW_LEVEL = 10;
 const MAX_COG_TILES = 9;
 /** Dekodierte COG-Kacheln im Speicher (512 x 512 RGBA = 1 MB je Stück). */
 const TILE_CACHE_SIZE = 72;
+/**
+ * Dekodierte Höhenkacheln (Float32, 1 MB je 512 x 512) samt ihrer Schummerung
+ * (Uint8, 256 KB), unabhängig von der Darstellung: Ein anderer Farbverlauf,
+ * eine andere Streckung oder Schattierung färbt nur neu ein, ohne die
+ * COG-Kacheln nochmals zu laden.
+ */
+const HEIGHT_CACHE_BYTES = 256 * 1024 * 1024;
+/** Wartezeit (ms), bis ein Schieberegler der DSM-Darstellung neu zeichnet. */
+const DSM_STYLE_DELAY = 180;
 const CREDIT = '© swisstopo (Spezialbefliegungen, geo.admin.ch)';
 
 /** COG-Köpfe und dekodierte Kacheln, von allen Ebenen geteilt. */
 const cogs = new Map();
 const tiles = new Map();
+const heightTiles = new Map();
+const heightBytes = new Map();
 
 /**
  * Einstellungen ▸ Daten ▸ Zwischenspeicher leeren: COG-Köpfe, dekodierte
@@ -93,9 +108,11 @@ const tiles = new Map();
  * @returns {number} Anzahl verworfener Einträge.
  */
 export function clearSpecialFlightCaches() {
-  const count = cogs.size + tiles.size + stretches.size;
+  const count = cogs.size + tiles.size + heightTiles.size + stretches.size;
   cogs.clear();
   tiles.clear();
+  heightTiles.clear();
+  heightBytes.clear();
   stretches.clear();
   return count;
 }
@@ -177,7 +194,99 @@ export function heightStretch(values) {
   finite.sort((a, b) => a - b);
   const min = percentile(finite, 0.02);
   const max = percentile(finite, 0.98);
-  return max > min ? { min, max } : { min: min - 0.5, max: min + 0.5 };
+  // lo/hi: tiefster und höchster Wert (Streckung "Minimum – Maximum").
+  const lo = finite[0];
+  const hi = finite.at(-1);
+  return max > min ? { min, max, lo, hi } : { min: min - 0.5, max: min + 0.5, lo, hi };
+}
+
+/**
+ * Vorgabe der DSM-Darstellung beim Start (Einstellungen ▸ Darstellung der
+ * aktiven Layer): Höhen (DSM), Minimum – Maximum, Schattierung 45 %.
+ */
+export const DEFAULT_DSM_STYLE = Object.freeze({ ramp: 'height', invert: false, stretch: 'minmax', shade: 0.45 });
+
+/**
+ * Höhen als RGBA nach einer DSM-Darstellung: Farbverlauf (umkehrbar),
+ * Streckung 2–98 % oder Minimum–Maximum der Befliegung und Schattierung
+ * (Hillshade nach Horn, Licht aus Nordwesten, 45°) mit Stärke `shade`.
+ * @param {Float32Array} values Höhen einer Kachel (NaN = NoData)
+ * @param {{min, max, lo?, hi?}} stretch
+ * @param {object} style DEFAULT_DSM_STYLE
+ * @param {number} cell Zellgrösse (m)
+ * @param {number} width Kachelbreite (für die Schattierung)
+ * @param {ArrayLike<number>|null} [hillshade] vorberechnete Schummerung 0–255 (sonst hier gerechnet)
+ */
+export function colorizeHeightsStyled(values, stretch, style = DEFAULT_DSM_STYLE, cell = 1, width = 0, hillshade = null) {
+  const s = { ...DEFAULT_DSM_STYLE, ...style };
+  const lo = s.stretch === 'minmax' && Number.isFinite(stretch.lo) ? stretch.lo : stretch.min;
+  const hi = s.stretch === 'minmax' && Number.isFinite(stretch.hi) ? stretch.hi : stretch.max;
+  const span = hi - lo || 1;
+  const lut = Array.from({ length: 256 }, (_, i) => rampRgb(s.ramp, i / 255, s.invert));
+  const shade = s.shade > 0 ? hillshade || (width ? tileHillshade(values, width, cell) : null) : null;
+  const rgba = new Uint8ClampedArray(values.length * 4);
+  for (let i = 0; i < values.length; i += 1) {
+    const value = values[i];
+    if (value !== value) continue;
+    const color = lut[Math.max(0, Math.min(255, Math.round(((value - lo) / span) * 255)))];
+    const light = shade && Number.isFinite(shade[i]) ? 1 - s.shade + s.shade * Math.min(1.25, (shade[i] / 255) * 1.25) : 1;
+    const o = i * 4;
+    rgba[o] = color[0] * light;
+    rgba[o + 1] = color[1] * light;
+    rgba[o + 2] = color[2] * light;
+    rgba[o + 3] = 255;
+  }
+  return rgba;
+}
+
+/**
+ * Schummerung einer Höhenkachel (Horn, Licht aus Nordwesten, 45°) als
+ * Uint8 0–255. NoData-Zellen werden beim Einfärben ohnehin übersprungen.
+ */
+export function tileHillshade(values, width, cell) {
+  return Uint8ClampedArray.from(terrainDerivative({ values, width, height: values.length / width, res: cell }, { mode: 'hillshade' }), (v) => (v === v ? v : 0));
+}
+
+/**
+ * Eine dekodierte Höhenkachel (unplausible Höhen maskiert), gemerkt
+ * unabhängig von der Darstellung. `shade` wird beim ersten Bedarf gerechnet.
+ * @returns {Promise<{values: Float32Array, shade: Uint8ClampedArray|null}>}
+ */
+function getHeightTile(cog, levelIndex, tileX, tileY, fetchImpl) {
+  const key = `${cog.url}|${levelIndex}|${tileX}|${tileY}`;
+  let pending = heightTiles.get(key);
+  if (pending) {
+    heightTiles.delete(key);
+    heightTiles.set(key, pending);
+    return pending;
+  }
+  pending = readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl })
+    .then((values) => {
+      const tile = { values: maskImplausibleHeights(values), shade: null };
+      heightBytes.set(key, tile.values.byteLength * 1.25);
+      trimHeightTiles();
+      return tile;
+    })
+    .catch((error) => {
+      heightTiles.delete(key);
+      heightBytes.delete(key);
+      throw error;
+    });
+  heightTiles.set(key, pending);
+  return pending;
+}
+
+/** Älteste Höhenkacheln verwerfen, bis der Speicherrahmen wieder passt. */
+function trimHeightTiles() {
+  let total = 0;
+  for (const bytes of heightBytes.values()) total += bytes;
+  for (const key of heightTiles.keys()) {
+    if (total <= HEIGHT_CACHE_BYTES) break;
+    if (!heightBytes.has(key)) continue; // noch unterwegs
+    total -= heightBytes.get(key);
+    heightBytes.delete(key);
+    heightTiles.delete(key);
+  }
 }
 
 /**
@@ -265,12 +374,13 @@ export function isFourBandDop(href) {
  * Eine dekodierte COG-Kachel als RGBA (gemerkt). `style` 'diff': Δh in den
  * Klassen der DSM-DIFF statt der gestreckten Höhenfarben.
  */
-function getTile(cog, levelIndex, tileX, tileY, fetchImpl, bands = 'rgb', style = null) {
+function getTile(cog, levelIndex, tileX, tileY, fetchImpl, bands = 'rgb', style = null, dsm = DEFAULT_DSM_STYLE) {
   const heights = isHeightCog(cog);
   const diff = heights && style === 'diff';
   // NRG nur mit 4 Bändern; ein 3-Band-COG zeigt dabei RGB (dieselbe Kachel).
   const nrg = !heights && bands === 'nrg' && cog.samples === 4;
-  const key = `${cog.url}|${levelIndex}|${tileX}|${tileY}${nrg ? '|nrg' : ''}${diff ? '|diff' : ''}`;
+  const dsmKey = heights && !diff ? `|${dsm.ramp}|${dsm.invert ? 1 : 0}|${dsm.stretch}|${dsm.shade}` : '';
+  const key = `${cog.url}|${levelIndex}|${tileX}|${tileY}${nrg ? '|nrg' : ''}${diff ? '|diff' : ''}${dsmKey}`;
   let pending = tiles.get(key);
   if (pending) {
     tiles.delete(key);
@@ -283,12 +393,13 @@ function getTile(cog, levelIndex, tileX, tileY, fetchImpl, bands = 'rgb', style 
           colorizeDiffs(maskImplausibleDiffs(values)),
         )
       : heights
-      ? // DSM-Raster: Höhen lesen und je Befliegung gestreckt einfärben.
-        Promise.all([
-          // Fehlerhafte Übersichten (NoData mitgemittelt): unplausible Höhen weg.
-          readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl }).then(maskImplausibleHeights),
-          getStretch(cog, fetchImpl),
-        ]).then(([values, stretch]) => colorizeHeights(values, stretch))
+      ? // DSM-Raster: Höhen (gemerkt) je Befliegung gestreckt einfärben.
+        Promise.all([getHeightTile(cog, levelIndex, tileX, tileY, fetchImpl), getStretch(cog, fetchImpl)]).then(([tile, stretch]) => {
+          const stage = cog.levels[levelIndex];
+          // Schummerung einmal je Kachel, danach nur noch die Stärke mischen.
+          if (dsm.shade > 0 && !tile.shade) tile.shade = tileHillshade(tile.values, stage.tileWidth, stage.pixelSize);
+          return colorizeHeightsStyled(tile.values, stretch, dsm, stage.pixelSize, stage.tileWidth, tile.shade);
+        })
       : readCogTile(cog, levelIndex, tileX, tileY, { fetchImpl, bands: nrg ? 'nrg' : 'rgb' })
   ).catch(
     (error) => {
@@ -418,7 +529,7 @@ async function diffRows(cog, point, fetchImpl) {
  * beiträgt bzw. nicht lesbar ist (Sanduhr, flightMarks.js).
  * @returns {Promise<Uint8ClampedArray|null>} RGBA oder null (nichts zu zeigen).
  */
-async function paintMosaicTile({ flights, product, x, y, level, fetchImpl, onError, report = null, bands = 'rgb' }) {
+async function paintMosaicTile({ flights, product, x, y, level, fetchImpl, onError, report = null, bands = 'rgb', dsm = DEFAULT_DSM_STYLE }) {
   const bounds = mercatorTileBounds(x, y, level);
   // Grobe Stufen bleiben leer: die Übersicht zeigt flightMarks.js als Punkte
   // (in die Kachel gemalt, würde Cesium sie beim Hineinzoomen vergrössern).
@@ -472,7 +583,7 @@ async function paintMosaicTile({ flights, product, x, y, level, fetchImpl, onErr
     const across = tx1 - tx0 + 1;
     const loaded = await Promise.all(
       Array.from({ length: across * (ty1 - ty0 + 1) }, (_, index) =>
-        getTile(cog, levelIndex, tx0 + (index % across), ty0 + Math.floor(index / across), fetchImpl, bands, style).catch(
+        getTile(cog, levelIndex, tx0 + (index % across), ty0 + Math.floor(index / across), fetchImpl, bands, style, dsm).catch(
           (error) => {
             onError?.(error);
             return null;
@@ -578,7 +689,7 @@ const defaultCanvas = (width, height) => {
 };
 
 /** Cesium-ImageryProvider für das Mosaik eines Jahres. */
-function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, onError, bands = 'rgb' }) {
+function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, onError, bands = 'rgb', dsm = DEFAULT_DSM_STYLE }) {
   // Volle Kachelgrösse auch für leere Kacheln (siehe Radar-Provider).
   const empty = createCanvas(TILE_SIZE, TILE_SIZE);
   let west = Infinity;
@@ -618,6 +729,7 @@ function createMosaicProvider({ descriptor, flights, createCanvas, fetchImpl, on
           fetchImpl,
           onError,
           bands,
+          dsm,
           report: (flight, state) => flightMarks.report(descriptor.id, flight.id, state),
         });
       } catch (error) {
@@ -683,10 +795,28 @@ export function createSpecialFlightRasterLayer(
     t('NRG is not possible with 3-band RGB DOPs (assets up to and including 2025); they are shown in RGB.');
   /** DSM-Raster: Höhenwerte (Float32, LN02) eingefärbt. */
   const heights = descriptor.product === 'dsmRaster';
+  /** DSM-Darstellung: Farbverlauf, Umkehren, Streckung, Schattierung. */
+  let dsm = { ...DEFAULT_DSM_STYLE };
+  const dsmKey = () => JSON.stringify(dsm);
+  let dsmTimer = null;
   /** Befliegung im Vordergrund (Data-Info), sonst die jüngste. */
   let frontId = null;
   let hostInfo = { collection: null, kind: 'none' };
   let owned = null; // { layer, collection, year, count, front }
+  /** Die bisherige Ebene beim Wechsel der DSM-Darstellung: sichtbar, bis die neue gezeichnet ist. */
+  let retiring = null;
+  function retire() {
+    if (!retiring) return;
+    const { collection, layer, off, timer } = retiring;
+    retiring = null;
+    off?.();
+    clearTimeout(timer);
+    // Die neue Ebene erst jetzt zeigen (bis dahin unsichtbar geladen).
+    if (owned?.layer && !owned.layer.isDestroyed?.()) owned.layer.alpha = opacity;
+    if (usable(collection) && collection.contains(layer)) collection.remove(layer, true);
+    else if (!layer.isDestroyed?.()) layer.destroy?.();
+    viewer?.scene?.requestRender?.();
+  }
   /** Befliegungen der Ebene, und für welches Verzeichnis sie gelten. */
   let flights = [];
   let flightsFrom = null;
@@ -705,6 +835,7 @@ export function createSpecialFlightRasterLayer(
   const usable = (collection) => collection && !collection.isDestroyed?.();
 
   function detach() {
+    retire();
     if (!owned) return;
     const { collection, layer } = owned;
     if (usable(collection) && collection.contains(layer))
@@ -739,14 +870,29 @@ export function createSpecialFlightRasterLayer(
         ? resolveHost()
         : { collection: null, kind: 'none' };
     const wanted = enabled && yearFlights.length && usable(hostInfo.collection);
-    if (
+    // Nur die Darstellung geändert: alte Ebene behalten, bis die neue steht.
+    const styleOnly =
+      owned &&
+      wanted &&
+      owned.collection === hostInfo.collection &&
+      owned.year === year &&
+      owned.count === yearFlights.length &&
+      owned.front === frontId &&
+      owned.bands === bands &&
+      owned.dsm !== dsmKey();
+    if (styleOnly) {
+      retire();
+      retiring = { collection: owned.collection, layer: owned.layer, off: null, timer: null };
+      owned = null;
+    } else if (
       owned &&
       (!wanted ||
         owned.collection !== hostInfo.collection ||
         owned.year !== year ||
         owned.count !== yearFlights.length ||
         owned.front !== frontId ||
-        owned.bands !== bands)
+        owned.bands !== bands ||
+        owned.dsm !== dsmKey())
     )
       detach();
     if (wanted && !owned) {
@@ -759,14 +905,17 @@ export function createSpecialFlightRasterLayer(
           createCanvas,
           fetchImpl,
           bands,
+          dsm: { ...dsm },
           onError: (error) => {
             lastError = error?.message || 'Special flight raster unavailable';
             lastErrorAt = Date.now();
           },
         }),
       );
-      layer.alpha = opacity;
-      addRankedImageryLayer(hostInfo.collection, layer, SWISS_IMAGERY_RANK.survey);
+      // Beim Wechsel der Darstellung unsichtbar laden: sonst deckt Cesium die
+      // alte Ebene sofort mit den groben Platzhalterkacheln der neuen zu.
+      layer.alpha = retiring ? 0 : opacity;
+      addRankedImageryLayer(hostInfo.collection, layer, SWISS_IMAGERY_RANK.survey, { layerId: descriptor.id });
       owned = {
         layer,
         collection: hostInfo.collection,
@@ -774,9 +923,22 @@ export function createSpecialFlightRasterLayer(
         count: yearFlights.length,
         front: frontId,
         bands,
+        dsm: dsmKey(),
       };
       lastError = null;
+      // Die neue Ebene liegt über der alten; sind ihre Kacheln geladen
+      // (Ladeschlange des Globus leer), verschwindet die alte.
+      if (retiring && !retiring.timer) {
+        const started = Date.now();
+        const globe = hostInfo.kind === 'globe' ? viewer.scene?.globe : null;
+        retiring.timer = setTimeout(retire, globe ? 20000 : 1500);
+        retiring.off =
+          globe?.tileLoadProgressEvent?.addEventListener((queued) => {
+            if (queued === 0 && Date.now() - started > 300) retire();
+          }) || null;
+      }
     }
+    if (!wanted) retire();
     // NRG bei 3-Band-DOP: kurz melden (beim Umschalten und bei einem neuen Jahr).
     if (wanted && nrgBlocked()) {
       if (notifiedYear !== year) {
@@ -852,6 +1014,8 @@ export function createSpecialFlightRasterLayer(
     },
     disable() {
       enabled = false;
+      clearTimeout(dsmTimer);
+      dsmTimer = null;
       unsubscribeClock?.();
       unsubscribeClock = null;
       unsubscribeIndex?.();
@@ -864,8 +1028,20 @@ export function createSpecialFlightRasterLayer(
     update() {
       return true;
     },
+    /** Einstellungen ▸ Darstellung der aktiven Layer (nur DSM-Raster). */
+    settingsKind: heights ? 'dsmRaster' : undefined,
     getParams() {
+      if (heights) return { opacity, ...dsm };
       return switchable ? { opacity, bands } : { opacity };
+    },
+    /** Zoom auf Layer: alle Assets des gezeigten Jahres (sonst alle Befliegungen). */
+    async getExtent() {
+      if (!yearFlights.length && !flights.length && !(index.entries?.() || []).length) {
+        // Ausgeschaltet und Verzeichnis noch nicht geladen: kurz darauf warten.
+        await Promise.race([index.ensure?.(), new Promise((resolve) => setTimeout(resolve, 8000))]).catch(() => null);
+      }
+      const list = yearFlights.length ? yearFlights : flights.length ? flights : flightsOf(index.entries?.() || [], descriptor);
+      return unionBoxes(list.map((flight) => flight.bbox));
     },
     setParams(params = {}) {
       let applied = false;
@@ -873,7 +1049,8 @@ export function createSpecialFlightRasterLayer(
         const value = Number(params.opacity);
         if (!Number.isFinite(value)) return false;
         opacity = Math.min(1, Math.max(0.05, value));
-        if (owned) owned.layer.alpha = opacity;
+        if (owned && !retiring) owned.layer.alpha = opacity;
+        if (retiring) retiring.layer.alpha = opacity;
         applied = true;
       }
       // "Bänder: RGB | NRG" (DOP-8BIT). Quick-DOP nimmt eine gespeicherte
@@ -885,6 +1062,24 @@ export function createSpecialFlightRasterLayer(
           sync();
         }
         applied = true;
+      }
+      // DSM-Darstellung (Einstellungen ▸ Darstellung der aktiven Layer).
+      if (heights) {
+        const next = { ...dsm };
+        if (typeof params.ramp === 'string' && /^[a-z]+$/.test(params.ramp)) next.ramp = params.ramp;
+        if (params.invert !== undefined) next.invert = params.invert === true || params.invert === 'true';
+        if (params.stretch === 'percent' || params.stretch === 'minmax') next.stretch = params.stretch;
+        if (params.shade !== undefined && Number.isFinite(Number(params.shade))) next.shade = Math.max(0, Math.min(1, Number(params.shade)));
+        if (JSON.stringify(next) !== dsmKey()) {
+          dsm = next;
+          // Neu zeichnen erst, wenn der Regler kurz ruht (sonst je Schritt ein neuer Layer).
+          clearTimeout(dsmTimer);
+          dsmTimer = setTimeout(() => {
+            dsmTimer = null;
+            sync();
+          }, DSM_STYLE_DELAY);
+          applied = true;
+        } else if (['ramp', 'invert', 'stretch', 'shade'].some((key) => params[key] !== undefined)) applied = true;
       }
       if (applied) viewer?.scene?.requestRender?.();
       return applied;
@@ -1000,6 +1195,42 @@ export function createSpecialFlightRasterLayer(
      * @param {{lon:number, lat:number, east:number|null, north:number|null}} point
      * @returns {Promise<object[]>} Abschnitte für das Pop-up.
      */
+    /**
+     * Info-XYZ: der Wert der Rasterzelle in voller Auflösung je sichtbarer
+     * Befliegung (DSM: Höhe LN02, DSM-DIFF: Δh, DOP: Bandwerte).
+     */
+    async probeSection(point) {
+      if (!enabled || !yearFlights.length || !Number.isFinite(point?.east)) return null;
+      const [lon, lat] = lv95ToWgs84(point.east, point.north);
+      const rows = [];
+      for (const flight of [...paintOrder(yearFlights, frontId)].reverse()) {
+        const [west, south, east, north] = paddedFlightBbox(flight);
+        if (lon < west || lon > east || lat < south || lat > north) continue;
+        let cog;
+        try {
+          cog = await getCog(flight[descriptor.product], fetchImpl);
+        } catch {
+          continue;
+        }
+        const values = await pixelValues(cog, point.east, point.north, { fetchImpl }).catch(() => null);
+        if (!values || values.every((v) => Number.isNaN(v))) continue;
+        const year = new Date(flight.time).getUTCFullYear();
+        if (cog.samples === 1) {
+          const v = values[0];
+          rows.push({
+            label: diff ? `Δh · ${year}` : `${t('Height')} · ${year}`,
+            hint: flight.id,
+            value: diff ? `${v > 0 ? '+' : ''}${formatNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m` : `${formatNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m (LN02)`,
+            crs: 'EPSG:5728',
+          });
+        } else {
+          const names = cog.samples === 4 ? (isFourBandDop(flight[descriptor.product]) ? ['R', 'G', 'B', 'NIR'] : ['NIR', 'R', 'G', 'B']) : ['R', 'G', 'B'];
+          rows.push({ label: `${t('Bands')} · ${year}`, hint: flight.id, value: values.map((v, k) => `${names[k] || k + 1} ${Number.isFinite(v) ? Math.round(v) : '–'}`).join(' · ') });
+        }
+      }
+      if (!rows.length) return null;
+      return { title: `${SPECIAL_FLIGHT_GROUPS[descriptor.group]} · ${descriptor.panelName}`, accent: true, rows, copy: rows.map((row) => row.value).join('\t') };
+    },
     async describeAt(point) {
       if (!enabled || !yearFlights.length || !Number.isFinite(point?.east))
         return [];
@@ -1030,7 +1261,8 @@ export function createSpecialFlightRasterLayer(
         sections.push({
           rank: 0,
           title: `${SPECIAL_FLIGHT_GROUPS[descriptor.group]} · ${descriptor.panelName}`,
-          subtitle: flight.id,
+          // Zeitpunkt der Befliegung gleich sichtbar (auch zugeklappt).
+          subtitle: `${formatUtc(flight.time)} · ${flight.id}`,
           rows: [
             ...info.lead,
             { label: t('Flight'), value: formatUtc(flight.time) },

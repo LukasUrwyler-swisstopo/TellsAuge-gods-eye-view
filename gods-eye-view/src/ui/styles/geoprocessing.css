@@ -278,7 +278,8 @@
   }
 }
 
-/* ── Ribbon-Gruppe "Register" (RegisterRibbon.vue), rechts neben "Suche":
+/* ── Ribbon-Gruppe "Viewer" (RegisterRibbon.vue), gleich nach "Navigieren"
+   (vor "Daten" und "Suche"): Map-Viewer hinzufügen und Basemap (Galerie);
    wie die anderen Gruppen, die Beschriftung als eigenes Element. ── */
 #register-ribbon {
   display: none;
@@ -288,6 +289,7 @@
   #command-dock
   > #register-ribbon {
   position: relative;
+  order: -1;
   flex: 0 0 auto;
   display: flex;
   align-items: stretch;
@@ -302,6 +304,87 @@
     font: 11px/16px var(--agp-font);
     color: var(--agp-text-dim);
     pointer-events: none;
+  }
+  .ribbon-caret {
+    font-size: 16px !important;
+    vertical-align: middle;
+    color: var(--agp-text-dim) !important;
+  }
+  /* Basemap-Galerie wie ArcGIS Pro: Vorschaubilder in drei Spalten. */
+  .basemap-gallery {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 8px;
+    z-index: 5;
+    width: 404px;
+    max-height: min(640px, calc(100vh - 140px));
+    overflow: auto;
+    padding: 8px 10px 12px;
+    background: var(--agp-pane);
+    border: 1px solid var(--agp-line);
+    border-radius: 4px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+    h3 {
+      margin: 6px 2px 8px;
+      font: 600 12px/1.2 var(--agp-font);
+      color: var(--agp-text);
+    }
+  }
+  .basemap-gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px 8px;
+  }
+  .basemap-gallery-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 4px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--agp-text);
+    font: 11px/1.2 var(--agp-font);
+    text-align: center;
+    cursor: pointer;
+  }
+  .basemap-gallery-item:hover {
+    background: var(--agp-hover);
+    border-color: #5a5a5a;
+  }
+  .basemap-gallery-item.selected {
+    background: var(--agp-blue-fill);
+    border-color: var(--agp-blue);
+  }
+  .basemap-gallery-item.unavailable {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .basemap-gallery-thumb {
+    position: relative;
+    display: block;
+    width: 112px;
+    height: 74px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: #2a2a2a;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+  }
+  .basemap-gallery-badge {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    padding: 1px 5px;
+    border-radius: 2px;
+    background: rgba(0, 0, 0, 0.7);
+    color: #fff;
+    font: 700 10px/1.3 var(--agp-font);
   }
 }
 
@@ -1376,6 +1459,14 @@
   gap: 4px;
   min-width: 0;
 }
+/* Farbe einer Zeichnung (Werkzeug Zeichnen) vor ihrem Namen. */
+.data-row-sublayer-swatch {
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+  border-radius: 2px;
+}
 .data-row-sublayer-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -1388,7 +1479,7 @@
 .data-row-sublayer .data-toggle-controls-info {
   overflow-wrap: anywhere;
 }
-:is(.data-row-sublayer-eye, .data-row-sublayer-remove) {
+:is(.data-row-sublayer-eye, .data-row-sublayer-remove, .data-row-sublayer-export, .data-row-sublayer-zoom) {
   flex: 0 0 24px;
   display: grid;
   place-items: center;
@@ -1401,15 +1492,38 @@
   color: var(--agp-text-dim, #a8a8a8);
   cursor: pointer;
 }
-:is(.data-row-sublayer-eye, .data-row-sublayer-remove) .material-symbols-outlined {
+:is(.data-row-sublayer-eye, .data-row-sublayer-remove, .data-row-sublayer-export, .data-row-sublayer-zoom) .material-symbols-outlined {
   font-size: 17px;
 }
-:is(.data-row-sublayer-eye, .data-row-sublayer-remove):hover {
+/* Exportieren (Pop-up "Export-Eigenschaften"): blau wie die Werkzeuge. */
+.data-row-sublayer-export .material-symbols-outlined {
+  color: var(--agp-blue, #4fb3ff);
+}
+/* Zoom auf das Ergebnis: schmal und dezent neben dem Auge. */
+.data-row-sublayer-zoom {
+  flex-basis: 18px !important;
+  width: 18px !important;
+}
+.data-row-sublayer-zoom .material-symbols-outlined {
+  font-size: 14px !important;
+}
+:is(.data-row-sublayer-eye, .data-row-sublayer-remove, .data-row-sublayer-export, .data-row-sublayer-zoom):hover {
   background: var(--agp-hover, #3d3d3d);
   color: var(--agp-text, #e2e2e2);
 }
 .data-row-sublayer-remove:hover {
   color: #ff8a1e;
+}
+/* Pop-up "Export-Eigenschaften" (ExportPropertiesDialog.vue) im Rahmen des Zeichnungsexports. */
+.export-properties {
+  width: min(380px, calc(100vw - 24px));
+}
+.export-properties-subtitle {
+  margin: 0 0 8px;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── Statusleiste (CursorReadout.vue): Mauszeiger in LV95 und WGS 84, daneben
@@ -1450,4 +1564,184 @@
     border-inline-start: 1px solid var(--agp-line);
     color: var(--agp-text-dim);
   }
+}
+
+/* Segment-Knöpfe der Werkzeuge und des Export-Pop-ups (ToolFormPanel.vue):
+   die Wahl blau hinterlegt, wie die aktiven Ribbon-Werkzeuge. */
+.gis-tool-segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.gis-tool-segmented button {
+  padding: 4px 9px;
+  border: 1px solid var(--agp-line, #4a4a4a);
+  border-radius: 3px;
+  background: var(--agp-field, #2b2b2b);
+  color: var(--agp-text, #e2e2e2);
+  font: 12px/1.2 var(--agp-font, inherit);
+  cursor: pointer;
+}
+.gis-tool-segmented button:hover:not(:disabled) {
+  background: var(--agp-hover, #3d3d3d);
+}
+.gis-tool-segmented button.active,
+.gis-tool-segmented button[aria-checked='true'] {
+  background: var(--agp-blue-fill, #1f5e8e);
+  border-color: var(--agp-blue, #4fb3ff);
+  color: #fff;
+  font-weight: 600;
+}
+.gis-tool-segmented button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Pop-up "Zonenstatistik" (ZonalReportDialog.vue): Kurzfassung, Karten, Histogramm. */
+.zonal-report {
+  width: min(640px, calc(100vw - 24px));
+  max-height: calc(100vh - 140px);
+}
+.zonal-report-meta {
+  margin: 0 0 8px;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 11px;
+}
+.zonal-report-summary {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.zonal-report-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.zonal-report-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border: 1px solid var(--agp-line, #4a4a4a);
+  border-radius: 3px;
+  background: var(--agp-field, #2b2b2b);
+}
+.zonal-report-card span {
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 11px;
+}
+.zonal-report-card strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.zonal-report-card.is-strong {
+  border-color: var(--agp-blue, #4fb3ff);
+}
+.zonal-report-card.is-down strong {
+  color: #ff7a70;
+}
+.zonal-report-card.is-up strong {
+  color: #6fd38a;
+}
+.zonal-report-heading {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.zonal-report-chart {
+  padding: 6px;
+  border: 1px solid var(--agp-line, #4a4a4a);
+  border-radius: 3px;
+  background: #1d2128;
+}
+/* Lage der Fläche im Bericht der Zonenstatistik: Landeskarte mit der Fläche. */
+.zonal-report-map {
+  margin: 0 0 8px;
+}
+.zonal-report-map-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--agp-line, #4a4a4a);
+  border-radius: 3px;
+  background: #e9e6df;
+}
+.zonal-report-map-frame img,
+.zonal-report-map-frame svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.zonal-report-map-frame img {
+  object-fit: cover;
+}
+.zonal-report-map-halo {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.9);
+  stroke-width: 4.5;
+  stroke-linejoin: round;
+}
+.zonal-report-map-area {
+  fill: rgba(255, 138, 30, 0.22);
+  stroke: #ff8a1e;
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
+.zonal-report-map-ticks text,
+.zonal-report-map-scale text {
+  font-size: 9px;
+  fill: #1f1f1f;
+  paint-order: stroke;
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 3px;
+}
+.zonal-report-map-scale rect {
+  fill: #1f1f1f;
+  stroke: #fff;
+  stroke-width: 0.8;
+}
+.zonal-report-map figcaption {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.zonal-report .tool-pane-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.zonal-report .tool-pane-actions .material-symbols-outlined {
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* Zoom auf Layer (ui/zoomToLayer.js): dezentes Symbol rechts neben der
+   Checkbox, vor dem Layernamen; deutlich erst beim Überfahren. */
+.data-zoom-btn {
+  order: -1;
+  flex: 0 0 16px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--agp-text-dim, #a8a8a8);
+  opacity: 0.55;
+  cursor: pointer;
+}
+.data-zoom-btn .material-symbols-outlined {
+  font-size: 13px;
+}
+.data-toggle-row:hover .data-zoom-btn,
+.data-zoom-btn:focus-visible {
+  opacity: 1;
+}
+.data-zoom-btn:hover {
+  background: var(--agp-hover, #3d3d3d);
+  color: var(--agp-blue, #4fb3ff);
 }
