@@ -1,6 +1,7 @@
 import { readCogRaster, readCogSamples, readCogTile } from './cogReader.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
 import { gridTransform, transformBox } from './crsRegistry.js';
+import { bilinearAt, gridAnchor, snapGridOut } from './rasterGrid.js';
 
 /**
  * @file Werte einzelner Bänder aus einem COG, für jede Art Raster:
@@ -96,19 +97,7 @@ export function createBandSampler(cog, levelIndex, band = 0, { fetchImpl, signal
 
   /** Bilinear an (x, y) im System des COG; fehlt ein Nachbar, der nächste Wert. */
   function sample(x, y) {
-    const fc = (x - cog.originX) / sx - 0.5;
-    const fr = (cog.originY - y) / sy - 0.5;
-    const c = Math.floor(fc);
-    const r = Math.floor(fr);
-    const wx = fc - c;
-    const wy = fr - r;
-    const v00 = pixel(c, r);
-    const v01 = pixel(c + 1, r);
-    const v10 = pixel(c, r + 1);
-    const v11 = pixel(c + 1, r + 1);
-    if (Number.isNaN(v00) || Number.isNaN(v01) || Number.isNaN(v10) || Number.isNaN(v11))
-      return pixel(Math.round(fc), Math.round(fr));
-    return (v00 * (1 - wx) + v01 * wx) * (1 - wy) + (v10 * (1 - wx) + v11 * wx) * wy;
+    return bilinearAt(pixel, (x - cog.originX) / sx - 0.5, (cog.originY - y) / sy - 0.5);
   }
 
   return { level, prefetch, pixel, sample };
@@ -199,11 +188,8 @@ export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fe
   const inWork = crs.epsg === work.epsg ? sourceBox : transformBox(sourceBox, crs, work);
   const box = inWork && intersect(inWork, bbox);
   if (!box) throw Object.assign(new Error('The raster has no data in this area.'), { code: 'no-data' });
-  // Ohne festes Gitter: an der Zellgrösse ausgerichtet (wie DSM-Differenz).
-  const originX = fixedGrid ? fixedGrid.originX : Math.floor(box[0] / res) * res;
-  const originY = fixedGrid ? fixedGrid.originY : Math.ceil(box[3] / res) * res;
-  const width = fixedGrid ? fixedGrid.width : Math.ceil((box[2] - originX) / res);
-  const height = fixedGrid ? fixedGrid.height : Math.ceil((originY - box[1]) / res);
+  // Ohne festes Gitter: am Eingang bzw. an der Zellgrösse ausgerichtet.
+  const { originX, originY, width, height } = fixedGrid ?? snapGridOut(box, res, gridAnchor(cog, cog.pixelSize, res, crs.epsg === work.epsg));
   if (!width || !height) throw Object.assign(new Error('The area is smaller than one cell.'), { code: 'too-small' });
   if (width * height > maxCells) throw Object.assign(new Error('The area is too large for this cell size.'), { code: 'too-large' });
   const grid = { originX, originY, width, height, res, epsg: work.epsg };

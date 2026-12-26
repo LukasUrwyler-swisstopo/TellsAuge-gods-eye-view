@@ -126,6 +126,7 @@ export function workCrsFor(bbox) {
  * @param {number[]} box [xmin, ymin, xmax, ymax] in `from`
  */
 export function transformBox(box, from, to, steps = 8) {
+  if (from.epsg === to.epsg) return [...box];
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;

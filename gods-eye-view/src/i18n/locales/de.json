@@ -3521,6 +3521,7 @@
   "The two DSMs do not overlap here": "Die beiden DSM überlappen sich hier nicht",
   "The area is too large. Zoom in or choose a larger cell size.": "Das Gebiet ist zu gross. Hineinzoomen oder eine grössere Zellgrösse wählen.",
   "Loading the DSM tiles … {percent} %": "Lade die DSM-Kacheln … {percent} %",
+  "Calculated with {res} m cells, coarser than the DSMs ({native} m). For volumes in full resolution choose a smaller extent, or use the zonal statistics with a reference layer.": "Mit Zellen von {res} m gerechnet, gröber als die DSM ({native} m). Für Volumen in voller Auflösung ein kleineres Gebiet wählen oder die Zonenstatistik mit Bezugslayer verwenden.",
   "Calculating DSM-1 minus DSM-2 … {percent} %": "Berechne DSM-1 minus DSM-2 … {percent} %",
   "Area with data": "Fläche mit Daten",
   "Mean Δh": "Mittleres Δh",

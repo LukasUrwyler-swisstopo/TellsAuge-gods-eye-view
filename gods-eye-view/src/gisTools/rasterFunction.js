@@ -1,5 +1,6 @@
 import { mercatorTileBounds, mercatorTileLattice } from '../data/lv95.js';
 import { cogBox, gridFromBand } from '../data/cogBands.js';
+import { metresPerDegree } from '../data/rasterGrid.js';
 import { crsSync, transformBox } from '../data/crsRegistry.js';
 import { createBandTileCache } from '../import/styledRaster.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
@@ -18,7 +19,6 @@ import { terrainDerivative } from './terrain.js';
 
 const TILE = 256;
 const MAX_COG_TILES = 16;
-const metresPerDegree = (lat) => 111_320 * Math.cos((lat * Math.PI) / 180);
 
 /**
  * @param {{cog: object, crs: object, band?: number, fetchImpl: Function}} source Eingangsraster (COG)
@@ -33,9 +33,12 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
   const full = transformBox(own, crs, wgs);
   const bbox = clip && full ? [Math.max(full[0], clip[0]), Math.max(full[1], clip[1]), Math.min(full[2], clip[2]), Math.min(full[3], clip[3])] : full;
   const clipBox = clip ? transformBox(bbox, wgs, crs) : own;
-  const lat = full ? (full[1] + full[3]) / 2 : 46.8;
-  /** Zellgrösse in Metern (geografische Raster umgerechnet). */
-  const metres = (res) => (crs.geographic ? res * metresPerDegree(lat) : res);
+  /** Zellgrösse in Metern [Ost-West, Nord-Süd] je Zeile; `top`: Oberkante der Zeile 0. */
+  const cellSizeOf = (system, top, sx, sy) => (row) => {
+    if (!system.geographic) return [sx, sy];
+    const [mx, my] = metresPerDegree(top - (row + 0.5) * sy);
+    return [sx * mx, sy * my];
+  };
 
   /** Werte eines Fensters einer COG-Stufe (Spalten c0…c1, Zeilen r0…r1, mit Rand). */
   async function window(levelIndex, c0, r0, c1, r1) {
@@ -86,7 +89,7 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
     const { stage, sy, c0, c1, r0, r1 } = span;
     if (c1 < c0 || r1 < r0) return null;
     const win = await window(levelIndex, c0, r0, c1, r1);
-    const derived = terrainDerivative({ values: win.values, width: win.width, height: win.height, res: metres(stage.pixelSize) }, params);
+    const derived = terrainDerivative({ values: win.values, width: win.width, height: win.height, cellSize: cellSizeOf(crs, cog.originY - r0 * sy, stage.pixelSize, sy) }, params);
     const { step, nodes, eastAt, northAt } = lattice;
     const out = new Float32Array(TILE * TILE).fill(Number.NaN);
     let any = false;
@@ -129,8 +132,7 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
       if (error?.code === 'no-data') return new Float32Array(block.width * block.height).fill(Number.NaN);
       throw error;
     }
-    const res = target.geographic ? block.res * metresPerDegree(lat) : block.res;
-    const derived = terrainDerivative({ values, width: margin.width, height: margin.height, res }, params);
+    const derived = terrainDerivative({ values, width: margin.width, height: margin.height, cellSize: cellSizeOf(target, margin.originY, margin.res, margin.res) }, params);
     const out = new Float32Array(block.width * block.height);
     for (let row = 0; row < block.height; row += 1) out.set(derived.subarray((row + 1) * margin.width + 1, (row + 1) * margin.width + 1 + block.width), row * block.width);
     return out;
@@ -145,7 +147,7 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
     if (col < 0 || row < 0 || col >= stage.width || row >= stage.height) return null;
     if (x < clipBox[0] || x > clipBox[2] || y < clipBox[1] || y > clipBox[3]) return null;
     const win = await window(0, col - 1, row - 1, col + 1, row + 1);
-    const derived = terrainDerivative({ values: win.values, width: 3, height: 3, res: metres(stage.pixelSize) }, params);
+    const derived = terrainDerivative({ values: win.values, width: 3, height: 3, cellSize: cellSizeOf(crs, cog.originY - (row - 1) * sy, stage.pixelSize, sy) }, params);
     return derived[4];
   }
 
@@ -155,6 +157,8 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
     valueAt,
     /** Natürliche Zellgrösse des Eingangs (Einheit seines Systems). */
     nativeRes: cog.pixelSize,
+    /** Obere linke Ecke des Eingangs: der Export liegt auf seinem Gitter. */
+    origin: [cog.originX, cog.originY],
     /** Ausdehnung im System des Eingangs (Export "Ganzer Layer"). */
     box: clipBox,
     tileValues,

@@ -1,6 +1,7 @@
 import { formatNumber, msg, t } from '../i18n/index.js';
 import { crsFor, crsSync, gridTransform, inSwissArea, transformBox } from '../data/crsRegistry.js';
 import { cogBox, gridFromBand } from '../data/cogBands.js';
+import { bilinearAt, gridAnchor, sameRes, snapGridOut } from '../data/rasterGrid.js';
 import { lv95ToWgs84, wgs84ToLv95 } from '../data/lv95.js';
 import { rampRgb } from '../data/colorRamps.js';
 import { utmZone } from '../map2d/projections.js';
@@ -104,12 +105,8 @@ export function convertRes(res, from, to, lat) {
   return res;
 }
 
-/** Ein Rechteck an der Zellgrösse ausgerichtet. */
-export function alignGrid(box, res) {
-  const originX = Math.floor(box[0] / res) * res;
-  const originY = Math.ceil(box[3] / res) * res;
-  return { originX, originY, width: Math.max(1, Math.ceil((box[2] - originX) / res)), height: Math.max(1, Math.ceil((originY - box[1]) / res)), res };
-}
+/** Ein Rechteck an der Zellgrösse bzw. am Gitter mit der Zellecke `anchor` ausgerichtet. */
+export const alignGrid = (box, res, anchor) => snapGridOut(box, res, anchor);
 
 /** Ein Band aus einem Raster im Speicher in ein anderes Gitter (bilinear/nächster). */
 export function resampleGrid(source, sourceCrs, target, targetCrs, resampling = 'bilinear') {
@@ -124,17 +121,7 @@ export function resampleGrid(source, sourceCrs, target, targetCrs, resampling = 
       const fr = (originY - y) / res - 0.5;
       let v;
       if (resampling === 'nearest') v = pixel(Math.round(fc), Math.round(fr));
-      else {
-        const c = Math.floor(fc);
-        const r = Math.floor(fr);
-        const wx = fc - c;
-        const wy = fr - r;
-        const a = pixel(c, r);
-        const b = pixel(c + 1, r);
-        const d = pixel(c, r + 1);
-        const e = pixel(c + 1, r + 1);
-        v = [a, b, d, e].some(Number.isNaN) ? pixel(Math.round(fc), Math.round(fr)) : (a * (1 - wx) + b * wx) * (1 - wy) + (d * (1 - wx) + e * wx) * wy;
-      }
+      else v = bilinearAt(pixel, fc, fr);
       out[row * target.width + col] = v;
     }
   return out;
@@ -437,7 +424,9 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
     const d = state.descriptor;
     const r = d.raster;
     const source = sourceCrs();
-    const res = Number(state.res);
+    let res = Number(state.res);
+    // Das Eingabefeld rundet auf 6 Ziffern: die Originalgrösse exakt nehmen.
+    if (source.epsg === target.epsg && sameRes(res, nativeRes())) res = nativeRes();
     if (!(res > 0)) throw new Error(t('Please enter a cell size greater than 0.'));
     const own = r.function ? r.function.box : r.grid ? [r.grid.originX, r.grid.originY - r.grid.height * r.grid.res, r.grid.originX + r.grid.width * r.grid.res, r.grid.originY] : cogBox(r.cog);
     let box = transformBox(own, source, target);
@@ -447,7 +436,9 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
       box = box && area ? [Math.max(box[0], area[0]), Math.max(box[1], area[1]), Math.min(box[2], area[2]), Math.min(box[3], area[3])] : null;
     }
     if (!box || box[0] >= box[2] || box[1] >= box[3]) throw new Error(t('The layer has no data in this extent.'));
-    const grid = alignGrid(box, res);
+    // Gleiches System und gleiche Zellgrösse: das Gitter der Quelle, ohne Resampling.
+    const origin = r.function ? { originX: r.function.origin[0], originY: r.function.origin[1] } : r.grid ?? r.cog;
+    const grid = alignGrid(box, res, gridAnchor(origin, nativeRes(), res, source.epsg === target.epsg));
     const name0 = safe(state.name);
     // Raster-Funktion als GeoTIFF: Kachelzeile für Kachelzeile in voller Auflösung.
     if (r.function && (state.format === 'cog' || state.format === 'tif')) {

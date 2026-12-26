@@ -94,7 +94,7 @@ test('Raster auf Zellvielfache, Schnitt und automatische Zellgrösse', () => {
   assert.deepEqual(intersectBbox([0, 0, 10, 10], [5, 5, 20, 20]), [5, 5, 10, 10]);
   assert.equal(intersectBbox([0, 0, 1, 1], [2, 2, 3, 3]), null);
   assert.equal(autoResolution([0, 0, 1000, 1000], 0.5), 0.5);
-  assert.equal(autoResolution([0, 0, 10000, 10000], 0.5), 5);
+  assert.equal(autoResolution([0, 0, 10000, 10000], 0.5), 2);
   assert.equal(niceRange(3.2), 5);
   assert.equal(niceRange(0.7), 1);
 });
@@ -143,8 +143,7 @@ test('DSM-1 minus DSM-2 aus zwei COGs: konstanter Versatz und Lücken', async ()
   assert.equal(result.height, 56);
   assert.deepEqual(result.levels, [0.5, 0.5]);
   const finite = [...result.values].filter((value) => Number.isFinite(value));
-  assert.ok(finite.length < result.values.length, 'the gap is NoData');
-  assert.ok(finite.length >= result.values.length - 4, 'only cells next to the gap are missing');
+  assert.equal(finite.length, result.values.length - 1, 'on the input grid only the gap itself is NoData (like GDAL)');
   for (const value of finite) assert.ok(Math.abs(value - 1.5) < 1e-3, `Δh ${value}`);
   assert.ok(Math.abs(result.stats.mean - 1.5) < 1e-3);
   assert.equal(progress.at(-1), 1);

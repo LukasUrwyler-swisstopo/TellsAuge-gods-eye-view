@@ -108,6 +108,8 @@ const TAG = Object.freeze({
   gdalNoData: 42113,
 });
 
+/** GeoKey GTRasterType: 1 = PixelIsArea, 2 = PixelIsPoint. */
+const RASTER_TYPE_KEY = 1025;
 /** GeoKey: EPSG-Code des projizierten bzw. geografischen Systems. */
 const PROJECTED_CS_KEY = 3072;
 const GEOGRAPHIC_CS_KEY = 2048;
@@ -324,6 +326,12 @@ export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a
   if (!scale || !tie || tie.length < 6)
     throw new Error('COG has no axis-aligned georeference');
   const full = images[0];
+  // PixelIsPoint (z.B. Copernicus DEM): der Bezugspunkt ist die Zellmitte,
+  // nicht die Ecke – wie GDAL um eine halbe Zelle versetzen.
+  const geoKeys = directories[0].get(TAG.geoKeys);
+  let half = 0;
+  for (let i = 4; geoKeys && i + 3 < geoKeys.length; i += 4)
+    if (geoKeys[i] === RASTER_TYPE_KEY && geoKeys[i + 1] === 0 && geoKeys[i + 3] === 2) half = 0.5;
   // GDAL_NODATA ist Text (ASCII-Bytes).
   const noDataBytes = directories[0].get(TAG.gdalNoData);
   const noDataText = noDataBytes
@@ -336,8 +344,8 @@ export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a
     width: full.width,
     height: full.height,
     // Linke obere Ecke des Pixels (0,0) und Pixelgrösse in Karteneinheiten.
-    originX: tie[3] - tie[0] * scale[0],
-    originY: tie[4] + tie[1] * scale[1],
+    originX: tie[3] - (tie[0] + half) * scale[0],
+    originY: tie[4] + (tie[1] + half) * scale[1],
     pixelSize: scale[0],
     samples: full.samples,
     bits: full.bits,

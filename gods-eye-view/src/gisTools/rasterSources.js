@@ -12,6 +12,7 @@ import {
 import { DSM_DIFF_LAYER_ID, gridBoundsWgs84 } from '../geoprocessing/dsmDiffLayer.js';
 import { crsSync, transformBox, workCrsFor } from '../data/crsRegistry.js';
 import { gridFromBand } from '../data/cogBands.js';
+import { gridAnchor } from '../data/rasterGrid.js';
 import { alignGrid, convertRes, resampleGrid } from '../export/exportDialog.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
 import { isFourBandDop } from '../layers/swissSpecialFlights/rasterLayer.js';
@@ -182,6 +183,17 @@ export function resolutionChoices(native) {
   return [...steps].filter((res) => res >= native - 1e-9).sort((a, b) => a - b).slice(0, 10);
 }
 
+/** Zellecke, an der das Zielgitter ausgerichtet wird (Gitter des Eingangs, wenn möglich). */
+async function sourceAnchor(ctx, source, work, res) {
+  if (source.kind === 'grid') return gridAnchor(source.grid, source.grid.res, res, (source.grid.epsg || 2056) === work.epsg);
+  if (source.kind === 'asset') {
+    const cog = await ctx.getCog(source.asset.href);
+    return gridAnchor(cog, cog.pixelSize, res, work.epsg === 2056);
+  }
+  const { cog, crs } = source.source;
+  return gridAnchor(cog, cog.pixelSize, res, crs.epsg === work.epsg);
+}
+
 /**
  * Ein Gebiet blockweise in voller Auflösung: je Block (höchstens
  * `BLOCK_CELLS` × `BLOCK_CELLS` Zellen, mit `overlap` Zellen Rand) das Raster
@@ -190,7 +202,7 @@ export function resolutionChoices(native) {
 export async function forEachBlock(ctx, source, area, res, onBlock, { overlap = 0, shareEdge = false, signal, onProgress = () => {} } = {}) {
   // `shareEdge`: Nachbarblöcke teilen die letzte Zeile/Spalte (Höhenlinien ohne Lücke und ohne Doppel).
   const tail = shareEdge ? 1 : overlap;
-  const whole = alignGrid(area.bbox, res);
+  const whole = alignGrid(area.bbox, res, await sourceAnchor(ctx, source, area.work, res));
   const cols = Math.ceil(whole.width / BLOCK_CELLS);
   const rows = Math.ceil(whole.height / BLOCK_CELLS);
   let done = 0;
@@ -262,7 +274,7 @@ export async function loadSourceGrid(ctx, source, area, { res = null, band = 0, 
 export async function gridFromCog(cog, bbox, res, { fetchImpl, signal, onProgress = () => {} } = {}) {
   const box = intersectBbox(cogExtent(cog), bbox);
   if (!box) throw new Error(t('The raster has no data in this area.'));
-  const grid = alignedGrid(box, res);
+  const grid = alignedGrid(box, res, gridAnchor(cog, cog.pixelSize, res));
   if (!grid.width || !grid.height) throw new Error(t('The area is smaller than one cell.'));
   if (grid.width * grid.height > MAX_TOOL_CELLS) throw new Error(t('The area is too large for this cell size.'));
   const level = chooseCogLevel(

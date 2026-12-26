@@ -484,11 +484,14 @@ export function initDsmDiffTool({
       // Der nächste Lauf bekommt wieder einen Vorschlag (oder einen eigenen Namen).
       state.outputName = '';
       state.stage = 'result';
+      const coarser = res > native * 1.001;
       setMessage(
         srsA && srsB && srsA !== srsB
           ? t('Note: the two DSMs name different reference systems ({a} / {b}).', { a: srsA, b: srsB })
+          : coarser
+          ? t('Calculated with {res} m cells, coarser than the DSMs ({native} m). For volumes in full resolution choose a smaller extent, or use the zonal statistics with a reference layer.', { res: formatNumber(res), native: formatNumber(native) })
           : t('"{name}" is listed below and under Temporary layers in Data Layers.', { name: outputName }),
-        srsA && srsB && srsA !== srsB ? 'warn' : 'ok',
+        (srsA && srsB && srsA !== srsB) || coarser ? 'warn' : 'ok',
       );
     } catch (error) {
       state.stage = 'options';

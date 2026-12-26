@@ -91,12 +91,11 @@ test('DSM-Differenz: Zellgrössen zeigen ihre Rastergrösse; zu grosse sind gesp
   let options = Object.fromEntries(s.view.resolutions.map((choice) => [choice.id, choice]));
   assert.match(s.view.areaText, /map view/);
   assert.equal(options['0.5'].disabled, true, '0.5 m over 8.4 × 6.9 km is too large');
-  assert.equal(options['1'].disabled, true);
-  assert.equal(options['2'].disabled, false);
-  assert.match(options.auto.label, /2 m/);
+  assert.equal(options['1'].disabled, false);
+  assert.match(options.auto.label, /1 m/);
   s.actions().setDsmDiff({ resolution: '0.5' });
   assert.equal(s.view.canCompute, false);
-  assert.match(s.view.limitHint, /2 × 2 km/);
+  assert.match(s.view.limitHint, /4 × 4 km/);
 
   // Hineinzoomen auf 1.5 × 1.2 km: der Dialog folgt der Karte.
   s.zoomTo(1500, 1200);

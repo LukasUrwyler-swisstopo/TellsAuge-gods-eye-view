@@ -1,4 +1,5 @@
 import { maskImplausibleHeights, readCogRaster } from '../data/cogReader.js';
+import { bilinearAt, gridAnchor, sameRes, snapGridIn } from '../data/rasterGrid.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
 
 /**
@@ -9,8 +10,9 @@ import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
  *  - Gebiet: Überlappung der wahren Ausdehnungen beider COGs, auf Wunsch auf
  *    den Kartenausschnitt beschränkt.
  *  - Raster: Zellgrösse wählbar (Vorgabe: die feinste, die höchstens
- *    `MAX_DIFF_PIXELS` Zellen ergibt), Ursprung auf Vielfache der Zellgrösse
- *    ausgerichtet, damit Ergebnisse verschiedener Läufe deckungsgleich sind.
+ *    `MAX_DIFF_PIXELS` Zellen ergibt). In der Originalauflösung gilt das Gitter des DSM (es wird
+ *    nichts interpoliert), sonst Vielfache der Zellgrösse; Ergebnisse
+ *    verschiedener Läufe sind so deckungsgleich.
  *  - Abtastung: je COG die Übersichtsstufe passend zur Zellgrösse
  *    (`chooseCogLevel`), Werte bilinear in der Zellmitte; fehlt ein Nachbar
  *    (NoData), der nächste Wert.
@@ -24,8 +26,10 @@ import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
 
 /** Wählbare Zellgrössen in Metern. */
 export const DIFF_RESOLUTIONS = Object.freeze([0.5, 1, 2, 5, 10, 20]);
-/** Höchstens so viele Zellen (Speicher: 4 Byte je Zelle und Raster). */
-export const MAX_DIFF_PIXELS = 16_000_000;
+/** Höchstens so viele Zellen (4 Byte je Zelle; bei 0.5 m rund 16 km²). */
+export const MAX_DIFF_PIXELS = 64_000_000;
+/** Zeilen je Streifen: nur dessen Kacheln liegen im Speicher. */
+const STRIP_ROWS = 1024;
 /** Gleichzeitige Kachelabrufe je COG. */
 const PARALLEL_TILES = 6;
 
@@ -50,14 +54,8 @@ export function intersectBbox(a, b) {
   return box[0] < box[2] && box[1] < box[3] ? box : null;
 }
 
-/** Raster auf Vielfachen der Zellgrösse, innerhalb von `bbox`. */
-export function alignedGrid(bbox, res) {
-  const originX = Math.ceil(bbox[0] / res) * res;
-  const originY = Math.floor(bbox[3] / res) * res;
-  const width = Math.max(0, Math.floor((bbox[2] - originX) / res));
-  const height = Math.max(0, Math.floor((originY - bbox[1]) / res));
-  return { originX, originY, width, height, res };
-}
+/** Raster innerhalb von `bbox`, auf Vielfachen der Zellgrösse bzw. am Gitter mit der Zellecke `anchor`. */
+export const alignedGrid = (bbox, res, anchor) => snapGridIn(bbox, res, anchor);
 
 /**
  * Die feinste Zellgrösse ab `nativeRes`, die höchstens `maxPixels` ergibt.
@@ -148,22 +146,16 @@ export function createRasterSampler(cog, levelIndex, { fetchImpl, signal, edge =
 
   /** Bilinear an (E, N); fehlt ein Nachbar, der nächste gültige Wert. */
   function sample(east, north) {
-    const fx = (east - cog.originX) / level.pixelSize - 0.5;
-    const fy = (cog.originY - north) / level.pixelSizeY - 0.5;
-    const c0 = Math.floor(fx);
-    const r0 = Math.floor(fy);
-    const dx = fx - c0;
-    const dy = fy - r0;
-    const v00 = pixel(c0, r0);
-    const v10 = pixel(c0 + 1, r0);
-    const v01 = pixel(c0, r0 + 1);
-    const v11 = pixel(c0 + 1, r0 + 1);
-    if (v00 === v00 && v10 === v10 && v01 === v01 && v11 === v11)
-      return (v00 * (1 - dx) + v10 * dx) * (1 - dy) + (v01 * (1 - dx) + v11 * dx) * dy;
-    return edge === 'nan' ? Number.NaN : pixel(Math.round(fx), Math.round(fy));
+    return bilinearAt(pixel, (east - cog.originX) / level.pixelSize - 0.5, (cog.originY - north) / level.pixelSizeY - 0.5, edge !== 'nan');
   }
 
-  return { level, prefetch, prefetchAt, sample, pixelSize: level.pixelSize };
+  /** Kacheln vergessen, die ganz nördlich von `north` liegen (streifenweises Rechnen). */
+  function releaseAbove(north) {
+    const first = Math.floor((Math.floor((cog.originY - north) / level.pixelSizeY) - 1) / level.tileHeight);
+    for (const key of tiles.keys()) if (Number(key.split('|')[1]) < first) tiles.delete(key);
+  }
+
+  return { level, prefetch, prefetchAt, releaseAbove, sample, pixelSize: level.pixelSize };
 }
 
 /** Kennzahlen eines Differenzrasters (Werte in m, Zellen in m²). */
@@ -247,16 +239,11 @@ export async function computeDsmDiff({
   signal,
   onProgress = () => {},
 }) {
-  const grid = alignedGrid(bbox, res);
+  const own = [cogA, cogB].find((cog) => sameRes(cog.pixelSize, res));
+  const grid = alignedGrid(bbox, res, own ? gridAnchor(own, own.pixelSize, res) : undefined);
   if (!grid.width || !grid.height) throw new Error('The two DSMs do not overlap here');
   if (grid.width * grid.height > MAX_DIFF_PIXELS)
     throw new Error('The area is too large for this cell size');
-  const gridBox = [
-    grid.originX,
-    grid.originY - grid.height * res,
-    grid.originX + grid.width * res,
-    grid.originY,
-  ];
   const levelOf = (cog) =>
     chooseCogLevel(
       cog.levels.map((level) => ({ pixelSize: level.pixelSize })),
@@ -265,37 +252,39 @@ export async function computeDsmDiff({
   const samplers = [cogA, cogB].map((cog) =>
     createRasterSampler(cog, levelOf(cog), { fetchImpl, signal, edge: 'nan' }),
   );
-  // Laden: 0–70 %, Rechnen: 70–100 %.
-  const loaded = [0, 0];
-  const totals = [1, 1];
-  const report = () =>
-    onProgress(
-      0.7 * ((loaded[0] + loaded[1]) / Math.max(1, totals[0] + totals[1])),
-      'load',
-    );
-  await Promise.all(
-    samplers.map((sampler, index) =>
-      sampler.prefetch(gridBox, (done, total) => {
-        loaded[index] = done;
-        totals[index] = total;
-        report();
-      }),
-    ),
-  );
   const values = new Float32Array(grid.width * grid.height);
   const [a, b] = samplers;
-  for (let row = 0; row < grid.height; row += 1) {
-    const north = grid.originY - (row + 0.5) * res;
-    const offset = row * grid.width;
-    for (let col = 0; col < grid.width; col += 1) {
-      const east = grid.originX + (col + 0.5) * res;
-      values[offset + col] = a.sample(east, north) - b.sample(east, north);
-    }
-    // Die Oberfläche zwischendurch atmen lassen.
-    if (row % 256 === 255) {
-      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      onProgress(0.7 + 0.3 * (row / grid.height), 'compute');
-      await new Promise((resolve) => setTimeout(resolve, 0));
+  // Streifenweise von Norden nach Süden; je Streifen Laden 0–70 %, Rechnen 70–100 %.
+  for (let row0 = 0; row0 < grid.height; row0 += STRIP_ROWS) {
+    const row1 = Math.min(grid.height, row0 + STRIP_ROWS);
+    const share = (part) => (row0 + part * (row1 - row0)) / grid.height;
+    const north0 = grid.originY - row0 * res;
+    const box = [grid.originX, grid.originY - row1 * res, grid.originX + grid.width * res, north0];
+    const loaded = [0, 0];
+    const totals = [1, 1];
+    await Promise.all(
+      samplers.map((sampler, index) => {
+        sampler.releaseAbove(north0);
+        return sampler.prefetch(box, (done, total) => {
+          loaded[index] = done;
+          totals[index] = total;
+          onProgress(share(0.7 * ((loaded[0] + loaded[1]) / (totals[0] + totals[1]))), 'load');
+        });
+      }),
+    );
+    for (let row = row0; row < row1; row += 1) {
+      const north = grid.originY - (row + 0.5) * res;
+      const offset = row * grid.width;
+      for (let col = 0; col < grid.width; col += 1) {
+        const east = grid.originX + (col + 0.5) * res;
+        values[offset + col] = a.sample(east, north) - b.sample(east, north);
+      }
+      // Die Oberfläche zwischendurch atmen lassen.
+      if (row % 256 === 255) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        onProgress(share(0.7 + 0.3 * ((row - row0) / (row1 - row0))), 'compute');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
     }
   }
   onProgress(1, 'done');
