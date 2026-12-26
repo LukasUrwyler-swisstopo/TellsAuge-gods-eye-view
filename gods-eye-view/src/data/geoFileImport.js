@@ -2,6 +2,7 @@
 import * as Cesium from 'cesium';
 import { createImportImageBudget } from './geoImportImages.js';
 import { createImportedPins } from './geoImportPins.js';
+import { entityFeatures, geoJsonFeatures } from '../features/importFeatures.js';
 import { msg } from '../i18n/marker.js';
 
 /** Largest file accepted, in bytes. */
@@ -1397,6 +1398,9 @@ export async function loadGeoFile(
   };
   const name = importDisplayName(file.name);
   let dataSource;
+  // Objekte mit Attributen für Symbologie und Editieren (features/), als
+  // reine Werte gelesen, bevor der Import sie für Cesium entfernt.
+  let vector = null;
   let removed = 0;
   try {
     if (format === 'geojson' || format === 'gpx') {
@@ -1410,6 +1414,7 @@ export async function loadGeoFile(
       if (size.over) throw overLimitError(size);
       if (!size.positions)
         throw new GeoImportError(msg('That file has nothing to draw.'));
+      vector = geoJsonFeatures(geojson);
       prepareGeoJson(geojson);
       bytes = null;
       dataSource = await boundedImport(
@@ -1517,6 +1522,7 @@ export async function loadGeoFile(
     format,
     entityCount,
     removed,
+    vector: () => (vector ||= entityFeatures(dataSource)),
     revoke,
     mount: () => pins.mount(),
     refreshGround: (refreshSignal) =>

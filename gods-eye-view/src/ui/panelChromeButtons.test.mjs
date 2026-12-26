@@ -278,7 +278,8 @@ test('dock trays name their state and pins press without opening the tray', asyn
   await nextTick();
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
   assert.equal(toggle.getAttribute('aria-label'), 'Collapse LOCATION');
-  assert.equal(toggle.title, 'Collapse LOCATION');
+  // Der Infotext im Ribbon nennt Werkzeug und Beschreibung; den Zustand trägt aria-label.
+  assert.equal(toggle.title, 'Place / search\nSearch any location');
   assert.equal(pin.getAttribute('aria-pressed'), 'true');
 
   let reachedTray = false;

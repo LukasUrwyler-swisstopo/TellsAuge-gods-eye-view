@@ -62,6 +62,8 @@ export const useDisplayStore = defineStore('gev-display', () => {
   const measure = shallowRef(null);
   const assetExport = shallowRef(null);
   const swipe = shallowRef(null);
+  /** Asset durch Klick in die Karte wählen (geoprocessing/assetPick.js): { target, busy, message }, oder null. */
+  const assetPick = shallowRef(null);
   const stacMonitor = shallowRef(null);
   /** Register Map-Viewer 1, 2 … (app/mapViewers.js). */
   const mapViewers = shallowRef(null);
@@ -73,8 +75,12 @@ export const useDisplayStore = defineStore('gev-display', () => {
   const mapProjection = shallowRef(null);
   /** Pop-up "Export-Eigenschaften" (export/exportDialog.js), oder null. */
   const exportDialog = shallowRef(null);
-  /** Einstellungen ▸ Darstellung der aktiven Layer (settings/activeLayerSettings.js). */
+  /** Register "Symbology": Darstellung der aktiven Layer (settings/activeLayerSettings.js). */
   const activeLayers = shallowRef(null);
+  /** Ribbon ▸ Selection und Edit Features (features/editController.js). */
+  const features = shallowRef(null);
+  /** Ribbon ▸ Ansicht (ui/viewHistory.js): { canBack, canForward, hasAsset }. */
+  const viewHistory = shallowRef(null);
   /** Ribbon ▸ Viewer ▸ Basemap: die Galerie (maps/basemapControl.js). */
   const basemapGallery = shallowRef(null);
   /**
@@ -88,7 +94,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
   }
   /** @param {string} slot @param {object|null} next */
   function publishGeo(slot, next) {
-    const target = { dsmDiff, profileTool, measure, assetExport, swipe, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, basemapGallery }[slot];
+    const target = { dsmDiff, profileTool, measure, assetExport, swipe, assetPick, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, features, viewHistory, basemapGallery }[slot];
     if (target) target.value = next && markRaw(next);
   }
 
@@ -201,6 +207,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
     measure,
     assetExport,
     swipe,
+    assetPick,
     stacMonitor,
     mapViewers,
     onlineImport,
@@ -210,6 +217,8 @@ export const useDisplayStore = defineStore('gev-display', () => {
     publishGisTool,
     exportDialog,
     activeLayers,
+    features,
+    viewHistory,
     basemapGallery,
     publishGeo,
     coordinateEntry,

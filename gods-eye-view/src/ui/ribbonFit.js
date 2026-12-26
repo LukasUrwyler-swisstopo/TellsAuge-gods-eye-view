@@ -1,28 +1,45 @@
 // Adaptives Ribbon (wie ArcGIS Pro / Office): passt das Ribbon nicht ins
 // Fenster, wechseln die Werkzeuggruppen von rechts nach links zuerst auf
 // kleine Schaltflächen (Symbol und Name, drei je Spalte), danach auf reine
-// Symbole (der Name bleibt als Tooltip und für Screenreader). Wird das Fenster
+// Symbole (der Name bleibt als Tooltip und für Screenreader); reicht auch das
+// nicht, kürzt sich die Gruppenbeschriftung. Wird das Fenster
 // wieder breiter, kehren sie zur grossen Form zurück. Die Darstellung steht in
-// arcgis.css (.ribbon-compact / .ribbon-icons).
+// arcgis.css (.ribbon-compact / .ribbon-icons / .ribbon-tight).
 
-/** Gruppen, die schrumpfen dürfen; "Register" und "Suche" bleiben gross. */
+/** Gruppen, die schrumpfen dürfen; "Viewer" und "Projektion/Modell" bleiben gross. */
 export const RIBBON_FIT_GROUPS = Object.freeze([
+  'view-ribbon',
   'data-ribbon',
+  'location-bar',
   'analysis-ribbon',
   'heights-ribbon',
   'pointcloud-ribbon',
+  'selection-ribbon',
+  'create-features-ribbon',
+  'edit-ribbon',
   'create-ribbon',
   'share-ribbon',
 ]);
 /** Kleine Schaltflächen je Spalte. */
 export const RIBBON_ROWS = 3;
-export const RIBBON_SIZES = Object.freeze(['large', 'compact', 'icons']);
+/** Nur Symbole: zwei grössere je Spalte, im schmalsten Fenster drei. */
+export const ICON_ROWS = 2;
+/**
+ * Gruppen mit mehr als so vielen Werkzeugen stehen immer klein, nur mit
+ * Symbolen; Name und Beschreibung im Infotext (Vorgabe von Lukas, 2026-12-26).
+ */
+export const MAX_LARGE_TOOLS = 3;
+export const baseLevel = (count) => (count > MAX_LARGE_TOOLS ? 2 : 0);
+export const RIBBON_SIZES = Object.freeze(['large', 'compact', 'icons', 'tight']);
 
-const toolCount = (el) => el.querySelectorAll(':scope > .analysis-tool').length;
+const toolCount = (el) =>
+  el.id === 'location-bar'
+    ? el.querySelectorAll('.location-toolbar > :is(.analysis-tool, .dock-tray-toggle)').length
+    : el.querySelectorAll(':scope > .analysis-tool').length;
 
 /**
  * Die Reihenfolge der Schritte für Gruppen von links nach rechts: zuerst jede
- * Gruppe von rechts her klein, dann von rechts her nur Symbole. Eine Gruppe
+ * Gruppe von rechts her klein, dann von rechts her nur Symbole, zuletzt schmale Titel. Eine Gruppe
  * mit nur einem Werkzeug ("Teilen") überspringt "klein": das spart nichts.
  * @template T
  * @param {T[]} groups
@@ -31,18 +48,22 @@ const toolCount = (el) => el.querySelectorAll(':scope > .analysis-tool').length;
  */
 export function ribbonFitSteps(groups, count = () => 2) {
   const rightToLeft = [...groups].reverse();
-  return [1, 2].flatMap((level) =>
-    rightToLeft.filter((group) => level === 2 || count(group) > 1).map((group) => ({ group, level })),
+  return [1, 2, 3].flatMap((level) =>
+    rightToLeft.filter((group) => level >= 2 || count(group) > 1).map((group) => ({ group, level })),
   );
 }
 
-/** Setzt eine Gruppe auf eine Grösse (0 gross, 1 klein, 2 nur Symbole). */
+/** Setzt eine Gruppe auf eine Grösse (0 gross, 1 klein, 2 nur Symbole, 3 dazu schmaler Titel). */
 export function applyRibbonSize(el, level) {
   el.classList.toggle('ribbon-compact', level >= 1);
   el.classList.toggle('ribbon-icons', level >= 2);
+  el.classList.toggle('ribbon-tight', level >= 3);
   if (level >= 1) {
-    el.style.setProperty('--ribbon-cols', String(Math.max(1, Math.ceil(toolCount(el) / RIBBON_ROWS))));
+    const rows = level === 2 ? ICON_ROWS : RIBBON_ROWS;
+    el.style.setProperty('--ribbon-rows', String(rows));
+    el.style.setProperty('--ribbon-cols', String(Math.max(1, Math.ceil(toolCount(el) / rows))));
   } else {
+    el.style.removeProperty('--ribbon-rows');
     el.style.removeProperty('--ribbon-cols');
   }
   el.dataset.ribbonSize = RIBBON_SIZES[level];
@@ -76,11 +97,12 @@ export function attachRibbonFit(dock, { margin = 8, win = globalThis.window } = 
     frame = 0;
     try {
       const list = groups();
-      for (const el of list) applyRibbonSize(el, 0);
+      for (const el of list) applyRibbonSize(el, baseLevel(toolCount(el)));
       if (list.length && !fits()) {
         // Visuelle Reihenfolge (CSS order), nicht die im DOM.
         list.sort((a, b) => a.offsetLeft - b.offsetLeft);
         for (const { group, level } of ribbonFitSteps(list, toolCount)) {
+          if (level <= baseLevel(toolCount(group))) continue;
           applyRibbonSize(group, level);
           if (fits()) break;
         }

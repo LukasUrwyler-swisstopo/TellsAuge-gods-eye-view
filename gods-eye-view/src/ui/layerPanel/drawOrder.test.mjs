@@ -220,3 +220,25 @@ test('Contents Pane: ziehen nur unter Geschwistern, Ablagelinie, Alt+↑/↓', a
   ]);
   render(null, container);
 });
+
+test('gemerkte Reihenfolge überlebt das Verschieben von Group Layern in einen neuen', () => {
+  const stored = JSON.stringify({
+    'group:CH': ['group:CH/B alt', 'group:CH/A alt', 'group:CH/Standard'],
+    'group:CH/A alt': ['a2', 'a1'],
+  });
+  const order = createDrawOrder({
+    entries: [
+      { id: 'a1', path: ['CH', 'Spezial', 'A'] },
+      { id: 'a2', path: ['CH', 'Spezial', 'A'] },
+      { id: 'b1', path: ['CH', 'Spezial', 'B'] },
+      { id: 's1', path: ['CH', 'Standard'] },
+    ],
+    movedGroups: [
+      ['group:CH/A alt', 'group:CH/Spezial/A'],
+      ['group:CH/B alt', 'group:CH/Spezial/B'],
+    ],
+    storage: { getItem: () => stored, setItem() {}, removeItem() {} },
+  });
+  // Spezial bleibt über Standard, darin B vor A und a2 vor a1.
+  assert.deepEqual(order.flat(), ['b1', 'a2', 'a1', 's1']);
+});

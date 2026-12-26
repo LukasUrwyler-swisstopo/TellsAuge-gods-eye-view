@@ -50,6 +50,7 @@ export function createTerrainTool(ctx, id) {
       {
         id: 'source',
         type: 'select',
+        pick: true,
         label: t('Height raster'),
         value: state.sourceId,
         options: state.sources.map((entry) => ({ value: entry.id, label: entry.label })),
@@ -58,7 +59,7 @@ export function createTerrainTool(ctx, id) {
       {
         id: 'area',
         type: 'select',
-        label: t('Area'),
+        label: t('Polygon / map view'),
         value: state.areaId,
         options: [{ value: 'full', label: t('Whole input raster') }, { value: 'view', label: t('Map view') }, ...areas.map((area) => ({ value: area.id, label: `${t('Drawn area')}: ${area.name}` }))],
       },
@@ -119,7 +120,7 @@ export function createTerrainTool(ctx, id) {
     state.rows = [
       { label: t('Height raster'), value: source.label },
       { label: t('Cell size'), value: `${resText} (${t('input, full resolution')})` },
-      { label: t('Area'), value: state.areaId === 'full' ? t('Whole input raster') : t('Map view or drawn area') },
+      { label: t('Extent'), value: state.areaId === 'full' ? t('Whole input raster') : t('Map view or drawn area') },
       ...(hillshade ? [{ label: t('Light'), value: state.multi ? t('four directions') : `${formatNumber(Number(state.azimuth))}° / ${formatNumber(Number(state.altitude))}°` }] : []),
       { label: t('Reference system'), value: crsText(input.crs.epsg) },
     ];
@@ -207,6 +208,7 @@ export function createTerrainTool(ctx, id) {
       state = null;
       present();
     },
+    refresh: () => (state ? refresh() : undefined),
     get isOpen() {
       return Boolean(state);
     },

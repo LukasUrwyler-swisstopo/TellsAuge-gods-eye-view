@@ -4,15 +4,15 @@ import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import { activateTool } from '../../toolExclusivity.js';
-import { useRibbonTools } from '../../ribbonTools.js';
+import { toolTip, useRibbonTools } from '../../ribbonTools.js';
 import { revealToolPane } from '../../stores/toolPane.js';
 
-// Ribbon-Gruppe "Create" (Layout ArcGIS Pro): Zeichnen und Karte erstellen.
+// Ribbon-Gruppe "Create Features" (Layout ArcGIS Pro), rechts neben
+// "Selection": Zeichnen und "Create new Feature" (Edit Features).
 // Zeichnen ist dasselbe Werkzeug wie im Bereich "Werkzeuge", der für die
-// Optionen (Form, Farbe) mit aufgeht; "Karte erstellen" öffnet den Dialog
-// des Kartenlayouts (print/mapLayout.js), die Karte dann ein Register.
+// Optionen (Form, Farbe) mit aufgeht. "Karte erstellen" steht in "Create".
 const display = useDisplayStore();
-const { create: tools } = useRibbonTools();
+const { createFeatures: tools } = useRibbonTools();
 const { draw } = storeToRefs(display);
 const workspace = useWorkspaceStore();
 
@@ -34,14 +34,14 @@ function toggleDraw() {
 </script>
 
 <template>
-  <div id="create-ribbon" role="toolbar" :aria-label="t('Create')">
+  <div id="create-features-ribbon" role="toolbar" :aria-label="t('Create Features')">
     <button
       type="button"
       class="analysis-tool"
       :class="{ active: draw?.active }"
       data-tool="draw"
       :aria-pressed="String(Boolean(draw?.active))"
-      :title="t('Draw on the world — click vertices, double-click or Enter to finish, Esc to cancel')"
+      :title="toolTip({ label: t('Draw'), title: t('Draw on the world — click vertices, double-click or Enter to finish, Esc to cancel') })"
       @click="toggleDraw"
     >
       <span class="material-symbols-outlined" aria-hidden="true">draw</span>
@@ -55,7 +55,7 @@ function toggleDraw() {
       :class="{ active: tool.pressed }"
       :data-tool="tool.id"
       :aria-pressed="String(tool.pressed)"
-      :title="tool.title"
+      :title="toolTip(tool)"
       @click="tool.run()"
     >
       <span class="material-symbols-outlined" aria-hidden="true">{{ tool.icon }}</span>

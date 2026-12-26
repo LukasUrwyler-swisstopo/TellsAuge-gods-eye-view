@@ -5,6 +5,7 @@ import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import { activateTool } from '../../toolExclusivity.js';
+import AssetPickButton from './AssetPickButton.vue';
 
 // Bereich "Werkzeuge" ▸ DSM-Differenz (geoprocessing/dsmDiffTool.js): DSM-1
 // und DSM-2 wählen, Zellgrösse, Name des Ergebnisses und Transparenz, dann
@@ -27,12 +28,14 @@ const start = () => activateTool('dsm-diff', () => act('openDsmDiff'), { display
     <template v-if="view">
       <p class="tool-pane-note">{{ t('DSM-DIFF = DSM-1 minus DSM-2 (heights in LN02). Positive: DSM-1 higher, negative: lower. All DSM-Rasters of GLAMOS and Rapid Mapping of all years with data in the map view are offered, whether or not their layers are on.') }}</p>
       <p v-if="view.loading" class="draw-export-status is-info" role="status">{{ t('Reading flight index …') }}</p>
+      <AssetPickButton target="dsm-diff:aId" :disabled="busy" />
       <label class="draw-export-field">
         <span>DSM-1</span>
         <select :value="view.aId ?? ''" :disabled="busy || !view.assets.length" @change="act('setDsmDiff', { aId: $event.target.value })">
           <option v-for="asset in view.assets" :key="asset.id" :value="asset.id" translate="no">{{ asset.label }}</option>
         </select>
       </label>
+      <AssetPickButton target="dsm-diff:bId" :disabled="busy" />
       <label class="draw-export-field">
         <span>DSM-2</span>
         <select :value="view.bId ?? ''" :disabled="busy || !view.assets.length" @change="act('setDsmDiff', { bId: $event.target.value })">

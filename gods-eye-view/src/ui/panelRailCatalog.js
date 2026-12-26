@@ -29,6 +29,8 @@ export const PANEL_RAIL_ITEMS = Object.freeze({
   },
   'street-level-panel': { icon: 'streetview', label: msg('STREET LEVEL') },
   'global-context-panel': { icon: 'radar', label: msg('CONTEXT') },
+  // Darstellung aller eingeschalteten Layer (SymbologyPanel.vue).
+  'symbology-panel': { icon: 'palette', label: msg('SYMBOLOGY') },
 });
 
 /**

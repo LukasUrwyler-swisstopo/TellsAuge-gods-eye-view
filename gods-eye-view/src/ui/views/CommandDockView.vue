@@ -26,7 +26,7 @@ import WorkspaceView from './workspace/WorkspaceView.vue';
 import { useWorkspaceStore } from '../stores/workspace.js';
 import { activateTool } from '../toolExclusivity.js';
 import { TOOL_PANE_ID } from '../stores/toolPane.js';
-import { useRibbonTools } from '../ribbonTools.js';
+import { toolTip, useRibbonTools } from '../ribbonTools.js';
 import CoordinateEntryDialog from './panels/CoordinateEntryDialog.vue';
 import OnlineImportDialog from './panels/OnlineImportDialog.vue';
 import { attachRibbonFit } from '../ribbonFit.js';
@@ -109,15 +109,15 @@ const { reticles } = storeToRefs(usePointerReticleStore());
     <div class="location-inner">
       <div class="location-toolbar">
         <!-- Suche ▸ STAC - Item/Asset, vor "Ort / Suche" (nur im Layout ArcGIS Pro; ribbonTools.js) -->
-        <button v-if="stacTool" id="stac-monitor-toggle" class="analysis-tool" :class="{ active: stacTool.pressed }" type="button" data-tool="stac-monitor" :aria-pressed="String(stacTool.pressed)" :title="stacTool.title" @click="stacTool.run()"><span class="material-symbols-outlined" aria-hidden="true">{{ stacTool.icon }}</span><span class="analysis-tool-label">{{ stacTool.label }}</span></button>
-        <button v-if="stacSearchTool" id="stac-search-toggle" class="analysis-tool" :class="{ active: stacSearchTool.pressed }" type="button" data-tool="stac-search" :aria-pressed="String(stacSearchTool.pressed)" :title="stacSearchTool.title" @click="stacSearchTool.run()"><span class="material-symbols-outlined" aria-hidden="true">{{ stacSearchTool.icon }}</span><span class="analysis-tool-label">{{ stacSearchTool.label }}</span></button>
-        <button id="location-bar-toggle" class="dock-tray-toggle" type="button" data-dock-toggle-target="location-bar" aria-controls="location-bar-popover" :aria-expanded="String(panels['location-bar']?.collapsed === false)" :aria-label="trayWords('location-bar', t('LOCATION'), t('Expand LOCATION'))" :title="trayWords('location-bar', t('LOCATION'), t('Expand LOCATION'))">
+        <button v-if="stacTool" id="stac-monitor-toggle" class="analysis-tool" :class="{ active: stacTool.pressed }" type="button" data-tool="stac-monitor" :aria-pressed="String(stacTool.pressed)" :title="toolTip(stacTool)" @click="stacTool.run()"><span class="material-symbols-outlined" aria-hidden="true">{{ stacTool.icon }}</span><span class="analysis-tool-label">{{ stacTool.label }}</span></button>
+        <button v-if="stacSearchTool" id="stac-search-toggle" class="analysis-tool" :class="{ active: stacSearchTool.pressed }" type="button" data-tool="stac-search" :aria-pressed="String(stacSearchTool.pressed)" :title="toolTip(stacSearchTool)" @click="stacSearchTool.run()"><span class="material-symbols-outlined" aria-hidden="true">{{ stacSearchTool.icon }}</span><span class="analysis-tool-label">{{ stacSearchTool.label }}</span></button>
+        <button id="location-bar-toggle" class="dock-tray-toggle" type="button" data-dock-toggle-target="location-bar" aria-controls="location-bar-popover" :aria-expanded="String(panels['location-bar']?.collapsed === false)" :aria-label="trayWords('location-bar', t('LOCATION'), t('Expand LOCATION'))" :title="toolTip({ label: t('Place / search'), title: t('Search any location') })">
           <!-- Layout ArcGIS Pro: "Ort / Suche" mit Lupe (arcgis.css); sonst "LOCATION". -->
           <span class="location-toolbar-label"><span class="dock-label-icon dock-label-icon-location" aria-hidden="true"></span><span class="location-toolbar-name">{{ t('LOCATION') }}</span><span class="location-toolbar-ribbon-name">{{ t('Place / search') }}</span></span>
         </button>
         <button class="panel-collapse-btn" data-collapse-target="location-bar" :title="t('Collapse panel')" @click="chrome.act('toggle', 'location-bar')">+</button>
         <!-- Abfrage ▸ Koordinaten (nur im Layout ArcGIS Pro; coordinates/coordinateEntry.js) -->
-        <button id="coordinate-entry-toggle" class="analysis-tool" :class="{ active: !!coordinateEntry?.open }" type="button" :aria-pressed="String(!!coordinateEntry?.open)" :title="t('Enter coordinates (WGS 84, LV95 or LV03) and fly there')" @click="toggleCoordinateEntry"><span class="material-symbols-outlined ribbon-icon-framed" aria-hidden="true">pin_drop</span><span class="analysis-tool-label">{{ t('Coordinates') }}</span></button>
+        <button id="coordinate-entry-toggle" class="analysis-tool" :class="{ active: !!coordinateEntry?.open }" type="button" :aria-pressed="String(!!coordinateEntry?.open)" :title="toolTip({ label: t('Coordinates'), title: t('Enter coordinates (WGS 84, LV95 or LV03) and fly there') })" @click="toggleCoordinateEntry"><span class="material-symbols-outlined ribbon-icon-framed" aria-hidden="true">pin_drop</span><span class="analysis-tool-label">{{ t('Coordinates') }}</span></button>
       </div>
       <div id="location-mini-status" class="location-mini-status" aria-live="polite">
         <div id="location-mini-city" class="location-mini-city">{{ loc ? loc.status.city : t('📍 Location: --') }}</div>
@@ -142,10 +142,14 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   </div>
   </template>
   <RegisterRibbon />
+  <ToolGroupRibbon group-id="view-ribbon" group="view" :label="t('View')" />
+  <ToolGroupRibbon group-id="selection-ribbon" group="selection" :label="t('Selection', { context: 'tool group' })" />
+  <CreateRibbon />
+  <ToolGroupRibbon group-id="edit-ribbon" group="edit" :label="t('Edit Features')" />
   <AnalysisRibbon />
   <ToolGroupRibbon group-id="heights-ribbon" group="heights" :label="t('Raster DSM/DTM functions')" />
   <ToolGroupRibbon group-id="pointcloud-ribbon" group="pointcloud" :label="t('DSM/DTM point cloud functions')" />
-  <CreateRibbon />
+  <ToolGroupRibbon group-id="create-ribbon" group="create" :label="t('Create', { context: 'tool group' })" />
   <DataRibbon />
   <ShareRibbon />
   <ProbePopup />

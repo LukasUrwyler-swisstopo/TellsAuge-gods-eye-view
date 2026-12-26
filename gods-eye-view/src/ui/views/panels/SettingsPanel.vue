@@ -24,10 +24,11 @@ import { useProviderSettingsStore } from '../../stores/providerSettings.js';
 // - Leistung, Gelände, Koordinaten, Daten: settings/settingsController.js;
 // - Effekte: VisualSettings über den Display-Store (früher das Register
 //   "Anzeige" rechts).
+// Die Darstellung der Layer steht im Register "Symbology" (SymbologyPanel.vue).
 // HUD-Layout und Sonar fehlen bewusst: das HUD-Layout würde Tell’s Auge
 // verlassen, das Sonar gibt es nur im Cyber-Stil.
 const display = useDisplayStore();
-const { view, models3d, parameters, appSettings, activeLayers } = storeToRefs(display);
+const { view, models3d, parameters, appSettings } = storeToRefs(display);
 const { picker } = storeToRefs(useLocaleStore());
 const provider = useProviderSettingsStore();
 const { view: keyView, controls: keyControls } = storeToRefs(provider);
@@ -45,9 +46,9 @@ const OPEN_KEY = 'gev:settings-open:v1';
 const readOpen = () => {
   try {
     const stored = JSON.parse(globalThis.localStorage?.getItem(OPEN_KEY) || 'null');
-    return Array.isArray(stored) ? stored : ['general', 'performance', 'layers'];
+    return Array.isArray(stored) ? stored : ['general', 'performance'];
   } catch {
-    return ['general', 'performance', 'layers'];
+    return ['general', 'performance'];
   }
 };
 const open = ref(new Set(readOpen()));
@@ -65,8 +66,6 @@ function toggleCategory(id, event) {
 const CATEGORIES = computed(() => [
   { id: 'general', icon: 'tune', title: t('General') },
   { id: 'performance', icon: 'bolt', title: t('Performance & image quality') },
-  // Je eingeschaltete Punktwolke der Farbton (settings/activeLayerSettings.js).
-  { id: 'layers', icon: 'layers', title: t('Display of active layers') },
   { id: 'scene', icon: 'landscape', title: t('Terrain, light & sky') },
   { id: 'coordinates', icon: 'my_location', title: t('Coordinates') },
   { id: 'data', icon: 'database', title: t('Data & cache') },
@@ -219,33 +218,6 @@ const indexText = computed(() => {
               <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('Render resolution')" :options="resolutionOptions" :model-value="settings?.resolution ?? 'standard'" @update:model-value="set('resolution', $event)" />
             </div>
           </details>
-        </div>
-
-        <!-- Darstellung der aktiven Layer: je eingeschalteter Layer seine Regler
-             (Punktwolken, DSM-Raster, Importe; settings/activeLayerSettings.js) -->
-        <div v-else-if="category.id === 'layers'" class="settings-body">
-          <p v-if="!activeLayers?.items?.length" class="settings-hint">{{ t('Switch on a point cloud, a DSM raster or an imported raster in the Contents Pane: its display settings appear here.') }}</p>
-          <div v-for="item in activeLayers?.items || []" :key="item.key" class="settings-row settings-row--stack" :data-layer-setting="item.key">
-            <span class="settings-label settings-layer-name" :title="item.name">{{ item.name }}</span>
-            <template v-for="control in item.controls" :key="control.param">
-              <div v-if="control.type === 'slider'" class="settings-row" :title="control.title">
-                <span class="settings-label">{{ control.label }}</span>
-                <UiSlider class="settings-slider" :min="control.min" :max="control.max" :step="control.step" :model-value="control.value" :aria-label="`${item.name} · ${control.label}`" @update:model-value="act('setActiveLayerParam', item.key, control.param, $event)" />
-                <span class="settings-number">{{ control.text }}</span>
-              </div>
-              <label v-else-if="control.type === 'select'" class="settings-row" :title="control.title">
-                <span class="settings-label">{{ control.label }}</span>
-                <select class="settings-select" :value="control.value" @change="act('setActiveLayerParam', item.key, control.param, $event.target.value)">
-                  <option v-for="option in control.options" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
-              </label>
-              <label v-else-if="control.type === 'check'" class="settings-check" :title="control.title">
-                <input type="checkbox" :checked="control.value" @change="act('setActiveLayerParam', item.key, control.param, $event.target.checked)" />
-                <span>{{ control.label }}</span>
-              </label>
-            </template>
-          </div>
-          <p v-if="activeLayers?.items?.some((item) => item.kind === 'pointcloud')" class="settings-hint">{{ t('Shading: like Potree (Eye-Dome Lighting); the strongest setting of the active point clouds applies to the whole view.') }}</p>
         </div>
 
         <!-- Gelände, Licht & Himmel: was die 3D-Szene zeigt -->

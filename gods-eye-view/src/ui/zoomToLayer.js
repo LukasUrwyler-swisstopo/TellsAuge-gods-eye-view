@@ -44,6 +44,21 @@ export function setExtentZoom(handler) {
   };
 }
 
+// Ribbon ▸ Ansicht ▸ "Letztes Asset" (ui/viewHistory.js).
+let assetExtent = null;
+const assetListeners = new Set();
+/** Das zuletzt angeflogene Asset merken (Schweiz und Welt sind keines). */
+export function rememberAssetExtent(box) {
+  if (!validBox(box) || [SWISS_EXTENT, WORLD_EXTENT].some((all) => all.every((value, i) => value === box[i]))) return;
+  assetExtent = box.slice(0, 4);
+  for (const listener of [...assetListeners]) listener();
+}
+export const lastAssetExtent = () => assetExtent && [...assetExtent];
+export function onAssetExtent(listener) {
+  assetListeners.add(listener);
+  return () => assetListeners.delete(listener);
+}
+
 /** Ob ein Rechteck [W, S, O, N] in Grad brauchbar ist. */
 export function validBox(box) {
   if (!Array.isArray(box) || box.length < 4) return false;

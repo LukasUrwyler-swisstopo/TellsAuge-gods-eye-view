@@ -40,8 +40,15 @@ export const PANE_TOOLS = Object.freeze(
     'pc-dsm',
     'pc-stats',
     'vpc',
+    // Selection und Edit Features (features/editController.js).
+    'start-edit',
+    'select-location',
+    'select-attributes',
   ]),
 );
+
+/** Infotext eines Ribbon-Knopfs: Name, darunter die Beschreibung (kleine Gruppen zeigen nur Symbole). */
+export const toolTip = ({ label, title }) => (title && title !== label ? `${label}\n${title}` : label);
 
 /**
  * Suche-Werkzeuge: Im Ribbon gewählt, bleibt das Contents Pane aktiv (kein
@@ -51,13 +58,14 @@ export const PANE_TOOLS = Object.freeze(
 export const STAY_IN_CONTENTS = Object.freeze(new Set(['stac-monitor', 'coordinate-entry']));
 
 /**
- * Reihenfolge der Gruppen wie im Ribbon (nach "Viewer"): Daten, Suche,
- * Analyse, dann nach Datenart (Vorgabe von Lukas): Raster-DSM/DTM Functions
+ * Reihenfolge der Gruppen wie im Ribbon: Ansicht (vor "Viewer"), Daten,
+ * Suche, Selection, Create Features, Edit Features (Vorgabe von Lukas,
+ * 2026-12-26: rechts neben Suche), Analyse, dann nach Datenart (Vorgabe von Lukas): Raster-DSM/DTM Functions
  * (Höhenraster), DSM/DTM-PointCloud Functions (Punktwolken); Erstellen,
  * Teilen. Raster-DOP Functions (Radiometrie, Spektralindex) sind wieder
  * entfernt (Vorgabe von Lukas, 2026-12-25).
  */
-export const TOOL_GROUPS = Object.freeze(['data', 'search', 'analysis', 'heights', 'pointcloud', 'create', 'share']);
+export const TOOL_GROUPS = Object.freeze(['view', 'data', 'search', 'selection', 'createFeatures', 'edit', 'analysis', 'heights', 'pointcloud', 'create', 'share']);
 
 /**
  * Die Werkzeuge je Ribbon-Gruppe, als Vue-`computed` (Beschriftung in der
@@ -69,7 +77,7 @@ export function useRibbonTools() {
   const display = useDisplayStore();
   const workspace = useWorkspaceStore();
   const globe = useGlobeActionsStore();
-  const { probe, dsmDiff, profileTool, measure, swipe, assetExport, coordinateEntry, mapLayout, gisTools } = storeToRefs(display);
+  const { probe, dsmDiff, profileTool, measure, swipe, assetExport, coordinateEntry, mapLayout, gisTools, features, viewHistory } = storeToRefs(display);
   const { active, tabs } = storeToRefs(workspace);
   // Ein Register "STAC - Item/Asset 1, 2 …" ist vorne.
   const stacActive = computed(() => tabs.value.find((tab) => tab.id === active.value)?.kind === 'stac-monitor');
@@ -183,7 +191,7 @@ export function useRibbonTools() {
   // dann Höhenprofil, Höhenlinien, Punkt-Höhen-Zeitreihe, Zonenstatistik.
   const heights = computed(() => [
     gisTool('hillshade', 'landscape', t('Hillshade'), t('Shaded relief of a height raster (sun azimuth and altitude, multidirectional)')),
-    gisTool('slope-aspect', 'filter_hdr', t('Slope & aspect'), t('Slope in degrees or percent, or aspect, from a height raster')),
+    gisTool('slope-aspect', 'elevation', t('Slope & aspect'), t('Slope in degrees or percent, or aspect, from a height raster')),
     dsmDiffTool$(),
     profileTool$(),
     gisTool('contours', 'waves', t('Contour lines'), t('Contour lines from a height raster in the map view or a drawn area')),
@@ -197,6 +205,81 @@ export function useRibbonTools() {
     gisTool('pc-stats', 'scatter_plot', t('Point cloud statistics'), t('Points, density, heights and classes of a point cloud inside a drawn area')),
     gisTool('vpc', 'stacks', t('Virtual point cloud'), t('All point clouds of the map view as one virtual point cloud (VPC) for QGIS and PDAL')),
   ]);
+
+  // Selection und Edit Features: Kartenwerkzeuge schalten um, Befehle wirken sofort.
+  const mapTool = (id, tool, icon, label, title, { disabled = false, pane = null } = {}) => ({
+    id,
+    icon,
+    label,
+    title,
+    disabled,
+    pressed: features.value?.tool === tool,
+    run: () => {
+      if (features.value?.tool === tool) {
+        display.act('stopFeatureTool');
+        return;
+      }
+      activateTool('feature-tool', () => display.act('setFeatureTool', tool), context);
+      if (pane) revealToolPane(pane);
+    },
+  });
+  const command = (id, action, icon, label, title, disabled) => ({ id, icon, label, title, disabled, pressed: false, run: () => display.act(action) });
+  const paneTool = (id, icon, label, title) => ({ id, icon, label, title, pressed: false, run: () => revealToolPane(id) });
+
+  const selection = computed(() => {
+    const none = !features.value?.selected;
+    const empty = !features.value?.selectable;
+    return [
+      mapTool('select-features', 'select', 'highlight_alt', t('Select Feature'), t('Drag a rectangle over the features or click one; Shift adds to the selection, Ctrl removes'), { disabled: empty }),
+      command('deselect-features', 'deselectFeatures', 'deselect', t('Deselect'), t('Clear the selection in all layers'), none),
+      paneTool('select-location', 'join_inner', t('Select by location'), t('Select features by their position relative to other features (intersect, within, contain, distance)')),
+      paneTool('select-attributes', 'filter_alt', t('Select by attribute'), t('Select features by the value of an attribute, their area or length')),
+      command('select-all-features', 'selectAllFeatures', 'select_all', t('Select all'), t('Select all features of the visible vector layers (while editing: of the edited layer)'), empty),
+      command('invert-selection', 'invertFeatureSelection', 'swap_horiz', t('Switch selection'), t('Selected features become unselected and the others selected'), empty),
+      command('zoom-to-selection', 'zoomToSelectedFeatures', 'zoom_in_map', t('Zoom to selection'), t('Zoom to the selected features'), none),
+    ];
+  });
+
+  // Create Features: neben dem freien Zeichnen (CreateRibbon.vue) ein Feature
+  // im editierten Layer; ohne "Start Edit" zuerst die Wahl des Layers.
+  const createFeatures = computed(() => {
+    const title = t('Draw a new polygon, rectangle, circle, line or point in the layer being edited');
+    const tool = mapTool('create-feature', 'create', 'add', t('Create new Feature'), title, { pane: 'start-edit' });
+    return [features.value?.session ? tool : { ...tool, run: () => revealToolPane('start-edit') }];
+  });
+
+  const view = computed(() => [
+    command('view-previous', 'previousView', 'arrow_back', t('Previous view'), t('Back to the place the map showed before'), !viewHistory.value?.canBack),
+    command('view-next', 'nextView', 'arrow_forward', t('Next view'), t('Forward again after "Previous view"'), !viewHistory.value?.canForward),
+    command('view-last-asset', 'zoomToLastAsset', 'history', t('Last asset'), t('Back to the asset or layer last zoomed to'), !viewHistory.value?.hasAsset),
+    command('view-switzerland', 'zoomToSwitzerland', 'flag', t('Zoom to Switzerland'), t('Show the whole of Switzerland'), false),
+  ]);
+
+  const edit = computed(() => {
+    const session = features.value?.session ?? null;
+    const none = !session?.selected;
+    const first = (title) => (session ? title : t('First choose the layer with "Start Edit"'));
+    return [
+      {
+        id: 'start-edit',
+        icon: 'edit',
+        label: t('Start Edit'),
+        title: session ? t('Editing "{name}": click to finish', { name: session.name }) : t('Choose the layer to edit: drawings, own files, calculated contour lines or a new layer'),
+        pressed: Boolean(session),
+        run: () => (session ? display.act('stopFeatureEdit', true) : revealToolPane('start-edit')),
+      },
+      mapTool('edit-vertices', 'vertices', 'polyline', t('Edit Feature'), first(t('Show the vertices of the selected feature; move, add or remove them')), { disabled: !session?.count }),
+      mapTool('move-features', 'move', 'open_with', t('Move'), first(t('Drag the selected features to another position')), { disabled: !session?.count }),
+      mapTool('reshape-feature', 'reshape', 'gesture', t('Reshape'), first(t('Draw a line over the edge: it replaces that part of the outline or line')), { disabled: !session?.shapeable }),
+      mapTool('cut-hole', 'hole', 'donut_large', t('Cut Hole'), first(t('Draw a hole into a polygon')), { disabled: !session?.polygons }),
+      mapTool('split-feature', 'split', 'content_cut', t('Split'), first(t('Draw a line across a polygon or line: it is split there')), { disabled: !session?.shapeable }),
+      command('merge-features', 'mergeFeatures', 'merge', t('Merge'), first(t('Join the selected features of the same kind into one')), !session?.mergeable),
+      command('duplicate-features', 'duplicateFeatures', 'content_copy', t('Duplicate'), first(t('Copy the selected features')), none),
+      command('delete-features', 'deleteFeatures', 'delete', t('Delete'), first(t('Delete the selected features (Delete key)')), none),
+      command('undo-edit', 'undoFeatureEdit', 'undo', t('Undo'), first(t('Undo the last change (Ctrl+Z)')), !session?.canUndo),
+      command('redo-edit', 'redoFeatureEdit', 'redo', t('Redo'), first(t('Redo the change (Ctrl+Y)')), !session?.canRedo),
+    ];
+  });
 
   // Erstellen: Zeichnen bringt eigene Bedienelemente mit (CreateRibbon.vue,
   // DrawControls.vue); hier die übrigen Werkzeuge der Gruppe.
@@ -245,5 +328,5 @@ export function useRibbonTools() {
     },
   ]);
 
-  return { search, analysis, heights, pointcloud, create, data, share };
+  return { view, search, analysis, heights, pointcloud, selection, createFeatures, edit, create, data, share };
 }

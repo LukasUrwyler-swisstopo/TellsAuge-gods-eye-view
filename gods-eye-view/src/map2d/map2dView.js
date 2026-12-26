@@ -5,6 +5,7 @@ import TileLayer from 'ol/layer/Tile.js';
 import VectorLayer from 'ol/layer/Vector.js';
 import VectorSource from 'ol/source/Vector.js';
 import Draw from 'ol/interaction/Draw.js';
+import DoubleClickZoom from 'ol/interaction/DoubleClickZoom.js';
 import Feature from 'ol/Feature.js';
 import Point from 'ol/geom/Point.js';
 import { Circle, Fill, Stroke, Style } from 'ol/style.js';
@@ -17,7 +18,7 @@ import { getPointResolution, transform, transformExtent } from 'ol/proj.js';
 import { getRenderPixel } from 'ol/render.js';
 import { SWISSTOPO_OVERLAYS, swisstopoStateFor } from '../data/swisstopoOverlays.js';
 import { onRankedImageryChange, rankedImageryLayers } from '../data/swissImageryOrder.js';
-import { cesiumTileSource, drawingFeatures, drawingStyle, providerExtent } from './map2dLayers.js';
+import { cesiumTileSource, drawingFeatures, drawingStyle, providerExtent, vectorFeatures, vectorStyle } from './map2dLayers.js';
 import { XYZ_BASEMAP_BY_ID } from '../maps/catalog.js';
 import { MIN_LEVEL as POINT_CLOUD_MIN_LEVEL, collectClouds2d, createPointCloud2dProvider } from './pointCloud2d.js';
 import { hemisphereDegrees, swissNumber } from '../coordinates/cursorReadout.js';
@@ -38,7 +39,7 @@ import {
 } from './projections.js';
 
 /**
- * @file Die 2D-Karte neben dem Globus (Ribbon ▸ Navigieren ▸ Projektion):
+ * @file Die 2D-Karte neben dem Globus (Ribbon ▸ Projektion/Modell):
  * eine OpenLayers-Karte über dem Cesium-Canvas, in der gewählten Projektion
  * (projections.js). Solange sie offen ist, ruht der Globus (keine
  * Renderschleife); beim Wechsel übernimmt die eine Ansicht Mitte und Massstab
@@ -207,12 +208,16 @@ export function resolutionFor(projection, metersPerPixel, center) {
  *   Darstellungsreihenfolge des Contents Pane (ui/layerPanel/drawOrder.js).
  * @param {{list: Function, onChange: Function}} [options.annotations]
  *   Whiteboard (Zeichnungen) für die Vektorebene.
+ * @param {{drawn: Function, subscribe: Function}} [options.features]
+ *   Alle Vektor-Layer mit ihrer Symbologie (features/featureHub.js); ersetzt
+ *   dann die Vektorebene des Whiteboards.
  */
 export function initMap2d({
   viewer,
   dataManager,
   drawOrder = null,
   annotations = null,
+  features = null,
   basemap = null,
   publish = () => {},
   publishCursor = () => {},
@@ -504,9 +509,27 @@ export function initMap2d({
 
   // Zeichnungen: eine Vektorebene, die dem Whiteboard folgt.
   const drawingsSource = new VectorSource();
-  const drawingsLayer = new VectorLayer({ source: drawingsSource, style: drawingStyle, zIndex: 0 });
+  const drawingsLayer = new VectorLayer({ source: drawingsSource, style: features ? vectorStyle : drawingStyle, zIndex: 0 });
+  // Feature-Layer und lokale Dateien: je eine Vektorebene an ihrer Stelle im Contents Pane.
+  const vectorLayers = {
+    drawings: drawingsLayer,
+    'feature-layers': new VectorLayer({ source: new VectorSource(), style: vectorStyle, zIndex: 0 }),
+    'imported-layers': new VectorLayer({ source: new VectorSource(), style: vectorStyle, zIndex: 0 }),
+  };
+  const VECTOR_LAYER_OF = { drawings: 'drawings', feature: 'feature-layers', import: 'imported-layers' };
   function syncDrawings() {
     if (!olMap || active === GLOBE_ID) return;
+    if (features) {
+      const projection = olMap.getView().getProjection();
+      const lists = { drawings: [], 'feature-layers': [], 'imported-layers': [] };
+      for (const { layer, items } of features.drawn({ all: true })) lists[VECTOR_LAYER_OF[layer.kind]]?.push(...vectorFeatures(items, projection).map((entry) => (entry.setId(`${layer.id}|${entry.getId()}`), entry)));
+      for (const [id, list] of Object.entries(lists)) {
+        const source = vectorLayers[id].getSource();
+        source.clear(true);
+        source.addFeatures(list);
+      }
+      return;
+    }
     drawingsSource.clear(true);
     drawingsSource.addFeatures(drawingFeatures(annotations?.list?.() || [], olMap.getView().getProjection()));
   }
@@ -586,9 +609,9 @@ export function initMap2d({
     const base = basemapEntry();
     const overlays = overlayEntries().map((entry) => ({ kind: 'swiss', ...entry }));
     const imagery = imageryEntries();
-    const drawingsRank = drawOrder?.rankOf?.('drawings') ?? Number.MAX_SAFE_INTEGER;
+    const vectorIds = features ? Object.keys(vectorLayers) : ['drawings'];
     // Darstellungsreihenfolge: unterste zuerst (OpenLayers zeichnet spätere darüber).
-    const stack = [...overlays, ...imagery, { kind: 'drawings', id: 'drawings', rank: drawingsRank }].sort(
+    const stack = [...overlays, ...imagery, ...vectorIds.map((id) => ({ kind: 'drawings', id, rank: drawOrder?.rankOf?.(id) ?? Number.MAX_SAFE_INTEGER }))].sort(
       (a, b) => a.rank - b.rank,
     );
     const clouds = collectClouds2d(dataManager).map((cloud) => cloud.id).join(',');
@@ -620,11 +643,11 @@ export function initMap2d({
         const layer = cesiumLayer(entry, projection);
         if (layer) layers.push(layer);
       } else {
-        if (pointCloudKey && pointCloudSource) layers.push(pointCloudLayer);
-        layers.push(drawingsLayer);
+        if (pointCloudKey && pointCloudSource && !layers.includes(pointCloudLayer)) layers.push(pointCloudLayer);
+        layers.push(vectorLayers[entry.id]);
       }
     }
-    if (outline) for (const layer of layers) if (layer !== drawingsLayer) clipToOutline(layer);
+    if (outline) for (const layer of layers) if (!Object.values(vectorLayers).includes(layer)) clipToOutline(layer);
     // Zuoberst: was ein Werkzeug gerade zeichnet bzw. abfragt.
     layers.push(sketchLayer);
     olMap.setLayers(layers);
@@ -654,12 +677,42 @@ export function initMap2d({
     });
   }
 
+  /** Die 2D-Karte für Selektion und Editieren (features/surface.js): Bildpunkte ↔ Grad. */
+  const frameListeners = new Set();
+  const moveListeners = new Set();
+  const mapSurface = {
+    kind: '2d',
+    element,
+    toLonLat({ x, y }) {
+      const coordinate = olMap?.getCoordinateFromPixel([x, y]);
+      const lonLat = coordinate && transform(coordinate, olMap.getView().getProjection(), 'EPSG:4326');
+      return lonLat?.every(Number.isFinite) ? lonLat.slice(0, 2) : null;
+    },
+    toScreen(lonLat) {
+      const coordinate = transform(lonLat, 'EPSG:4326', olMap.getView().getProjection());
+      const pixel = coordinate.every(Number.isFinite) ? olMap.getPixelFromCoordinate(coordinate) : null;
+      return pixel ? { x: pixel[0], y: pixel[1] } : null;
+    },
+    requestFrame: () => olMap?.render(),
+    setZoomOnDoubleClick(on) {
+      olMap?.getInteractions().forEach((interaction) => {
+        if (interaction instanceof DoubleClickZoom) interaction.setActive(on);
+      });
+    },
+  };
+
   function ensureMap() {
     if (olMap) return;
     olMap = new OlMap({
       target: element,
       controls: [new Attribution({ collapsible: false }), new ScaleLine({ units: 'metric', bar: false })],
       layers: [],
+    });
+    olMap.on('postrender', () => {
+      if (active !== GLOBE_ID) for (const listener of frameListeners) listener();
+    });
+    olMap.on('moveend', () => {
+      if (active !== GLOBE_ID) for (const listener of moveListeners) listener();
     });
     olMap.on('pointermove', (event) => {
       if (event.dragging || !spec) return;
@@ -863,7 +916,8 @@ export function initMap2d({
   const offOrder = drawOrder?.subscribe?.(refresh) || (() => {});
   // Rasterebenen des Globus kommen und gehen (Jahr, Ergebnis, Import).
   const offImagery = onRankedImageryChange(refresh);
-  const offDrawings = annotations?.onChange?.(() => syncDrawings()) || (() => {});
+  const offDrawings =
+    (features ? features.subscribe(({ what }) => what !== 'selection' && syncDrawings()) : annotations?.onChange?.(() => syncDrawings())) || (() => {});
   const offLocale = onLocaleChange(() => present());
   present();
 
@@ -884,6 +938,17 @@ export function initMap2d({
      * `onClick({lon, lat}, {x, y})` je Klick; null hängt es ab.
      */
     setTool,
+    surface: () => mapSurface,
+    /** Nach jedem Bild der 2D-Karte. */
+    onFrame(listener) {
+      frameListeners.add(listener);
+      return () => frameListeners.delete(listener);
+    },
+    /** Nach jeder Bewegung der 2D-Karte (Ribbon ▸ Ansicht, ui/viewHistory.js). */
+    onMoveEnd(listener) {
+      moveListeners.add(listener);
+      return () => moveListeners.delete(listener);
+    },
     /** Der Ausschnitt der 2D-Karte in WGS84 und LV95 (wie geoprocessing/assets.js viewExtent), oder null. */
     viewExtent() {
       if (!olMap || active === GLOBE_ID) return null;
@@ -896,12 +961,12 @@ export function initMap2d({
       }
       return wgs84.every(Number.isFinite) ? { wgs84, lv95: lv95Bbox(wgs84) } : null;
     },
-    /** Auf ein Rechteck [W, S, O, N] (Grad) zoomen. */
-    fitWgs84(bbox) {
+    /** Auf ein Rechteck [W, S, O, N] (Grad) zoomen; `margin` in Pixeln. */
+    fitWgs84(bbox, margin = 48) {
       const view = olMap?.getView();
       if (!view || active === GLOBE_ID) return;
       try {
-        view.fit(transformExtent(bbox, 'EPSG:4326', view.getProjection()), { padding: [48, 48, 48, 48], duration: 400 });
+        view.fit(transformExtent(bbox, 'EPSG:4326', view.getProjection()), { padding: [margin, margin, margin, margin], duration: 400 });
       } catch (error) {
         console.warn('[Map2D] fit failed:', error);
       }

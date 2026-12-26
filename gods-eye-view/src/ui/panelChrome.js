@@ -47,6 +47,7 @@ const COCKPIT_ENTRY_COLLAPSE_PANEL_IDS = Object.freeze([
   'utilities-panel',
   'pp-toggles',
   'global-context-panel',
+  'symbology-panel',
   'radio-panel',
 ]);
 

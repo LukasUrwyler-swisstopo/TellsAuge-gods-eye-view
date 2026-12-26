@@ -5,6 +5,7 @@ import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import { activateTool } from '../../toolExclusivity.js';
+import AssetPickButton from './AssetPickButton.vue';
 
 // Bereich "Werkzeuge" ▸ die Raster- und Punktwolken-Funktionen und die
 // STAC-Suche (gisTools/): ein Panel für alle, beschrieben vom Werkzeug selbst
@@ -46,6 +47,8 @@ function optionBlocks(options = []) {
     <template v-if="open">
       <p v-if="view.note" class="tool-pane-note">{{ view.note }}</p>
       <template v-for="field in view.fields || []" :key="field.id">
+        <!-- Feld mit `pick`: Asset auch durch Klick in die Karte wählbar. -->
+        <AssetPickButton v-if="field.pick" :target="`${toolId}:${field.id}`" :disabled="view.busy" />
         <label v-if="field.type === 'select'" class="draw-export-field">
           <span>{{ field.label }}</span>
           <select :value="field.value ?? ''" :disabled="view.busy || field.disabled || !field.options?.length" @change="setField(field.id, $event.target.value)">
@@ -82,7 +85,7 @@ function optionBlocks(options = []) {
         </label>
         <label v-else-if="field.type === 'text'" class="draw-export-field">
           <span>{{ field.label }}</span>
-          <input type="text" :value="field.value" :placeholder="field.placeholder" spellcheck="false" :disabled="view.busy" @input="setField(field.id, $event.target.value)" @keydown.enter="field.submit && act(field.submit)" />
+          <input type="text" :value="field.value" :placeholder="field.placeholder" spellcheck="false" :disabled="view.busy" @input="field.lazy || setField(field.id, $event.target.value)" @change="field.lazy && setField(field.id, $event.target.value)" @keydown.enter="field.submit && act(field.submit)" />
         </label>
         <!-- Suche mit Vorschlägen (STAC-Anbieter, Collections): Tippen filtert, Wahl übernimmt. -->
         <label v-else-if="field.type === 'search'" class="draw-export-field">
@@ -106,6 +109,12 @@ function optionBlocks(options = []) {
           <input type="checkbox" :checked="Boolean(field.value)" :disabled="view.busy" @change="setField(field.id, $event.target.checked)" />
           {{ field.label }}
         </label>
+        <!-- Knopf zum Feld, direkt darunter (Zonenstatistik: "Fläche zeichnen"). -->
+        <div v-if="field.action" class="tool-pane-actions">
+          <button type="button" :disabled="view.busy || field.action.disabled" @click="act(field.action.id)">
+            <span v-if="field.action.icon" class="material-symbols-outlined" aria-hidden="true">{{ field.action.icon }}</span>{{ field.action.label }}
+          </button>
+        </div>
         <p v-if="field.hint" class="tool-pane-note">{{ field.hint }}</p>
       </template>
       <div v-if="view.busy && view.progress != null" class="geo-tool-progress" role="progressbar" :aria-valuenow="Math.round(view.progress * 100)" aria-valuemin="0" aria-valuemax="100">

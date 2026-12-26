@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { useRibbonTools } from '../../ribbonTools.js';
+import { toolTip, useRibbonTools } from '../../ribbonTools.js';
 
 // Eine Ribbon-Gruppe aus ribbonTools.js (Raster-Darstellung, Gelände,
 // Veränderung & Statistik, Punktwolken): Symbol und Name je Werkzeug, wie im
@@ -24,7 +24,8 @@ const tools = computed(() => all[props.group]?.value ?? []);
       :class="{ active: tool.pressed }"
       :data-tool="tool.id"
       :aria-pressed="String(tool.pressed)"
-      :title="tool.title"
+      :disabled="tool.disabled || undefined"
+      :title="toolTip(tool)"
       @click="tool.run()"
     >
       <span class="material-symbols-outlined" aria-hidden="true">{{ tool.icon }}</span>

@@ -37,9 +37,16 @@ function browserStorage() {
  * @param {Array<{id: string, path: string[]}>} options.entries Layer in
  *   Vorgabe-Reihenfolge mit dem Pfad ihrer Group Layer.
  * @param {string[]} [options.otherPath] Group Layer für unbekannte Layer.
+ * @param {Array<[string, string]>} [options.movedGroups] Umbenannte oder
+ *   verschobene Group Layer (alter, neuer Schlüssel) für gemerkte Reihenfolgen.
  * @param {Storage|null} [options.storage]
  */
-export function createDrawOrder({ entries = [], otherPath = ['Other layers'], storage = browserStorage() } = {}) {
+export function createDrawOrder({
+  entries = [],
+  otherPath = ['Other layers'],
+  movedGroups = [],
+  storage = browserStorage(),
+} = {}) {
   /** Kinder je Knoten in der Vorgabe-Reihenfolge. */
   const defaults = new Map([[ROOT_KEY, []]]);
   const parents = new Map();
@@ -78,7 +85,32 @@ export function createDrawOrder({ entries = [], otherPath = ['Other layers'], st
       return {};
     }
   }
-  let user = readStored();
+  /**
+   * Gemerkte Reihenfolgen auf verschobene Group Layer umschreiben: am alten
+   * Platz steht der neue Vorfahr unter demselben Group Layer; die Reihenfolge
+   * der verschobenen untereinander gilt in ihrem neuen Group Layer weiter.
+   */
+  function migrate(stored) {
+    const renamed = new Map(movedGroups);
+    const out = {};
+    for (const [oldParent, list] of Object.entries(stored)) {
+      const parent = renamed.get(oldParent) ?? oldParent;
+      const next = [];
+      for (const oldKey of list) {
+        let key = renamed.get(oldKey) ?? oldKey;
+        while (key !== oldKey && parents.has(key) && parents.get(key) !== parent) {
+          const inner = parents.get(key);
+          if (inner === ROOT_KEY) break;
+          if (!stored[inner]) (out[inner] ??= []).push(key);
+          key = inner;
+        }
+        if (!next.includes(key)) next.push(key);
+      }
+      out[parent] = next;
+    }
+    return out;
+  }
+  let user = migrate(readStored());
 
   function persist() {
     try {

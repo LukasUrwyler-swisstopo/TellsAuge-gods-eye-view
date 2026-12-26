@@ -117,6 +117,26 @@ function writeDbf(fields, rows) {
 }
 
 /**
+ * Felder für die Attribute der Objekte: Zahlen als N (mit Nachkommastellen,
+ * wenn nötig), sonst Text; Namen auf 10 Zeichen gekürzt und eindeutig (dBASE).
+ */
+export function attributeFields(features, taken = []) {
+  const keys = [...new Set(features.flatMap((feature) => Object.keys(feature.properties || {})))].slice(0, 100);
+  const used = new Set(taken.map((name) => name.toUpperCase()));
+  return keys.map((key) => {
+    const base = key.normalize('NFKD').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 10) || 'FELD';
+    let name = base;
+    for (let i = 1; used.has(name.toUpperCase()); i += 1) name = `${base.slice(0, 10 - String(i).length)}${i}`;
+    used.add(name.toUpperCase());
+    const values = features.map((feature) => feature.properties?.[key]).filter((value) => value !== null && value !== undefined);
+    if (values.length && values.every((value) => typeof value === 'number' && Math.abs(value) < 1e15))
+      return { key, field: { name, type: 'N', length: 20, decimals: values.every(Number.isInteger) ? 0 : 4 } };
+    const length = Math.min(254, Math.max(1, ...values.map((value) => new TextEncoder().encode(String(value)).length)));
+    return { key, field: { name, type: 'C', length } };
+  });
+}
+
+/**
  * Ein Shapefile für Formen desselben Typs.
  * @param {object[]} features Aus `drawnFeatures`, alle gleichen `kind`s.
  * @param {object} crs Aus `export/crs.js`.
@@ -193,6 +213,8 @@ export function writeShapefile(features, crs) {
     );
   if (measured && kind === 'line')
     fields.push({ name: 'LAENGE_M', type: 'N', length: 15, decimals: 2 });
+  const attributes = attributeFields(features, fields.map((field) => field.name));
+  fields.push(...attributes.map((entry) => entry.field));
   const typeName = { polygon: 'Flaeche', line: 'Linie', point: 'Punkt' }[kind];
   const rows = features.map((feature, index) => {
     const parts = projected[index];
@@ -210,6 +232,7 @@ export function writeShapefile(features, crs) {
       row.UMFANG_M = parts.reduce((sum, ring) => sum + pathLength(ring), 0);
     }
     if (measured && kind === 'line') row.LAENGE_M = pathLength(parts[0]);
+    for (const { key, field } of attributes) row[field.name] = feature.properties?.[key] ?? null;
     return row;
   });
   const text = new TextEncoder();

@@ -12,7 +12,7 @@ const act = (name, ...args) => display.act(name, ...args);
 
 const KIND_ICONS = { polygon: 'pentagon', line: 'timeline', point: 'location_on' };
 const KIND_NAMES = computed(() => ({
-  polygon: t('Area'),
+  polygon: t('Polygon'),
   line: t('Line'),
   point: t('Pin'),
 }));

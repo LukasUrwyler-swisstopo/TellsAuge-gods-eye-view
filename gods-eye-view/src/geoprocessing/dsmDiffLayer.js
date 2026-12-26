@@ -557,6 +557,14 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
         copy: value === value ? value.toFixed(2) : '',
       };
     },
+    /** Sichtbare Ergebnisse mit Daten an der Stelle, oberstes zuerst (assetPick.js). */
+    assetsAt(point) {
+      if (!enabled) return [];
+      return [...results]
+        .reverse()
+        .filter((entry) => entry.visible && Number.isFinite(valueAt(entry, point)))
+        .map((entry) => `diff:${entry.id}`);
+    },
     /** Data-Info: Δh an der Stelle und woraus es gerechnet wurde, je sichtbarem Ergebnis. */
     async describeAt(point) {
       if (!enabled || !Number.isFinite(point?.east)) return [];

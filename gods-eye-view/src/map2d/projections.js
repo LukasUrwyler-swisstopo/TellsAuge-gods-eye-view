@@ -5,7 +5,7 @@ import { msg } from '../i18n/index.js';
 import { addCustomProjections } from './customProjections.js';
 
 /**
- * @file Die Projektionen der 2D-Karte (Ribbon ▸ Navigieren ▸ Projektion), wie
+ * @file Die Projektionen der 2D-Karte (Ribbon ▸ Projektion/Modell), wie
  * im Menü "Projektion" von RustGIS: die Schweizer Bezugsrahmen (LV95
  * EPSG:2056, Vorgabe in der Schweiz; LV03 EPSG:21781), Weltkarten,
  * Polar- und Regionalprojektionen, drei, die sich nach der Ansicht richten

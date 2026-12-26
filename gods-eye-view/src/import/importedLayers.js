@@ -9,7 +9,7 @@ import { cogBox, pixelValues } from '../data/cogBands.js';
 import { createBandTileCache, createStyledProvider, defaultStyle, resolveStyle } from './styledRaster.js';
 import { requestExport } from '../export/exportDialog.js';
 import { dataDateFrom, dataDateOrigin, formatDataDate } from '../data/dataDate.js';
-import { unionBoxes, zoomToExtent } from '../ui/zoomToLayer.js';
+import { unionBoxes, zoomToExtent, rememberAssetExtent } from '../ui/zoomToLayer.js';
 import { createSpecialFlightPointCloudLayer, readCopcHeader } from '../layers/swissSpecialFlights/pointCloudLayer.js';
 import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
 
@@ -537,6 +537,26 @@ export function createImportedLayers({
    * dem Zellwert (Höhe bzw. Bänder), Zellgrösse, System und Quelle; der
    * jüngste (oberste) zuerst.
    */
+  /** Sichtbare Importe mit Daten an der Stelle, oberster zuerst (geoprocessing/assetPick.js). */
+  async function assetsAt(point) {
+    if (!enabled || !Number.isFinite(point?.east)) return [];
+    const lv95 = crsSync(LV95_EPSG);
+    const shown = [...entries].reverse().filter((entry) => entry.visible);
+    const covers = await Promise.all(
+      shown.map(async (entry) => {
+        if (entry.kind === 'copc') {
+          const box = entry.flight?.bbox;
+          return Boolean(box) && point.lon >= box[0] && point.lon <= box[2] && point.lat >= box[1] && point.lat <= box[3];
+        }
+        if (entry.kind !== 'cog' || !entry.cog) return false;
+        const [x, y] = entry.crs.epsg === LV95_EPSG ? [point.east, point.north] : entry.crs.forward(...lv95.inverse(point.east, point.north));
+        const values = await pixelValues(entry.cog, x, y, { fetchImpl: readAny }).catch(() => null);
+        return Boolean(values?.some((value) => !Number.isNaN(value)));
+      }),
+    );
+    return shown.filter((_, i) => covers[i]).map((entry) => `import:${entry.id}`);
+  }
+
   async function describeAt(point) {
     if (!enabled || !Number.isFinite(point?.east)) return [];
     const lv95 = crsSync(LV95_EPSG);
@@ -627,6 +647,7 @@ export function createImportedLayers({
     const entry = byId(id);
     if (!entry || !viewer?.camera) return false;
     const [west, south, east, north] = entry.flight.bbox;
+    rememberAssetExtent(entry.flight.bbox);
     const padX = Math.max(0.002, (east - west) * 0.15);
     const padY = Math.max(0.002, (north - south) * 0.15);
     viewer.camera.flyTo({
@@ -710,6 +731,7 @@ export function createImportedLayers({
     sourceOf,
     probeSection,
     describeAt,
+    assetsAt,
     pointClouds,
     /** Lesen wie die Ebene: lokale Dateien über File.slice, signierte Adressen. */
     fetch: readAny,
@@ -717,7 +739,7 @@ export function createImportedLayers({
     flyTo,
     setLocalFiles,
     list: () =>
-      entries.map(({ id, name, kind, origin, url, visible, info }) => ({ id, name, kind, origin, url, visible, info })),
+      entries.map(({ id, name, kind, origin, url, visible, info, opacity }) => ({ id, name, kind, origin, url, visible, info, opacity })),
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {};
       listeners.add(listener);

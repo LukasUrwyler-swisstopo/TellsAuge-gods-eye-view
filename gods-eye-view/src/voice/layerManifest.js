@@ -174,6 +174,12 @@ const layers = [
     noQuery: 'areas, lines and pins drawn by hand in this session; no countable records',
   },
   {
+    id: 'feature-layers',
+    aliases: ['feature layers', 'editable features', 'feature layer'],
+    context: false,
+    noQuery: 'polygons, lines and points edited in this session; no countable records',
+  },
+  {
     id: 'analysis-results',
     aliases: ['analysis results', 'contour lines', 'analyse ergebnisse'],
     context: false,

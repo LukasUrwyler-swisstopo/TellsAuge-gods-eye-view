@@ -67,6 +67,7 @@
     "hls.js": "^1.7.3",
     "laz-perf": "0.0.7",
     "mapillary-js": "^4.1.2",
+    "martinez-polygon-clipping": "^0.7.4",
     "mgrs": "^2.1.0",
     "ol": "^10.11.0",
     "pbf": "^5.1.2",

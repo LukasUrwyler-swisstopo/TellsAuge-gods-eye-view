@@ -165,12 +165,17 @@ export function initGeoFileImport({
 
   const find = (id) => imports.find((item) => item.id === id) || null;
 
+  /** Ob die Datei selbst gezeichnet wird (sonst zeichnet sie features/). */
+  const syncShown = (item) => {
+    item.dataSource.show = item.visible && !item.replaced;
+  };
+
   /** Show or hide one imported file. */
   function setVisible(id, visible) {
     const item = find(id);
     if (!item) return false;
     item.visible = Boolean(visible);
-    item.dataSource.show = item.visible;
+    syncShown(item);
     if (item.visible) scheduleGround();
     present();
     render();
@@ -310,6 +315,8 @@ export function initGeoFileImport({
         dataSource: loaded.dataSource,
         revoke: loaded.revoke,
         refreshGround: loaded.refreshGround,
+        vector: loaded.vector,
+        replaced: false,
       };
       await viewer.dataSources.add(item.dataSource);
       if (destroyed) {
@@ -403,6 +410,17 @@ export function initGeoFileImport({
         visible,
       })),
     setVisible,
+    /** Objekte einer Datei für Symbologie und Editieren (features/featureHub.js). */
+    vector: (id) => find(id)?.vector?.() || [],
+    colorOf: (id) => find(id)?.color || null,
+    /** Symbolisierte oder editierte Dateien zeichnet features/ statt der Datenquelle. */
+    setReplaced(id, on) {
+      const item = find(id);
+      if (!item) return;
+      item.replaced = Boolean(on);
+      syncShown(item);
+      render();
+    },
     flyTo,
     remove,
     diagnostics: () => ({

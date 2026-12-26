@@ -29,7 +29,7 @@ export const DRAW_COLOR_NAMES = Object.freeze({
   red: msg('Red'),
 });
 const SHAPE_NAMES = Object.freeze({
-  area: msg('Area'),
+  area: msg('Polygon'),
   route: msg('Line'),
   pin: msg('Pin'),
 });

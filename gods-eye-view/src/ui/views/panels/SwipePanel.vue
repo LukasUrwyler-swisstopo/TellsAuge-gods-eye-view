@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia';
 import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
+import AssetPickButton from './AssetPickButton.vue';
 
 // Geoverarbeitung ▸ Swipe (geoprocessing/swipeTool.js): Bild links und
 // rechts der Trennlinie wählen.
@@ -24,12 +25,14 @@ const act = (name, ...args) => display.act(name, ...args);
       </header>
       <div class="draw-export-body ui-scroll">
         <p v-if="view.loading" class="draw-export-status is-info" role="status">{{ t('Reading flight index …') }}</p>
+        <AssetPickButton target="swipe:left" />
         <label class="draw-export-field">
           <span>{{ t('Left') }}</span>
           <select :value="view.left" @change="act('setSwipe', { left: $event.target.value })">
             <option v-for="option in view.options" :key="option.id" :value="option.id" translate="no">{{ option.label }}</option>
           </select>
         </label>
+        <AssetPickButton target="swipe:right" />
         <label class="draw-export-field">
           <span>{{ t('Right') }}</span>
           <select :value="view.right" @change="act('setSwipe', { right: $event.target.value })">

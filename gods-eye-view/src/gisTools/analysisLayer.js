@@ -310,17 +310,17 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
             else context.moveTo(px, py);
           });
           context.strokeStyle = 'rgba(20, 20, 20, 0.55)';
-          context.lineWidth = line.index ? 3.5 : 2.2;
+          context.lineWidth = (line.index ? entry.lineWidth * 2 : entry.lineWidth) + 1.3;
           context.stroke();
           context.strokeStyle = entry.color;
-          context.lineWidth = line.index ? 2 : 1;
+          context.lineWidth = line.index ? entry.lineWidth * 2 : entry.lineWidth;
           context.stroke();
-          if (labels && line.index && line.coords.length > 2) {
+          if (labels && entry.labels && line.index && line.coords.length > 2) {
             const [lon, lat] = line.coords[Math.floor(line.coords.length / 2)];
             const [px, py] = tilePixel(lon, lat, x, y, n);
             if (px < 8 || py < 8 || px > TILE_SIZE - 8 || py > TILE_SIZE - 8) continue;
             const text = formatNumber(line.level);
-            context.font = '600 11px "Segoe UI", sans-serif';
+            context.font = `600 ${entry.labelSize}px "Segoe UI", sans-serif`;
             context.textAlign = 'center';
             context.textBaseline = 'middle';
             context.lineWidth = 3;
@@ -391,6 +391,10 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       invert: Boolean(next.invert),
       epsg: next.epsg || next.grid?.epsg || 2056,
       color: next.color || '#ffb14a',
+      // Linien (Höhenlinien): Breite der normalen Linie; Zähllinien doppelt so breit.
+      lineWidth: 1,
+      labels: true,
+      labelSize: 11,
       grid: next.grid || null,
       lines: next.lines || null,
       visible: true,
@@ -435,6 +439,21 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     if (typeof patch.invert === 'boolean') {
       entry.invert = patch.invert;
       restyle = true;
+    }
+    if (entry.kind === 'lines') {
+      if (/^#[0-9a-f]{6}$/i.test(patch.color || '')) {
+        entry.color = patch.color;
+        restyle = true;
+      }
+      for (const [key, min, max] of [['lineWidth', 0.5, 6], ['labelSize', 8, 24]])
+        if (Number.isFinite(patch[key])) {
+          entry[key] = Math.min(max, Math.max(min, patch[key]));
+          restyle = true;
+        }
+      if (typeof patch.labels === 'boolean') {
+        entry.labels = patch.labels;
+        restyle = true;
+      }
     }
     if (restyle) detach(id);
     sync();
@@ -605,10 +624,12 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     enable() {
       enabled = true;
       sync();
+      changed();
     },
     disable() {
       enabled = false;
       sync();
+      changed();
     },
     update() {
       return true;
@@ -619,6 +640,33 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     /** Für die Werkzeuge: Ergebnisse mit Raster (Zonenstatistik), ohne Rohdaten zu kopieren. */
     getResults: () =>
       results.map((entry) => ({ id: entry.id, name: entry.name, kind: entry.kind, grid: entry.grid, unit: entry.unit, info: entry.info })),
+    /** Linien-Ergebnisse (Höhenlinien) für Selektion und Editieren (features/featureHub.js). */
+    lineResults: () =>
+      results
+        .filter((entry) => entry.kind === 'lines')
+        .map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          visible: enabled && entry.visible,
+          color: entry.color,
+          features: () =>
+            entry.lines
+              .filter((line) => line.coords.length > 1)
+              .map((line, i) => ({
+                id: `l${i + 1}`,
+                name: `${formatNumber(line.level)} m`,
+                geometry: { type: 'LineString', coordinates: line.coords.map(([e, n]) => crsOfEntry(entry).inverse(e, n).slice(0, 2)) },
+                properties: { hoehe: line.level, zaehllinie: Boolean(line.index) },
+              })),
+        })),
+    /** Darstellung der sichtbaren Ergebnisse (Register "Symbology", settings/activeLayerSettings.js). */
+    styles: () =>
+      !enabled
+        ? []
+        : [...results]
+            .reverse()
+            .filter((entry) => entry.visible)
+            .map(({ id, name, kind, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit }) => ({ id, name, kind, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit })),
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {};
       listeners.add(listener);
@@ -702,6 +750,13 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
         });
       });
       return rows.length ? { title: t('Analysis results'), accent: true, rows, copy: rows.map((row) => row.value).join('\t') } : null;
+    },
+    /** Sichtbare Ergebnisse mit Daten an der Stelle, oberstes zuerst (assetPick.js). */
+    async assetsAt(point) {
+      if (!enabled || !Number.isFinite(point?.east)) return [];
+      const visible = results.filter((entry) => entry.visible).reverse();
+      const cells = await Promise.all(visible.map((entry) => cellAt(entry, point)));
+      return visible.filter((_, i) => Number.isFinite(cells[i]?.value)).map((entry) => `analysis:${entry.id}`);
     },
     /**
      * Data-Info: Zellinformation (Pixel) jedes sichtbaren temporären

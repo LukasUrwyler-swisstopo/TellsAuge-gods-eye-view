@@ -4,6 +4,7 @@ import { computed, h, nextTick, watch } from 'vue';
 import { t } from '../../../i18n/index.js';
 import UiButton from '../../kit/UiButton.vue';
 import { TOOL_GROUPS, useRibbonTools } from '../../ribbonTools.js';
+import { useDisplayStore } from '../../stores/display.js';
 import { useToolPaneStore } from '../../stores/toolPane.js';
 import CoordinateEntryDialog from './CoordinateEntryDialog.vue';
 import DrawControls from './DrawControls.vue';
@@ -26,12 +27,17 @@ import ToolFormPanel from './ToolFormPanel.vue';
 const tools = useRibbonTools();
 const pane = useToolPaneStore();
 const { expanded, focus } = storeToRefs(pane);
+const display = useDisplayStore();
 
 const LABELS = {
+  view: () => t('View'),
   search: () => t('Search', { context: 'tool group' }),
   analysis: () => t('Analysis', { context: 'tool group' }),
   heights: () => t('Raster DSM/DTM functions'),
   pointcloud: () => t('DSM/DTM point cloud functions'),
+  selection: () => t('Selection', { context: 'tool group' }),
+  createFeatures: () => t('Create Features'),
+  edit: () => t('Edit Features'),
   create: () => t('Create', { context: 'tool group' }),
   data: () => t('Data', { context: 'tool group' }),
   share: () => t('Share', { context: 'tool group' }),
@@ -51,6 +57,26 @@ const PANELS = {
     ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'vpc'].map((id) => [
       id,
       { component: { name: `ToolForm-${id}`, render: () => h(ToolFormPanel, { toolId: id, embedded: true }) }, persistent: true },
+    ]),
+  ),
+  // Selection und Edit Features (features/editController.js).
+  ...Object.fromEntries(
+    ['select-location', 'select-attributes', 'start-edit'].map((id) => [
+      id,
+      {
+        component: {
+          name: `FeatureForm-${id}`,
+          render: () =>
+            h(ToolFormPanel, {
+              toolId: id,
+              embedded: true,
+              source: display.features?.panes?.[id] ?? { open: true, fields: [] },
+              onField: (field, value) => display.act('featurePaneField', id, field, value),
+              onAction: (action) => display.act('featurePaneAction', id, action),
+            }),
+        },
+        persistent: true,
+      },
     ]),
   ),
 };
@@ -98,6 +124,7 @@ watch(focus, async (next) => {
               class="pp-toggle-btn"
               :data-tool="tool.id"
               :pressed="tool.pressed"
+              :disabled="tool.disabled || undefined"
               pressed-class="active"
               :title="tool.title"
               @click="tool.run()"
@@ -123,7 +150,7 @@ watch(focus, async (next) => {
           </div>
         </div>
       </div>
-      <div v-if="group.key === 'create'" class="tool-catalog-item" data-tool-item="draw">
+      <div v-if="group.key === 'createFeatures'" class="tool-catalog-item" data-tool-item="draw">
         <DrawControls />
       </div>
       <GeoImport v-if="group.key === 'data'" />

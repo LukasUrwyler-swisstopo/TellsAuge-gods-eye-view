@@ -13,6 +13,7 @@ const POINTER_OWNER_NAMES = Object.freeze({
   coordinates: msg('Info XYZ'),
   measure: msg('Measure'),
   profile: msg('Elevation profile'),
+  'feature-edit': msg('Edit Features'),
 });
 
 /**

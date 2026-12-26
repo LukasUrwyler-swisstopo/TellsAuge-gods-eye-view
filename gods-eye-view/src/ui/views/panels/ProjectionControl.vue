@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 
-// Navigieren ▸ Projektion (map2d/map2dView.js): zusammen mit "Geoid" (Globus)
+// Projektion/Modell (map2d/map2dView.js): zusammen mit "Geoid" (Globus)
 // ein Paar, immer ist einer gewählt. Der Knopf zeigt die 2D-Karte mit der
 // Automatik (LV95, wenn die Schweiz das Fenster grösstenteils füllt, sonst
 // Web Mercator); der Pfeil öffnet die Liste der Projektionen wie in RustGIS,

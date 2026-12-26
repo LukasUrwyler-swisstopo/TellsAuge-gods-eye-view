@@ -63,14 +63,14 @@ function headingText(label) {
 // Gesamte Erde ("World"); der Abschnitt "Hintergrund Modelle" (Basemap) steht
 // zuunterst (LayerRows.vue).
 // A group with `parents` sits inside those groups (outermost first), e.g.
-// Schweiz › swisstopo › Spezialbefliegungen - GLAMOS. Groups of one parent follow
-// each other here, the parent's own layers before its sub-groups.
+// Schweiz › swisstopo › Spezialbefliegungen - swisstopo › Rapid Mapping. Groups
+// of one parent follow each other here, the parent's own layers before its sub-groups.
 const PANEL_GROUPS = [
   // Resultate der Geoverarbeitung und Zeichnungen (nur diese Sitzung); die
   // Gruppe steht erst da, wenn ein Resultat existiert.
   {
     label: msg('Temporary layers'),
-    ids: ['ch-dsm-diff', 'analysis-results', 'drawings'],
+    ids: ['ch-dsm-diff', 'analysis-results', 'feature-layers', 'drawings'],
   },
   // Daten ▸ Import (lokal und online); die Gruppe steht erst mit einem Import.
   {
@@ -82,16 +82,16 @@ const PANEL_GROUPS = [
     parents: [msg('Switzerland')],
     ids: ['ch-meteoswiss-radar'],
   },
-  // Gruppenlayer "Schweiz" › "swisstopo": je Auftrag der Spezialbefliegungen
-  // eine Untergruppe, darunter die Standardbefliegungen.
+  // Gruppenlayer "Schweiz" › "swisstopo": die Spezialbefliegungen mit einer
+  // Untergruppe je Auftrag, darunter die Standardbefliegungen.
   {
-    label: msg('Special flights - Rapid Mapping'),
-    parents: [msg('Switzerland'), msg('swisstopo')],
+    label: msg('Rapid Mapping'),
+    parents: [msg('Switzerland'), msg('swisstopo'), msg('Special flights - swisstopo')],
     ids: ['ch-rm-dsm', 'ch-rm-dsm-raster', 'ch-rm-dsm-diff', 'ch-rm-pointcloud', 'ch-rm-dop', 'ch-rm-qdop'],
   },
   {
-    label: msg('Special flights - GLAMOS'),
-    parents: [msg('Switzerland'), msg('swisstopo')],
+    label: msg('Cryosphere / GLAMOS'),
+    parents: [msg('Switzerland'), msg('swisstopo'), msg('Special flights - swisstopo')],
     ids: ['ch-glamos-dsm', 'ch-glamos-dsm-raster', 'ch-glamos-pointcloud', 'ch-glamos-dop'],
   },
   {
@@ -189,13 +189,28 @@ const PANEL_POSITIONS = new Map(
   PANEL_ORDER.map(({ id }, index) => [id, index]),
 );
 const OTHER_PATH = [msg('Other layers')];
+/** Umbenannte bzw. verschobene Group Layer: gemerkte Reihenfolgen übernehmen. */
+const MOVED_GROUPS = [
+  [
+    'group:Switzerland/swisstopo/Special flights - Rapid Mapping',
+    'group:Switzerland/swisstopo/Special flights - swisstopo/Rapid Mapping',
+  ],
+  [
+    'group:Switzerland/swisstopo/Special flights - GLAMOS',
+    'group:Switzerland/swisstopo/Special flights - swisstopo/Cryosphere / GLAMOS',
+  ],
+];
 
 /**
  * Die Darstellungsreihenfolge der Seite: Vorgabe wie `PANEL_GROUPS`, eigene
  * Verschiebungen im Browser gemerkt. Die Rasterebenen und die 2D-Karte richten
  * sich danach (app/tools.js).
  */
-export const drawOrder = createDrawOrder({ entries: PANEL_ORDER, otherPath: OTHER_PATH });
+export const drawOrder = createDrawOrder({
+  entries: PANEL_ORDER,
+  otherPath: OTHER_PATH,
+  movedGroups: MOVED_GROUPS,
+});
 
 /** Der Group Layer über einem Pfad-Stück (Wurzel für die obersten). */
 const parentOfPath = (path, length) => (length > 0 ? groupKey(path.slice(0, length)) : ROOT_KEY);
@@ -641,7 +656,7 @@ export class LayerPanel {
       .map((row) => this._rowViews.get(row.id))
       .filter(Boolean);
     // Gleiche Namen (z.B. "DOP-8BIT" bei GLAMOS und Rapid Mapping): mit Gruppe,
-    // "DOP · Spezialbefliegungen - GLAMOS".
+    // "DOP · Kryosphäre / GLAMOS".
     const counts = new Map();
     for (const view of views) counts.set(view.name, (counts.get(view.name) || 0) + 1);
     // `group`: übersetzte Gruppe des Contents Pane (für das Register "Kontext").

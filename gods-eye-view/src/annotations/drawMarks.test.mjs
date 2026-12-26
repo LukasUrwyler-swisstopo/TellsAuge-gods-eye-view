@@ -11,7 +11,7 @@ import {
 } from './drawMarks.js';
 
 test('an unnamed shape is called by its kind, and an unnamed line by its length too', () => {
-  assert.equal(drawMarkFallbackName({ type: 'area' }), 'Area');
+  assert.equal(drawMarkFallbackName({ type: 'area' }), 'Polygon');
   assert.equal(drawMarkFallbackName({ type: 'pin' }), 'Pin');
   assert.equal(
     drawMarkFallbackName({ type: 'route', label: '300 m' }),

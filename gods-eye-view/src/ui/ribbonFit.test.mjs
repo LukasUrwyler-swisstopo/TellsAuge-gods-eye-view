@@ -5,12 +5,17 @@ import { RIBBON_FIT_GROUPS, attachRibbonFit, ribbonFitSteps } from './ribbonFit.
 
 // Breiten je Grösse (gross, klein, nur Symbole) und Zahl der Werkzeuge.
 const MODEL = {
-  'data-ribbon': { tools: 2, widths: [186, 110, 50] },
-  'analysis-ribbon': { tools: 4, widths: [291, 200, 120] },
-  'heights-ribbon': { tools: 7, widths: [824, 290, 160] },
-  'pointcloud-ribbon': { tools: 3, widths: [330, 170, 130] },
-  'create-ribbon': { tools: 2, widths: [187, 120, 60] },
-  'share-ribbon': { tools: 1, widths: [114, 105, 45] },
+  'view-ribbon': { tools: 4, widths: [300, 200, 80, 60] },
+  'location-bar': { tools: 4, widths: [300, 200, 80, 60] },
+  'create-features-ribbon': { tools: 2, widths: [180, 130, 60, 40] },
+  'data-ribbon': { tools: 2, widths: [186, 110, 50, 30] },
+  'analysis-ribbon': { tools: 4, widths: [291, 200, 120, 72] },
+  'heights-ribbon': { tools: 7, widths: [824, 290, 160, 96] },
+  'pointcloud-ribbon': { tools: 3, widths: [330, 170, 130, 78] },
+  'selection-ribbon': { tools: 7, widths: [500, 330, 100, 60] },
+  'edit-ribbon': { tools: 12, widths: [860, 420, 140, 84] },
+  'create-ribbon': { tools: 2, widths: [187, 120, 60, 36] },
+  'share-ribbon': { tools: 1, widths: [114, 105, 45, 27] },
 };
 const LEFT = 224;
 const FIXED = 500; // Viewer, Suche
@@ -26,7 +31,7 @@ function fakeDock() {
       classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)), contains: (name) => classes.has(name) },
       style: { setProperty: (key, value) => props.set(key, value), removeProperty: (key) => props.delete(key), get: (key) => props.get(key) },
       querySelectorAll: () => Array.from({ length: MODEL[id].tools }),
-      level: () => (classes.has('ribbon-icons') ? 2 : classes.has('ribbon-compact') ? 1 : 0),
+      level: () => (classes.has('ribbon-tight') ? 3 : classes.has('ribbon-icons') ? 2 : classes.has('ribbon-compact') ? 1 : 0),
     };
   });
   const width = () => FIXED + groups.reduce((sum, group) => sum + MODEL[group.id].widths[group.level()], 0);
@@ -73,53 +78,55 @@ const sizes = (dock) => Object.fromEntries(dock.groups.map((group) => [group.id,
 test('Schrittfolge: von rechts klein, dann von rechts nur Symbole', () => {
   assert.deepEqual(
     ribbonFitSteps(['a', 'b', 'c']).map(({ group, level }) => `${group}${level}`),
-    ['c1', 'b1', 'a1', 'c2', 'b2', 'a2'],
+    ['c1', 'b1', 'a1', 'c2', 'b2', 'a2', 'c3', 'b3', 'a3'],
   );
   // Eine Gruppe mit nur einem Werkzeug wird gleich zum Symbol.
   assert.deepEqual(
     ribbonFitSteps(['a', 'b', 'one'], (group) => (group === 'one' ? 1 : 3)).map(({ group, level }) => `${group}${level}`),
-    ['b1', 'a1', 'one2', 'b2', 'a2'],
+    ['b1', 'a1', 'one2', 'b2', 'a2', 'one3', 'b3', 'a3'],
   );
 });
 
-test('Ribbon passt sich der Fensterbreite an und kehrt zurück', () => {
+test('Ribbon: mehr als drei Werkzeuge immer klein, der Rest passt sich an', () => {
   const dock = fakeDock();
-  // Breit genug: alles gross (Gesamtbreite 224 + 500 + 1932 = 2656).
-  let win = fakeWindow(2700);
+  const many = Object.keys(MODEL).filter((id) => MODEL[id].tools > 3);
+  assert.deepEqual(many, ['view-ribbon', 'location-bar', 'analysis-ribbon', 'heights-ribbon', 'selection-ribbon', 'edit-ribbon']);
+  const expect = (large) => {
+    for (const [id, size] of Object.entries(sizes(dock))) assert.equal(size, many.includes(id) ? 'icons' : large, id);
+  };
+  // Breit genug: Gruppen mit höchstens drei Werkzeugen gross.
+  let win = fakeWindow(4000);
   let detach = attachRibbonFit(dock, { win });
   win.flush();
-  assert.ok(Object.values(sizes(dock)).every((size) => size === 'large'));
-  detach();
+  expect('large');
+  const group = (id) => dock.groups.find((entry) => entry.id === id);
+  // Nur Symbole, zwei je Spalte: 12 Werkzeuge in 6 Spalten.
+  assert.equal(group('edit-ribbon').style.get('--ribbon-cols'), '6');
+  assert.equal(group('edit-ribbon').style.get('--ribbon-rows'), '2');
+  const full = LEFT + dock.scrollWidth;
 
-  // 140 px zu wenig: "Create" und "Punktwolken" werden klein ("Teilen" mit
-  // einem Werkzeug überspringt "klein"), der Rest bleibt gross.
-  win = fakeWindow(2656 - 140 + 8);
-  detach = attachRibbonFit(dock, { win });
-  win.flush();
-  assert.deepEqual(sizes(dock), {
-    'data-ribbon': 'large',
-    'analysis-ribbon': 'large',
-    'heights-ribbon': 'large',
-    'pointcloud-ribbon': 'compact',
-    'create-ribbon': 'compact',
-    'share-ribbon': 'large',
-  });
-  assert.ok(LEFT + dock.scrollWidth <= 2656 - 140);
-  assert.equal(dock.groups[4].style.get('--ribbon-cols'), '1');
-
-  // Fenster breiter: beim nächsten Anpassen wieder gross.
-  win.document.documentElement.clientWidth = 2800;
+  // 60 px zu wenig: "Create" wird klein ("Teilen" mit einem Werkzeug nicht).
+  win.document.documentElement.clientWidth = full - 60 + 8;
   win.listeners.get('resize')();
   win.flush();
-  assert.ok(Object.values(sizes(dock)).every((size) => size === 'large'));
+  assert.equal(sizes(dock)['create-ribbon'], 'compact');
+  assert.equal(sizes(dock)['share-ribbon'], 'large');
+  assert.equal(sizes(dock)['data-ribbon'], 'large');
+  assert.ok(LEFT + dock.scrollWidth <= full - 60);
+
+  // Fenster breiter: wieder wie am Anfang.
+  win.document.documentElement.clientWidth = 4200;
+  win.listeners.get('resize')();
+  win.flush();
+  expect('large');
   detach();
 
-  // Sehr schmal: alle Werkzeuggruppen nur mit Symbolen; "Analyse" hat 2 Spalten.
+  // Sehr schmal: alle nur mit Symbolen und schmalem Titel, drei je Spalte.
   win = fakeWindow(1000);
   detach = attachRibbonFit(dock, { win });
   win.flush();
-  assert.ok(Object.values(sizes(dock)).every((size) => size === 'icons'));
-  assert.equal(dock.groups[1].style.get('--ribbon-cols'), '2');
+  assert.ok(Object.values(sizes(dock)).every((size) => size === 'tight'));
+  assert.equal(group('analysis-ribbon').style.get('--ribbon-cols'), '2');
   // Lösen setzt alles zurück.
   detach();
   assert.ok(Object.values(sizes(dock)).every((size) => size === 'large'));

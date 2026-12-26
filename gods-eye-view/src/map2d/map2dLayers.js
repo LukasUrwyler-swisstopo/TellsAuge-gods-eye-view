@@ -6,7 +6,10 @@ import Point from 'ol/geom/Point.js';
 import Polygon from 'ol/geom/Polygon.js';
 import ImageTileSource from 'ol/source/ImageTile.js';
 import { getTransform, transformExtent } from 'ol/proj.js';
-import { Circle, Fill, Stroke, Style, Text } from 'ol/style.js';
+import { Circle, Fill, Icon, Stroke, Style, Text } from 'ol/style.js';
+import MultiLineString from 'ol/geom/MultiLineString.js';
+import MultiPoint from 'ol/geom/MultiPoint.js';
+import { pointKey, pointSymbol } from '../features/style.js';
 import { DRAW_COLOR_CSS, drawMarkFallbackName, drawMarkGeometry } from '../annotations/drawMarks.js';
 
 /**
@@ -129,6 +132,77 @@ export function drawingFeatures(marks, projection) {
     features.push(feature);
   }
   return features;
+}
+
+const GEOMETRIES = { Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon };
+
+/** Features eines Vektor-Layers des Hubs (features/featureHub.js `drawn()`) in `projection`. */
+export function vectorFeatures(items, projection) {
+  const toMap = getTransform('EPSG:4326', projection);
+  const project = (value) => (typeof value[0] === 'number' ? toMap([value[0], value[1]]) : value.map(project));
+  return items.flatMap(({ feature, style }) => {
+    const Geometry = GEOMETRIES[feature.geometry.type];
+    if (!Geometry) return [];
+    const out = new Feature({ geometry: new Geometry(project(feature.geometry.coordinates)) });
+    out.setId(feature.id);
+    out.set('symbol', style);
+    return [out];
+  });
+}
+
+const rgba = (hex, alpha) => `rgba(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')}, ${alpha})`;
+
+/** Muster einer Füllung (Schraffur, Raster) als Canvas-Muster. */
+function fillOf(symbol) {
+  const color = rgba(symbol.fillColor, symbol.fillOpacity);
+  if (symbol.fillPattern === 'solid') return color;
+  const size = 10;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (!context) return color;
+  context.strokeStyle = color;
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(size / 2, 0);
+  context.lineTo(size / 2, size);
+  if (symbol.fillPattern === 'grid') {
+    context.moveTo(0, size / 2);
+    context.lineTo(size, size / 2);
+  }
+  context.stroke();
+  return context.createPattern(canvas, 'repeat');
+}
+
+const symbols = new Map();
+/** OpenLayers-Stil aus der Symbologie (features/style.js); Beschriftungen malt features/painters.js. */
+export function vectorStyle(feature) {
+  const s = feature.get('symbol');
+  const type = feature.getGeometry()?.getType() || '';
+  const kind = /Point/.test(type) ? 'point' : /Line/.test(type) ? 'line' : 'polygon';
+  const key =
+    kind === 'point'
+      ? pointKey(s)
+      : [kind, s.strokeColor, s.strokeOpacity, s.strokeWidth, s.strokeDash, kind === 'polygon' ? [s.fillPattern, s.fillColor, s.fillOpacity] : ''].join('|');
+  if (symbols.has(key)) return symbols.get(key);
+  if (symbols.size > 500) symbols.clear();
+  let style;
+  if (kind === 'point') {
+    const { canvas } = pointSymbol(s);
+    style = new Style({ image: new Icon({ img: canvas, size: [canvas.width, canvas.height], scale: 0.5, displacement: [0, s.pointShape === 'pin' ? s.pointSize / 2 : 0] }) });
+  } else {
+    const width = s.strokeWidth;
+    style = new Style({
+      stroke:
+        s.strokeDash === 'none'
+          ? undefined
+          : new Stroke({ color: rgba(s.strokeColor, s.strokeOpacity), width, lineDash: s.strokeDash === 'dash' ? [10, 8] : s.strokeDash === 'dot' ? [1, width * 2] : undefined }),
+      fill: kind === 'polygon' && s.fillPattern !== 'none' ? new Fill({ color: fillOf(s) }) : undefined,
+    });
+  }
+  symbols.set(key, style);
+  return style;
 }
 
 const styles = new Map();

@@ -202,6 +202,14 @@ const LAYER_FACTS = {
     ],
     tools: ['measure', 'map-layout'],
   },
+  'feature-layers': {
+    about: msg('Your own vector layers from "Edit Features": new layers and edited copies of calculated lines. Exist only in this session; save them with Export.'),
+    facts: [
+      fact('type', msg('Vector: polygons, lines, points with attributes')),
+      fact('crs', 'WGS 84 (EPSG:4326)', true),
+    ],
+    tools: ['measure', 'map-layout'],
+  },
   'imported-layers': {
     about: msg('Your own data from Import: files from this computer stay on this device, online sources are read from their URL.'),
     facts: [

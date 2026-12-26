@@ -1,4 +1,5 @@
 import * as Cesium from 'cesium';
+import { rememberAssetExtent } from '../ui/zoomToLayer.js';
 import { formatNumber, onLocaleChange, t } from '../i18n/index.js';
 import { SPECIAL_FLIGHT_GROUPS, layerForAsset } from '../layers/swissSpecialFlights/model.js';
 import { inSwissPerimeter, wgs84ToLv95 } from '../data/lv95.js';
@@ -35,8 +36,8 @@ export const RENDER_PAGE = 250;
 const ENV = 'PROD';
 /** Gruppen-Schlüssel im Contents Pane (ui/layerPanel.js, PANEL_GROUPS). */
 const PANEL_GROUP_KEYS = Object.freeze({
-  kry: 'Special flights - GLAMOS',
-  ram: 'Special flights - Rapid Mapping',
+  kry: 'group:Switzerland/swisstopo/Special flights - swisstopo/Cryosphere / GLAMOS',
+  ram: 'group:Switzerland/swisstopo/Special flights - swisstopo/Rapid Mapping',
 });
 
 /** So viele Einzelphotos öffnet "Zoom to Asset" auf einmal, je ein Register. */
@@ -796,8 +797,12 @@ export function initStacMonitor({
       workspace.activate(null);
       if (module) {
         // Die Gruppe im Contents Pane aufklappen, damit die Ebene sichtbar ist.
-        const group = PANEL_GROUP_KEYS[descriptor.group];
-        for (const key of ['group:Switzerland', 'group:Switzerland/swisstopo', `group:Switzerland/swisstopo/${group}`])
+        for (const key of [
+          'group:Switzerland',
+          'group:Switzerland/swisstopo',
+          'group:Switzerland/swisstopo/Special flights - swisstopo',
+          PANEL_GROUP_KEYS[descriptor.group],
+        ])
           openLayerGroup(key);
         try {
           await dataManager.setEnabled(descriptor.id, true, { origin: 'user' });
@@ -823,6 +828,7 @@ export function initStacMonitor({
       const bounds = itemBounds(item);
       if (bounds) {
         const [west, south, east, north] = bounds;
+        rememberAssetExtent([west, south, east, north]);
         const padX = Math.max(0.002, (east - west) * 0.1);
         const padY = Math.max(0.002, (north - south) * 0.1);
         viewer.camera.flyTo({

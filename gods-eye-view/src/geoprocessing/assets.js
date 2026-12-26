@@ -277,7 +277,7 @@ export function lineArea(points) {
 
 /**
  * Beschriftung eines Assets in einer Auswahlliste:
- * "2022-09-12 · Spezialbefliegungen - GLAMOS · SILVRETTA_2nd".
+ * "2022-09-12 · Kryosphäre / GLAMOS · SILVRETTA_2nd".
  * @param {object} asset Aus `assetsInView`.
  * @param {string} [area] Gebiet aus der Asset-Beschreibung, wenn bekannt.
  */

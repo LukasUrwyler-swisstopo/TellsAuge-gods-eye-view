@@ -13,6 +13,7 @@ import BhoteKoshiPanel from './panels/BhoteKoshiPanel.vue';
 import MissionDetail from './panels/MissionDetail.vue';
 import MissionRoster from './panels/MissionRoster.vue';
 import RadioPanel from './panels/RadioPanel.vue';
+import SymbologyPanel from './panels/SymbologyPanel.vue';
 import LayerContextSection from './panels/LayerContextSection.vue';
 import UiButton from '../kit/UiButton.vue';
 import { cockpitEntryFace } from '../cockpitPresentation.js';
@@ -102,6 +103,12 @@ const showRadio = computed(() => !arcgis.value || live.value.radio);
         </component>
         <RadioPanel :hidden="!showRadio" />
         </div>
+    </RailPanel>
+    <!-- Darstellung der eingeschalteten Layer (settings/activeLayerSettings.js). -->
+    <RailPanel id="symbology-panel" start-collapsed :title="t('SYMBOLOGY')" sideways scroll rail-scroller>
+      <div class="cyber-panel-body ui-scroll" data-rail-scroller>
+        <SymbologyPanel />
+      </div>
     </RailPanel>
     <BhoteKoshiPanel />
   </aside>

@@ -9,6 +9,7 @@ import {
   createRasterSampler,
   intersectBbox,
 } from '../geoprocessing/dsmDiff.js';
+import { keyholeRing } from '../features/geometry.js';
 import { DSM_DIFF_LAYER_ID, gridBoundsWgs84 } from '../geoprocessing/dsmDiffLayer.js';
 import { crsSync, transformBox, workCrsFor } from '../data/crsRegistry.js';
 import { gridFromBand } from '../data/cogBands.js';
@@ -340,11 +341,13 @@ export function cropGrid(grid, bbox) {
  * @param {object[]} marks `annotations.list()`
  * @returns {Array<{id: string, name: string, ring: number[][]}>}
  */
-export function drawnAreas(marks, fallbackName = (index) => `${t('Area')} ${index}`, project = (lon, lat) => wgs84ToLv95(lon, lat).slice(0, 2)) {
+export function drawnAreas(marks, fallbackName = (index) => `${t('Polygon')} ${index}`, project = (lon, lat) => wgs84ToLv95(lon, lat).slice(0, 2)) {
   const areas = [];
   for (const mark of Array.isArray(marks) ? marks : []) {
     if (mark?.manual !== true || mark.type !== 'area') continue;
-    const points = Array.isArray(mark.polygons) && mark.polygons.length ? mark.polygons[0]?.[0] : mark.ring;
+    // Löcher und mehrere Teile (Edit Features) als ein Ring mit Schlitzen.
+    const parts = Array.isArray(mark.polygons) ? mark.polygons.filter((rings) => rings?.[0]?.length > 2) : [];
+    const points = parts.length > 1 || parts[0]?.length > 1 ? keyholeRing(parts) : (parts[0]?.[0] ?? mark.ring);
     if (!Array.isArray(points) || points.length < 3) continue;
     const ring = points
       .map((point) => (Array.isArray(point) ? point : [point?.lon, point?.lat]))

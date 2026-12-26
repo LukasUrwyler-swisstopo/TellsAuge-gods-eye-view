@@ -60,7 +60,7 @@ test('erst mit einer von Hand gezeichneten Form im Contents Pane, je Form eine U
   const { sublayers } = layer.getRowControls();
   // Jüngste zuoberst.
   assert.deepEqual(sublayers.map((sub) => sub.id), ['p1', 'l1', 'a1']);
-  assert.deepEqual(sublayers.map((sub) => sub.name), ['Gipfel', 'Weg', 'Area']);
+  assert.deepEqual(sublayers.map((sub) => sub.name), ['Gipfel', 'Weg', 'Polygon']);
   assert.deepEqual(sublayers.map((sub) => sub.visible), [false, true, true]);
   assert.equal(sublayers[2].color, '#ff6b6b');
   assert.equal(sublayers[1].color, '#8be9ff', 'an unknown colour falls back to primary');
@@ -118,5 +118,5 @@ test('die Anwendung hängt das Whiteboard an und schaltet den Layer bei einer ne
   assert.match(tools, /setEnabled\(DRAWINGS_LAYER_ID, true/);
   assert.match(tools, /openLayerGroup\('group:Temporary layers'\)/);
   const panel = readFileSync(new URL('../ui/layerPanel.js', import.meta.url), 'utf8');
-  assert.match(panel, /ids: \['ch-dsm-diff', 'analysis-results', 'drawings'\]/);
+  assert.match(panel, /ids: \['ch-dsm-diff', 'analysis-results', 'feature-layers', 'drawings'\]/);
 });

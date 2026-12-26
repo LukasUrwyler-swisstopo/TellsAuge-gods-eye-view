@@ -59,6 +59,16 @@ function geometryXml(geometry) {
   }
 }
 
+/** Id des Stils einer Farbe (Palette der Zeichnungen oder #rrggbb). */
+const styleId = (color) => `draw-${escapeXml(String(color).replace('#', ''))}`;
+const cssOf = (color) => DRAW_COLOR_CSS[color] || (/^#[0-9a-f]{6}$/i.test(color) ? color : DRAW_COLOR_CSS.primary);
+/** Attribute, ohne die beiden eigenen Felder. */
+const extendedData = (properties) =>
+  Object.entries(properties || {})
+    .filter(([key, value]) => key !== 'id' && key !== 'typ' && value !== null && value !== undefined)
+    .map(([key, value]) => `<Data name="${escapeXml(key)}"><value>${escapeXml(String(value))}</value></Data>`)
+    .join('');
+
 /**
  * KML-Dokument für die Formen.
  * @param {object[]} features Aus `drawnFeatures`.
@@ -68,9 +78,9 @@ function geometryXml(geometry) {
 export function toKml(features, { name = 'Zeichnung', created = '' } = {}) {
   const styles = [...new Set(features.map((feature) => feature.color))]
     .map((color) => {
-      const css = DRAW_COLOR_CSS[color] || DRAW_COLOR_CSS.primary;
+      const css = cssOf(color);
       return (
-        `<Style id="draw-${escapeXml(color)}">` +
+        `<Style id="${styleId(color)}">` +
         `<LineStyle><color>${kmlColor(css, 'ff')}</color><width>2</width></LineStyle>` +
         `<PolyStyle><color>${kmlColor(css, '66')}</color></PolyStyle>` +
         `<IconStyle><color>${kmlColor(css, 'ff')}</color></IconStyle>` +
@@ -83,10 +93,11 @@ export function toKml(features, { name = 'Zeichnung', created = '' } = {}) {
       (feature, index) =>
         '<Placemark>' +
         `<name>${escapeXml(feature.name)}</name>` +
-        `<styleUrl>#draw-${escapeXml(feature.color)}</styleUrl>` +
+        `<styleUrl>#${styleId(feature.color)}</styleUrl>` +
         '<ExtendedData>' +
         `<Data name="id"><value>${index + 1}</value></Data>` +
         `<Data name="typ"><value>${escapeXml(feature.kind)}</value></Data>` +
+        extendedData(feature.properties) +
         '</ExtendedData>' +
         geometryXml(feature.geometry) +
         '</Placemark>',

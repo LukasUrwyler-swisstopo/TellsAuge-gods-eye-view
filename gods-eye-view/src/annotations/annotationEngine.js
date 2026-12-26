@@ -12,7 +12,7 @@ import {
   resolveAnnotationTarget,
   sampleGroundHeight,
 } from './annotationResolver.js';
-import { ringCentroid } from './drawMode.js';
+import { pathLengthM, ringCentroid } from './drawMode.js';
 import {
   createWorkTrace,
   phaseTiming,
@@ -1629,7 +1629,21 @@ export function createAnnotationEngine({
           ? composeRouteLabel(anno.name, anno.distanceM, null, 'manual', false)
           : anno.name;
     }
-    if (color !== undefined && COLORS.has(color)) anno.color = color;
+    if (color !== undefined && COLORS.has(color)) {
+      anno.color = color;
+      // The chosen swatch wins over colours set in the Symbology register.
+      if (anno.symbol) {
+        const { fillColor, strokeColor, pointColor, ...rest } = anno.symbol;
+        void [fillColor, strokeColor, pointColor];
+        anno.symbol = Object.keys(rest).length ? rest : null;
+      }
+    }
+    return redraw(anno);
+  }
+
+  /** Take a mark's drawing off and add it again after a change. */
+  function redraw(anno) {
+    const { id } = anno;
     renderer.remove(anno);
     try {
       renderer.add(anno);
@@ -1645,6 +1659,64 @@ export function createAnnotationEngine({
     ensureTicking();
     notifyChange();
     return true;
+  }
+
+  /**
+   * Place or replace a hand-drawn mark from a GeoJSON geometry (Point,
+   * LineString, Polygon, MultiPolygon) without the resolver: features/ edits
+   * the drawings through this. An existing mark keeps its place on the board.
+   * @returns {string|null} The mark's id, or null for a geometry it cannot hold.
+   */
+  function putManual({ id, geometry, name, properties, style, color, hidden } = {}) {
+    if (destroyed) return null;
+    const points = (list) => list.map(([lon, lat]) => [lon, lat]);
+    const shape = {};
+    if (geometry?.type === 'Point') {
+      const [lon, lat] = geometry.coordinates;
+      Object.assign(shape, { type: 'pin', anchor: { lon, lat, height: 0 }, ring: null, polygons: null, to: null });
+    } else if (geometry?.type === 'LineString') {
+      const path = geometry.coordinates.map(([lon, lat]) => ({ lon, lat, height: 0 }));
+      Object.assign(shape, { type: 'route', path, anchor: path[0], ring: null, to: null, mode: 'manual', distanceM: pathLengthM(path) });
+    } else if (geometry?.type === 'Polygon' || geometry?.type === 'MultiPolygon') {
+      const polygons = (geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates).map((rings) => rings.map(points));
+      const centre = ringCentroid(polygons[0][0].map(([lon, lat]) => ({ lon, lat })));
+      Object.assign(shape, { type: 'area', ring: polygons[0][0], polygons, anchor: { lon: centre.lon, lat: centre.lat, height: 0 }, to: null });
+    } else return null;
+    const now = performance.now();
+    let anno = annotations.get(id);
+    if (anno && !anno.manual) return null;
+    const fresh = !anno;
+    if (fresh) {
+      anno = {
+        id: id || `anno-${++_seq}`,
+        color: COLORS.has(color) ? color : 'primary',
+        createdAt: now,
+        ttlMs: null,
+        alpha: 1,
+        bornAt: now - 260,
+        expiring: false,
+        manual: true,
+        origin: 'drawn',
+      };
+    }
+    Object.assign(anno, shape, {
+      name: cleanLabel(name) || null,
+      hidden: Boolean(hidden),
+      symbol: style || null,
+      properties: properties || null,
+    });
+    anno.label = shape.type === 'route' ? composeRouteLabel(anno.name, anno.distanceM, null, 'manual', false) : anno.name;
+    if (!fresh) {
+      redraw(anno);
+      return anno.id;
+    }
+    annotations.set(anno.id, anno);
+    renderer.add(anno);
+    renderer.sync(annotations);
+    syncAnnotationHold();
+    ensureTicking();
+    notifyChange();
+    return anno.id;
   }
 
   /** Fly the camera to one mark; a line is framed whole, not by its start. */
@@ -1807,6 +1879,7 @@ export function createAnnotationEngine({
     remove,
     setHidden,
     restyle,
+    putManual,
     frame,
     /** Subscribe to board changes; returns an unsubscribe fn. */
     onChange(listener) {

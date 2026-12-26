@@ -236,7 +236,7 @@
       }
     }
 
-    /* ── Ribbon-Gruppe "Navigieren": Globus-Aktionen ── */
+    /* ── Ribbon-Gruppe "Projektion/Modell" (früher "Navigieren"): Globus-Aktionen ── */
     #top-center-actions {
       top: calc(var(--agp-title-h) + 8px);
       left: 18px;
@@ -248,7 +248,7 @@
       z-index: 121;
 
       &::after {
-        content: 'Navigate';
+        content: 'Projection/model';
         position: absolute;
         inset: auto 0 0 0;
         text-align: center;
@@ -317,7 +317,7 @@
     #command-dock {
       top: calc(var(--agp-title-h) + 6px) !important;
       bottom: auto !important;
-      /* Rechts von "Navigieren" (Neigen, Nord, Geoid, Projektion mit Pfeil). */
+      /* Rechts von "Projektion/Modell" (Neigen, Nord, Geoid, Projektion mit Pfeil). */
       left: 224px !important;
       right: auto !important;
       transform: none !important;
@@ -401,8 +401,9 @@
         content: 'Assistant' !important;
       }
 
-      /* Reihenfolge: Viewer, Daten (Add Data, Exportieren), Suche, Analyse,
-         Raster-DSM/DTM, DSM/DTM-PointCloud, Create, Teilen. Die Gruppe "Assistent" (Ein/aus, Chat) ist
+      /* Reihenfolge: Ansicht, Viewer, Daten (Add Data, Exportieren), Suche,
+         Selection, Create Features, Edit Features, Analyse, Raster-DSM/DTM,
+         DSM/DTM-PointCloud, Create, Teilen. Die Gruppe "Assistent" (Ein/aus, Chat) ist
          ausgeblendet und macht Platz für die Werkzeuggruppen. */
       > #data-ribbon {
         order: -1;
@@ -412,6 +413,12 @@
       }
       > #pointcloud-ribbon {
         order: 3;
+      }
+      > #view-ribbon {
+        order: -2;
+      }
+      > #analysis-ribbon {
+        order: 1;
       }
       > #create-ribbon {
         order: 5;
@@ -426,7 +433,7 @@
       /* Gruppen mit Werkzeugen aus Symbol und Name (AnalysisRibbon.vue,
          GeoprocessingRibbon.vue, RasterRibbon.vue, PointCloudRibbon.vue,
          CreateRibbon.vue, DataRibbon.vue, ShareRibbon.vue). */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #create-ribbon, #data-ribbon, #share-ribbon) {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #create-ribbon, #data-ribbon, #share-ribbon) {
         position: relative;
         flex: 0 0 auto;
         display: flex;
@@ -448,13 +455,25 @@
       > #pointcloud-ribbon::after {
         content: 'DSM/DTM point cloud functions';
       }
+      > #selection-ribbon::after {
+        content: 'Selection';
+      }
+      > #edit-ribbon::after {
+        content: 'Edit Features';
+      }
+      > #create-features-ribbon::after {
+        content: 'Create Features';
+      }
+      > #view-ribbon::after {
+        content: 'View';
+      }
       > #create-ribbon::after {
         content: 'Create';
       }
       > #data-ribbon::after {
         content: 'Data';
       }
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #create-ribbon, #data-ribbon, #share-ribbon)::after {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #create-ribbon, #data-ribbon, #share-ribbon)::after {
         position: absolute;
         inset: auto 0 0 0;
         text-align: center;
@@ -523,6 +542,12 @@
       .analysis-tool.active .material-symbols-outlined {
         color: #fff;
       }
+      .analysis-tool:disabled {
+        opacity: 0.4;
+        cursor: default;
+        background: transparent;
+        border-color: transparent;
+      }
       .analysis-tool:focus-visible {
         outline: 1px solid var(--agp-blue);
         outline-offset: -2px;
@@ -531,18 +556,18 @@
       /* Adaptives Ribbon (ribbonFit.js): zu schmales Fenster → kleine
          Schaltflächen, drei je Spalte, Symbol links vom Namen (wie ArcGIS Pro).
          Die Gruppenbeschriftung steht dann im Raster und gibt die Mindestbreite. */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #create-ribbon, #data-ribbon, #share-ribbon).ribbon-compact {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #create-ribbon, #data-ribbon, #share-ribbon).ribbon-compact {
         display: grid;
         grid-auto-flow: column;
         grid-template-columns: repeat(var(--ribbon-cols, 1), max-content);
-        grid-template-rows: repeat(3, minmax(0, 1fr)) 16px;
+        grid-template-rows: repeat(var(--ribbon-rows, 3), minmax(0, 1fr)) 16px;
         justify-content: center;
         gap: 1px 2px;
         padding: 2px 8px 0;
       }
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #create-ribbon, #data-ribbon, #share-ribbon).ribbon-compact::after {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #create-ribbon, #data-ribbon, #share-ribbon).ribbon-compact::after {
         position: static;
-        grid-row: 4;
+        grid-row: calc(var(--ribbon-rows, 3) + 1);
         grid-column: 1 / -1;
         white-space: nowrap;
       }
@@ -573,7 +598,7 @@
       }
       /* Noch schmaler: nur die Symbole; der Name bleibt für Screenreader und
          steht im Tooltip (title). */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #create-ribbon, #data-ribbon, #share-ribbon).ribbon-icons {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #create-ribbon, #data-ribbon, #share-ribbon).ribbon-icons {
         padding-inline: 4px;
       }
       .ribbon-icons > .analysis-tool {
@@ -586,6 +611,72 @@
         height: 1px;
         overflow: hidden;
         clip-path: inset(50%);
+      }
+
+      /* Zwei Zeilen: grössere Symbole. */
+      .ribbon-icons:not(.ribbon-tight) .analysis-tool .material-symbols-outlined {
+        font-size: 20px;
+        line-height: 20px;
+        height: auto;
+      }
+      /* "Suche": dieselbe kleine Form in ihrer eigenen Leiste. */
+      > #location-bar.ribbon-icons {
+        padding-inline: 8px !important;
+        .location-toolbar {
+          display: grid !important;
+          grid-auto-flow: column;
+          grid-template-rows: repeat(var(--ribbon-rows, 2), minmax(0, 1fr));
+          gap: 1px 2px;
+          justify-content: center;
+          min-width: 0 !important;
+          max-width: max-content;
+        }
+        .location-inner {
+          min-width: 0 !important;
+        }
+        .location-toolbar > :is(.analysis-tool, .dock-tray-toggle) {
+          min-width: 0;
+          height: 100% !important;
+          padding: 0 5px !important;
+          flex-direction: row;
+          justify-content: center;
+        }
+        .analysis-tool .material-symbols-outlined:not(.ribbon-icon-framed) {
+          font-size: 20px;
+          line-height: 20px;
+          height: auto;
+        }
+        .analysis-tool .ribbon-icon-framed {
+          width: 17px;
+          height: 17px;
+          margin: 0;
+          font-size: 12px;
+          line-height: 1;
+        }
+        .location-toolbar-label {
+          width: 20px;
+          height: 20px;
+          padding: 0 !important;
+        }
+        .dock-label-icon.dock-label-icon-location {
+          left: 0;
+          width: 20px !important;
+          height: 20px !important;
+        }
+        :is(.analysis-tool-label, .location-toolbar-ribbon-name) {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+      }
+      /* Zuletzt: der Titel gibt die Breite der Gruppe nicht mehr vor. */
+      > .ribbon-tight::after {
+        width: 0;
+        min-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
       :is(.location-inner, .panel-inner, .location-toolbar) {
@@ -2512,7 +2603,7 @@
   :root[data-ui-theme='arcgis']:lang(de)
     body:not(.cockpit-mode, .mobile-shell, .ui-clean-view, .recording-mode) {
     #top-center-actions::after {
-      content: 'Navigieren';
+      content: 'Projektion/Modell';
     }
     #command-dock > #location-bar::after {
       content: 'Suche' !important;
@@ -2522,6 +2613,9 @@
     }
     #command-dock > #analysis-ribbon::after {
       content: 'Analyse';
+    }
+    #command-dock > #view-ribbon::after {
+      content: 'Ansicht';
     }
     #command-dock > #share-ribbon::after {
       content: 'Teilen';

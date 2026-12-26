@@ -1,4 +1,5 @@
 import { formatNumber, t } from '../i18n/index.js';
+import { diffLegendStrip } from './diffRaster.js';
 import { rampRgb } from '../data/colorRamps.js';
 import { createPdfDocument } from '../export/pdfWriter.js';
 import { drawMapFurniture, mapExtent, niceScaleLength, overviewCaption, overviewLayer, wmsMapUrl } from '../geoprocessing/profilePdf.js';
@@ -10,6 +11,8 @@ import { drawMapFurniture, mapExtent, niceScaleLength, overviewCaption, overview
  * die Legende der DSM-DIFF), mit Mittel und Median. Darunter ein
  * Kartenausschnitt (Landeskarte 1:25 000, WMS swisstopo) mit der Fläche,
  * etwas herausgezoomt, damit die Lage erkennbar ist; Koordinaten in LV95.
+ * Mit `info.diff` liegt das DSM-DIFF farbig über der (dann grauen) Karte,
+ * die näher an die Fläche geht.
  * @module gisTools/zonalReport
  */
 
@@ -21,7 +24,8 @@ const volume = (m3) => (Math.abs(m3) >= 1e6 ? `${formatNumber(m3 / 1e6, { maximu
 /**
  * Den Bericht aus den Kennzahlen bilden.
  * @param {object} stats aus zonal.js (`createZonalAccumulator().result`)
- * @param {{areaName: string, rasterLabel: string, difference: boolean, crsText: string, res: number, referenceGiven: boolean}} info
+ * @param {{areaName: string, rasterLabel: string, difference: boolean, crsText: string, res: number, referenceGiven: boolean,
+ *   polygon?: number[][]|null, diff?: {src: string, bbox: number[]}|null}} info `diff`: Bild des DSM-DIFF (diffRaster.js)
  */
 export function buildZonalReport(stats, info) {
   const share = stats.polygonArea > 0 ? Math.min(100, (100 * stats.area) / stats.polygonArea) : 0;
@@ -71,6 +75,7 @@ export function buildZonalReport(stats, info) {
       { label: t('Volume above the reference'), value: volume(stats.volume), strong: true },
     );
   }
+  const diff = info.diff && validPolygon(info.polygon) ? { ...info.diff, legend: diffLegendStrip() } : null;
   return {
     title: `${t('Zonal statistics')} · ${info.areaName}`,
     meta: `${info.rasterLabel} · ${formatNumber(info.res, { maximumFractionDigits: 3 })} m · ${info.crsText} · ${new Date().toLocaleString('de-CH')}`,
@@ -83,7 +88,8 @@ export function buildZonalReport(stats, info) {
     cells: stats.count,
     // Fläche in LV95 (nur in der Schweiz: dort gibt es die Landeskarte).
     polygon: validPolygon(info.polygon) ? info.polygon.map(([east, north]) => [east, north]) : null,
-    map: validPolygon(info.polygon) ? zonalMap(info.polygon) : null,
+    map: validPolygon(info.polygon) ? zonalMap(info.polygon, { diff }) : null,
+    diff,
   };
 }
 
@@ -94,10 +100,11 @@ const metresLabel = (value) => (value >= 1000 ? `${formatNumber(value / 1000)} k
 /**
  * Kartenausschnitt um die Fläche in LV95: 45 % Rand je Seite (die Fläche
  * füllt gut die Hälfte, die Umgebung zeigt die Lage), mindestens 800 m.
+ * Mit DSM-DIFF (`close`) nur 12 % und mindestens 200 m: die Fläche füllt die Karte.
  * @returns {number[]} [Emin, Nmin, Emax, Nmax]
  */
-export function zonalMapExtent(polygon, aspect) {
-  return mapExtent(polygon.map(([east, north]) => ({ east, north })), aspect, { pad: 0.45, minSize: 800 });
+export function zonalMapExtent(polygon, aspect, { close = false } = {}) {
+  return mapExtent(polygon.map(([east, north]) => ({ east, north })), aspect, close ? { pad: 0.12, minSize: 200 } : { pad: 0.45, minSize: 800 });
 }
 
 /** Schwerpunkt der Fläche (Gauss), bei entarteter Fläche das Mittel der Punkte. */
@@ -129,8 +136,8 @@ export function lv95Ticks(min, max, step) {
  * Karte im Pop-up: WMS-Bild der Landeskarte (`scale`-fache Pixeldichte)
  * und die Fläche, Marken, Massstab in Anzeigepixeln für ein SVG darüber.
  */
-export function zonalMap(polygon, { width = 540, height = 300, scale = 2 } = {}) {
-  const bbox = zonalMapExtent(polygon, width / height);
+export function zonalMap(polygon, { width = 760, height = 600, scale = 2, diff = null } = {}) {
+  const bbox = zonalMapExtent(polygon, width / height, { close: Boolean(diff) });
   const layer = overviewLayer(bbox, width * scale);
   const [e0, n0, e1, n1] = bbox;
   const x = (east) => ((east - e0) / (e1 - e0)) * width;
@@ -142,6 +149,8 @@ export function zonalMap(polygon, { width = 540, height = 300, scale = 2 } = {})
   return {
     src: wmsMapUrl(bbox, width * scale, height * scale, layer),
     caption: overviewCaption(layer),
+    // DSM-DIFF: Lage des Bilds in Anzeigepixeln.
+    diff: diff ? { src: diff.src, x: x(diff.bbox[0]), y: y(diff.bbox[3]), width: x(diff.bbox[2]) - x(diff.bbox[0]), height: y(diff.bbox[1]) - y(diff.bbox[3]) } : null,
     width,
     height,
     points: polygon.map(([east, north]) => `${x(east).toFixed(1)},${y(north).toFixed(1)}`).join(' '),
@@ -153,8 +162,8 @@ export function zonalMap(polygon, { width = 540, height = 300, scale = 2 } = {})
 }
 
 /** Kartenbild mit der Fläche als JPEG (Browser), für das PDF. */
-export async function renderZonalMap(polygon, { widthPx, heightPx, unit, fetchImpl = (...a) => globalThis.fetch(...a) }) {
-  const bbox = zonalMapExtent(polygon, widthPx / heightPx);
+export async function renderZonalMap(polygon, { widthPx, heightPx, unit, diff = null, fetchImpl = (...a) => globalThis.fetch(...a) }) {
+  const bbox = zonalMapExtent(polygon, widthPx / heightPx, { close: Boolean(diff) });
   const layer = overviewLayer(bbox, widthPx);
   const response = await fetchImpl(wmsMapUrl(bbox, widthPx, heightPx, layer), { mode: 'cors' });
   if (!response.ok) throw new Error(`WMS ${response.status}`);
@@ -163,9 +172,21 @@ export async function renderZonalMap(polygon, { widthPx, heightPx, unit, fetchIm
   canvas.width = Math.round(widthPx);
   canvas.height = Math.round(heightPx);
   const ctx = canvas.getContext('2d');
+  // Unter dem DSM-DIFF die Karte in Grau, damit nur die Differenz farbig ist.
+  if (diff) ctx.filter = 'grayscale(1)';
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  ctx.filter = 'none';
   bitmap.close?.();
   const [e0, n0, e1, n1] = bbox;
+  if (diff) {
+    const image = new Image();
+    image.src = diff.src;
+    await image.decode();
+    const [de0, dn0, de1, dn1] = diff.bbox;
+    const sx = canvas.width / (e1 - e0);
+    const sy = canvas.height / (n1 - n0);
+    ctx.drawImage(image, (de0 - e0) * sx, (n1 - dn1) * sy, (de1 - de0) * sx, (dn1 - dn0) * sy);
+  }
   ctx.beginPath();
   polygon.forEach(([east, north], i) => {
     const px = ((east - e0) / (e1 - e0)) * canvas.width;
@@ -174,8 +195,10 @@ export async function renderZonalMap(polygon, { widthPx, heightPx, unit, fetchIm
     else ctx.moveTo(px, py);
   });
   ctx.closePath();
-  ctx.fillStyle = 'rgba(255, 138, 30, 0.22)';
-  ctx.fill();
+  if (!diff) {
+    ctx.fillStyle = 'rgba(255, 138, 30, 0.22)';
+    ctx.fill();
+  }
   ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
   ctx.lineWidth = 4.5 * unit;
@@ -194,6 +217,9 @@ function barColor(report, value) {
   const { min, max } = report.histogram;
   return rampRgb('height', (value - min) / (max - min || 1)).map(Math.round);
 }
+
+/** Beschriftung von Mittel und Median im Histogramm, wie in den Kennzahlen auf cm. */
+const markerText = (label, value) => `${label} ${m(value)}`;
 
 /** Das Histogramm als SVG (Pop-up). */
 export function zonalHistogramSvg(report, { width = 560, height = 200 } = {}) {
@@ -225,7 +251,7 @@ export function zonalHistogramSvg(report, { width = 560, height = 200 } = {}) {
     })
     .join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${esc(t('Histogram of the values in the area'))}">
-<line x1="${pad.l}" x2="${pad.l + w}" y1="${pad.t + h}" y2="${pad.t + h}" stroke="#5d6673"/>${bars}${zero}${marker(report.mean, `${t('Mean')} ${formatNumber(report.mean, { maximumFractionDigits: 1 })}`, 12)}${marker(report.median, `${t('Median')} ${formatNumber(report.median, { maximumFractionDigits: 1 })}`, 26)}${ticks}
+<line x1="${pad.l}" x2="${pad.l + w}" y1="${pad.t + h}" y2="${pad.t + h}" stroke="#5d6673"/>${bars}${zero}${marker(report.mean, markerText(t('Mean'), report.mean), 12)}${marker(report.median, markerText(t('Median'), report.median), 26)}${ticks}
 <text x="10" y="${pad.t + h / 2}" fill="#aeb6c2" font-size="10" transform="rotate(-90 10 ${pad.t + h / 2})" text-anchor="middle">${esc(t('Share of the area'))}</text>
 <text x="${pad.l + w}" y="${height - 10}" fill="#aeb6c2" font-size="10" text-anchor="end" dx="0" dy="0"></text></svg>`;
 }
@@ -281,8 +307,8 @@ export async function zonalReportPdf(report, { renderMap = renderZonalMap, fetch
   page.line(M, y + hh, M + W, y + hh, { color: dim });
   const xAt = (v) => M + ((v - min) / (max - min || 1)) * W;
   for (const [value, label] of [
-    [report.mean, `${t('Mean')} ${formatNumber(report.mean, { maximumFractionDigits: 1 })}`],
-    [report.median, `${t('Median')} ${formatNumber(report.median, { maximumFractionDigits: 1 })}`],
+    [report.mean, markerText(t('Mean'), report.mean)],
+    [report.median, markerText(t('Median'), report.median)],
   ])
     if (value >= min && value <= max) {
       page.line(xAt(value), y, xAt(value), y + hh, { color: ink, width: 0.8 });
@@ -308,16 +334,18 @@ async function addMapToPdf(pdf, firstPage, report, { top, M, W, ink, dim, render
   const left = M + labelW;
   const mw = W - labelW;
   const footer = page.height - M - 14;
-  let mh = Math.min(mw / 1.6, footer - top - 16 - 30);
-  if (mh < 150) {
+  const legendH = report.diff ? 30 : 0;
+  let mh = Math.min(mw / 1.6, footer - top - 16 - 30 - legendH);
+  // Mit DSM-DIFF immer eine eigene Seite: dort ist die Karte gross.
+  if (mh < 150 || report.diff) {
     page = pdf.addPage({ width: firstPage.width, height: firstPage.height });
     top = M + 10;
-    mh = Math.min(mw / 1.3, page.height - M - 14 - top - 16 - 30);
+    mh = Math.min(mw / (report.diff ? 0.8 : 1.3), page.height - M - 14 - top - 16 - 30 - legendH);
   }
-  page.text(t('Location of the area'), M, top, { size: 11, bold: true, color: ink });
+  page.text(report.diff ? t('DSM-DIFF in the area') : t('Location of the area'), M, top, { size: 11, bold: true, color: ink });
   const mapTop = top + 10;
   try {
-    const map = await renderMap(report.polygon, { widthPx: mw * MAP_PX_PER_PT, heightPx: mh * MAP_PX_PER_PT, unit: MAP_UNIT, fetchImpl });
+    const map = await renderMap(report.polygon, { widthPx: mw * MAP_PX_PER_PT, heightPx: mh * MAP_PX_PER_PT, unit: MAP_UNIT, diff: report.diff, fetchImpl });
     const image = pdf.addImage({ bytes: map.bytes, width: map.width, height: map.height, filter: 'DCTDecode' });
     page.image(image, left, mapTop, mw, mh);
     page.rect(left, mapTop, mw, mh, { stroke: dim, width: 0.6 });
@@ -337,6 +365,17 @@ async function addMapToPdf(pdf, firstPage, report, { top, M, W, ink, dim, render
     }
     const [ce, cn] = polygonCentre(report.polygon);
     page.text(`${overviewCaption(map.layer)} · ${t('Centre of the area')} E ${lv95(ce)} / N ${lv95(cn)} · CH1903+ / LV95 (EPSG:2056)`, left, mapTop + mh + 23, { size: 7.5, color: dim });
+    if (report.diff) {
+      const { cells, breaks } = report.diff.legend;
+      const ly = mapTop + mh + 33;
+      const cw = mw / cells.length;
+      cells.forEach((cell, i) => {
+        const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(cell.color);
+        page.rect(left + i * cw, ly, cw, 8, { fill: rgb ? rgb.slice(1).map(Number) : [255, 255, 255], stroke: [150, 156, 166], width: 0.4 });
+      });
+      breaks.forEach((label, i) => page.text(label, left + (i + 1) * cw, ly + 16, { size: 6.5, color: dim, align: 'center' }));
+      page.text(t('Height change in m (red = lower, green = higher, below ±1 m not coloured)'), left, ly + 27, { size: 7.5, color: dim });
+    }
   } catch (error) {
     console.warn('[Zonal] map for the PDF failed:', error);
     page.text(t('The map could not be loaded ({error}).', { error: error?.message || error }), left, mapTop + 12, { size: 9, color: dim });

@@ -16,6 +16,11 @@ import { areaText, drawnAreas, forEachBlock, loadSourceGrid, nativeResOf, pickRe
 const MAX_CONTOUR_VERTICES = 4_000_000;
 import { crsSync } from '../data/crsRegistry.js';
 import { buildZonalReport, zonalHistogramSvg, zonalReportPdf } from './zonalReport.js';
+import { createDiffCollector, diffImage, gridExtent } from './diffRaster.js';
+import { MAX_DIFF_PIXELS } from '../geoprocessing/dsmDiff.js';
+
+/** DSM-DIFF in der Karte des Berichts: höchstens so viele Bildpunkte je Seite. */
+const MAX_MAP_SIDE = 1600;
 
 /** Bezugssystem eines Ergebnisses für die Kennzahlen. */
 export const crsText = (epsg) => (epsg === 2056 || !epsg ? 'LV95 (EPSG:2056) · LN02' : `EPSG:${epsg} · ${crsSync(epsg)?.name ?? ''}`);
@@ -88,6 +93,7 @@ export function createContoursTool(ctx) {
         {
           id: 'source',
           type: 'select',
+          pick: true,
           label: t('Height raster'),
           value: state.sourceId,
           options: state.sources.map((entry) => ({ value: entry.id, label: entry.label })),
@@ -96,7 +102,7 @@ export function createContoursTool(ctx) {
         {
           id: 'area',
           type: 'select',
-          label: t('Area'),
+          label: t('Polygon / map view'),
           value: state.areaId,
           options: [{ value: 'view', label: t('Map view') }, ...areas.map((area) => ({ value: area.id, label: `${t('Drawn area')}: ${area.name}` }))],
         },
@@ -244,6 +250,7 @@ export function createContoursTool(ctx) {
 
   return {
     id: 'contours',
+    refresh: () => (state ? refreshSources() : undefined),
     open() {
       state ||= { sources: [], sourceId: null, areaId: 'view', interval: 'auto', resolution: 'auto', name: '', progress: null, message: null, rows: null, loading: false };
       present();
@@ -278,6 +285,14 @@ export function createContoursTool(ctx) {
   };
 }
 
+/** Herkunft eines Rasters für den Layer "DSM-DIFF" (Data-Info, GeoTIFF-Metadaten). */
+function diffRecord(source) {
+  if (source.asset) return { ...source.asset, srs: '' };
+  // GeoTIFF-Metadaten sind ASCII; signierte Adressen der Importe bleiben draussen.
+  const ascii = source.label.normalize('NFKD').replace(/[^\x20-\x7e]+/g, '').replace(/ {2,}/g, ' ').trim();
+  return { flightId: ascii, date: ascii, groupLabel: source.label, href: '', area: '', srs: '' };
+}
+
 // ── Zonenstatistik ──────────────────────────────────────────────────────────
 export function createZonalTool(ctx) {
   let state = null;
@@ -300,6 +315,9 @@ export function createZonalTool(ctx) {
       return !lv95 || (box[0] < lv95[2] && box[2] > lv95[0] && box[1] < lv95[3] && box[3] > lv95[1]);
     });
     const source = state.sources.find((entry) => entry.id === state.sourceId);
+    // DSM-DIFF für Karte und Layer: nur in LV95 (Landeskarte, Layer DSM-DIFF).
+    const comparing = Boolean(source && !source.difference && state.referenceMode === 'layer');
+    const swiss = state.areaId ? toolArea(ctx, state.areaId)?.work?.epsg === 2056 : true;
     const references = state.sources.filter((entry) => entry.id !== state.sourceId && !entry.difference);
     if (state.referenceMode === 'layer' && !references.some((entry) => entry.id === state.referenceId)) state.referenceId = references[0]?.id ?? null;
     ctx.publish('zonal-stats', {
@@ -312,11 +330,13 @@ export function createZonalTool(ctx) {
           label: t('Drawn area'),
           value: state.areaId,
           options: areas.map((area) => ({ value: area.id, label: area.name })),
+          action: { id: 'draw', label: t('Draw area'), icon: 'draw' },
           hint: !areas.length ? t('No area yet: draw one with "Draw area".') : view && !inView.length ? t('No drawn area in the map view: draw one with "Draw area".') : '',
         },
         {
           id: 'source',
           type: 'select',
+          pick: true,
           label: t('Input layer'),
           value: state.sourceId,
           options: state.sources.map((entry) => ({ value: entry.id, label: entry.label })),
@@ -335,21 +355,25 @@ export function createZonalTool(ctx) {
                 ],
               },
               state.referenceMode === 'layer'
-                ? { id: 'referenceId', type: 'select', label: t('Reference layer'), value: state.referenceId, options: references.map((entry) => ({ value: entry.id, label: entry.label })), hint: references.length ? t('Result: input − reference (positive = higher than the reference).') : t('No second raster in the map view.') }
+                ? { id: 'referenceId', type: 'select', pick: true, label: t('Reference layer'), value: state.referenceId, options: references.map((entry) => ({ value: entry.id, label: entry.label })), hint: references.length ? t('Result: input − reference (positive = higher than the reference).') : t('No second raster in the map view.') }
                 : { id: 'reference', type: 'text', label: t('Reference height for the volume (m LN02; empty = lowest value)'), value: state.reference, placeholder: t('lowest value') },
             ]
+          : []),
+        ...(swiss && (comparing || source?.difference) ? [{ id: 'diffMap', type: 'check', label: t('Show the DSM-DIFF in the map of the report'), value: state.diffMap }] : []),
+        // Ein DSM-DIFF als Input ist schon ein Layer.
+        ...(swiss && comparing && state.diffMap
+          ? [{ id: 'diffLayer', type: 'check', label: t('Also add the DSM-DIFF as a layer'), value: state.diffLayer, hint: state.diffLayer ? t('It is listed in the Contents Pane under Temporary layers › DSM-DIFF, clipped to the area.') : '' }]
           : []),
       ],
       busy: runner.busy,
       progress: state.progress,
       message: state.message,
       rows: state.rows,
-      report: state.report && state.reportOpen ? { ...state.report, svg: zonalHistogramSvg(state.report) } : null,
+      report: state.report && state.reportOpen ? { ...state.report, svg: zonalHistogramSvg(state.report, state.report.map ? { width: 370, height: 200 } : {}) } : null,
       actions: [
         { id: 'close', label: t('Close') },
         ...(state.rows ? [{ id: 'copy', label: t('Copy as CSV'), icon: 'content_copy' }] : []),
         ...(state.report ? [{ id: 'report', label: t('Show report'), icon: 'query_stats' }] : []),
-        { id: 'draw', label: t('Draw area'), icon: 'draw' },
         { id: 'compute', label: t('Calculate'), primary: true, disabled: runner.busy || !source || !state.areaId || (state.referenceMode === 'layer' && !source?.difference && !state.referenceId) },
       ],
     });
@@ -382,9 +406,14 @@ export function createZonalTool(ctx) {
         const referenceLayer = !source.difference && state.referenceMode === 'layer' ? state.sources.find((entry) => entry.id === state.referenceId) : null;
         const difference = source.difference || Boolean(referenceLayer);
         const accumulator = createZonalAccumulator({ reference: Number.isFinite(reference) && !referenceLayer ? reference : null, difference });
+        // Das DSM-DIFF aus denselben Blöcken: klein für die Karte, voll für den Layer.
+        const mapped = difference && state.diffMap && area.work.epsg === 2056;
+        const mapDiff = mapped ? createDiffCollector({ ring: area.ring, res, maxCells: MAX_MAP_SIDE ** 2, maxSide: MAX_MAP_SIDE }) : null;
+        const layerDiff = mapped && referenceLayer && state.diffLayer ? createDiffCollector({ ring: area.ring, res, maxCells: MAX_DIFF_PIXELS }) : null;
         await forEachBlock(ctx, source, area, res, async (block) => {
           if (!referenceLayer) {
             accumulator.add(block, area.ring);
+            mapDiff?.add(block);
             return;
           }
           let base = null;
@@ -396,7 +425,10 @@ export function createZonalTool(ctx) {
           }
           const values = new Float32Array(block.values.length);
           for (let i = 0; i < values.length; i += 1) values[i] = block.values[i] - base.values[i];
-          accumulator.add({ ...block, values }, area.ring);
+          const diff = { ...block, values };
+          accumulator.add(diff, area.ring);
+          mapDiff?.add(diff);
+          layerDiff?.add(diff);
         }, {
           signal,
           onProgress: (value) => {
@@ -428,6 +460,26 @@ export function createZonalTool(ctx) {
           );
         rows.push({ label: t('Cell size'), value: `${formatNumber(grid.res)} m · ${crsText(grid.epsg)}` });
         state.rows = rows;
+        const mapGrid = mapDiff?.result() ?? null;
+        const mapImage = mapGrid ? diffImage(mapGrid) : null;
+        const layerGrid = layerDiff?.result() ?? null;
+        if (layerGrid) {
+          const name = `DSM-DIFF ${area.name}`;
+          const added = ctx.addDsmDiff?.(
+            {
+              grid: layerGrid,
+              stats: { count: stats.count, area: stats.area, mean: stats.mean, std: stats.std, min: stats.min, max: stats.max, volumeGain: stats.gain, volumeLoss: stats.loss, volumeNet: stats.net },
+              a: diffRecord(source),
+              b: diffRecord(referenceLayer),
+            },
+            { name },
+          );
+          state.message = !added
+            ? { kind: 'error', text: t('The DSM-DIFF could not be added as a layer.') }
+            : layerDiff.factor > 1
+              ? { kind: 'warn', text: t('"{name}" is listed under Temporary layers › DSM-DIFF, averaged to {res} m cells because the area is large. The statistics use the full resolution.', { name, res: formatNumber(layerGrid.res) }) }
+              : { kind: 'ok', text: t('"{name}" is listed under Temporary layers › DSM-DIFF.', { name }) };
+        }
         // Bericht als Pop-up: verständlich in Worten, Karten und Histogramm.
         state.report = buildZonalReport(stats, {
           areaName: area.name,
@@ -438,6 +490,7 @@ export function createZonalTool(ctx) {
           referenceGiven: Number.isFinite(reference),
           // Karte im Bericht: die Fläche in LV95 (ausserhalb der Schweiz keine Landeskarte).
           polygon: area.work?.epsg === 2056 ? area.ring : null,
+          diff: mapImage ? { src: mapImage, bbox: gridExtent(mapGrid) } : null,
         });
         state.reportOpen = true;
       } catch (error) {
@@ -449,8 +502,9 @@ export function createZonalTool(ctx) {
 
   return {
     id: 'zonal-stats',
+    refresh: () => (state ? refreshSources() : undefined),
     open() {
-      state ||= { sources: [], sourceId: null, areaId: null, areaCount: -1, reference: '', referenceMode: 'height', referenceId: null, progress: null, message: null, rows: null, report: null, reportOpen: false, loading: false };
+      state ||= { sources: [], sourceId: null, areaId: null, areaCount: -1, reference: '', referenceMode: 'height', referenceId: null, diffMap: true, diffLayer: false, progress: null, message: null, rows: null, report: null, reportOpen: false, loading: false };
       present();
       void refreshSources();
     },
@@ -469,6 +523,8 @@ export function createZonalTool(ctx) {
       else if (id === 'reference') state.reference = String(value).slice(0, 20);
       else if (id === 'referenceMode') state.referenceMode = value === 'layer' ? 'layer' : 'height';
       else if (id === 'referenceId') state.referenceId = value;
+      else if (id === 'diffMap') state.diffMap = Boolean(value);
+      else if (id === 'diffLayer') state.diffLayer = Boolean(value);
       state.rows = null;
       state.report = null;
       present();

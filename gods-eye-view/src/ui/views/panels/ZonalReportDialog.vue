@@ -5,7 +5,8 @@ import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 
 // Pop-up "Zonenstatistik" (gisTools/zonalReport.js): Kurzfassung, Kennzahlen
-// als Karten und Histogramm; PDF über das Pop-up "Export-Eigenschaften".
+// als Karten und Histogramm links, rechts gross die Karte der Fläche (mit
+// DSM-DIFF, wenn gewählt); PDF über das Pop-up "Export-Eigenschaften".
 const display = useDisplayStore();
 const { gisTools } = storeToRefs(display);
 const report = computed(() => gisTools.value?.['zonal-stats']?.report ?? null);
@@ -14,7 +15,7 @@ const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
 
 <template>
   <Teleport to="body">
-    <section v-if="report" class="draw-export zonal-report" role="dialog" aria-labelledby="zonal-report-title" @keydown.esc.stop="act('reportClose')">
+    <section v-if="report" class="draw-export zonal-report" :class="{ 'has-map': report.map }" role="dialog" aria-labelledby="zonal-report-title" @keydown.esc.stop="act('reportClose')">
       <header class="draw-export-head">
         <span class="material-symbols-outlined" aria-hidden="true">query_stats</span>
         <strong id="zonal-report-title">{{ report.title }}</strong>
@@ -24,6 +25,8 @@ const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
       </header>
       <div class="draw-export-body ui-scroll">
         <p class="zonal-report-meta">{{ report.meta }}</p>
+        <div class="zonal-report-columns">
+        <div class="zonal-report-stats">
         <p class="zonal-report-summary">{{ report.summary }}</p>
         <div class="zonal-report-cards">
           <div v-for="card in report.cards" :key="card.label" class="zonal-report-card" :class="[card.tone && `is-${card.tone}`, { 'is-strong': card.strong }]">
@@ -34,13 +37,15 @@ const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
         <h3 class="zonal-report-heading">{{ t('Histogram of the values in the area') }}</h3>
         <!-- eslint-disable-next-line vue/no-v-html -- eigenes SVG, Texte maskiert (zonalReport.js) -->
         <div class="zonal-report-chart" v-html="report.svg"></div>
+        </div>
         <!-- Lage der Fläche: Landeskarte (WMS swisstopo) und die Fläche, Marken in LV95. -->
-        <template v-if="report.map">
-          <h3 class="zonal-report-heading">{{ t('Location of the area') }}</h3>
+        <div v-if="report.map" class="zonal-report-location">
+          <h3 class="zonal-report-heading">{{ report.map.diff ? t('DSM-DIFF in the area') : t('Location of the area') }}</h3>
           <figure class="zonal-report-map">
-            <div class="zonal-report-map-frame" :style="{ aspectRatio: `${report.map.width} / ${report.map.height}` }">
+            <div class="zonal-report-map-frame" :class="{ 'has-diff': report.map.diff }" :style="{ '--map-aspect': report.map.width / report.map.height }">
               <img :src="report.map.src" alt="" />
               <svg :viewBox="`0 0 ${report.map.width} ${report.map.height}`" aria-hidden="true">
+                <image v-if="report.map.diff" :href="report.map.diff.src" :x="report.map.diff.x" :y="report.map.diff.y" :width="report.map.diff.width" :height="report.map.diff.height" preserveAspectRatio="none" />
                 <polygon class="zonal-report-map-halo" :points="report.map.points" />
                 <polygon class="zonal-report-map-area" :points="report.map.points" />
                 <g class="zonal-report-map-ticks">
@@ -53,9 +58,15 @@ const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
                 </g>
               </svg>
             </div>
+            <div v-if="report.diff" class="zonal-report-legend" role="img" :aria-label="t('Height change in m (red = lower, green = higher, below ±1 m not coloured)')">
+              <span v-for="cell in report.diff.legend.cells" :key="cell.label" :style="{ background: cell.color }" :title="cell.label"></span>
+              <small v-for="(label, i) in report.diff.legend.breaks" :key="label" :style="{ left: `${((i + 1) / report.diff.legend.cells.length) * 100}%` }" translate="no">{{ label }}</small>
+            </div>
+            <p v-if="report.diff" class="zonal-report-meta">{{ t('Height change in m (red = lower, green = higher, below ±1 m not coloured)') }}</p>
             <figcaption>{{ report.map.caption }} · {{ t('Centre of the area') }} {{ report.map.centre }} · CH1903+ / LV95</figcaption>
           </figure>
-        </template>
+        </div>
+        </div>
         <div class="tool-pane-actions tool-pane-actions--end">
           <button type="button" @click="act('reportClose')">{{ t('Close') }}</button>
           <button type="button" @click="act('copy')"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>{{ t('Copy as CSV') }}</button>

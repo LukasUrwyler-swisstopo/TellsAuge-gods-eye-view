@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
    * Karte: Gelände verdeckt Objekte dahinter (Punkte, Linien, Beschriftungen).
    * Aus: das swisstopo-Gelände (swissALTI3D, älterer Stand) liegt z. B. über
    * abgeschmolzenen Gletschern und würde neuere Punktwolken verdecken.
+   * Beginnt bei allen immer aus: gilt nur für die Sitzung (SESSION_KEYS).
    */
   depthTest: false,
   /** Koordinaten: WGS 84 als Dezimalgrad ('dd') oder Grad/Minuten/Sekunden ('dms'). */
@@ -66,6 +67,9 @@ export const RESOLUTION_LEVELS = Object.freeze({
   standard: Object.freeze({ scale: 1, browser: true }),
   sharp: Object.freeze({ scale: 1, browser: false }),
 });
+
+/** Nie gespeichert: beginnen bei jedem Start mit der Vorgabe (Vorgabe von Lukas, 2026-12-26). */
+export const SESSION_KEYS = Object.freeze(['depthTest']);
 
 const BOOLEAN_KEYS = ['intro', 'atmosphere', 'lighting', 'depthTest', 'hourglass'];
 
@@ -105,7 +109,10 @@ const browserStorage = () => {
 /** Die gespeicherten Einstellungen (Vorgaben, wenn nichts oder Defektes gespeichert ist). */
 export function readStoredSettings(storage = browserStorage()) {
   try {
-    return normalizeSettings(JSON.parse(storage?.getItem?.(SETTINGS_STORAGE_KEY) || 'null'));
+    const stored = JSON.parse(storage?.getItem?.(SETTINGS_STORAGE_KEY) || 'null');
+    // Auch früher gespeicherte Werte dieser Einstellungen gelten nicht mehr.
+    for (const key of SESSION_KEYS) if (stored && typeof stored === 'object') delete stored[key];
+    return normalizeSettings(stored);
   } catch {
     return normalizeSettings(null);
   }
@@ -115,7 +122,7 @@ export function readStoredSettings(storage = browserStorage()) {
 export function writeStoredSettings(settings, storage = browserStorage()) {
   const changed = {};
   for (const [key, value] of Object.entries(normalizeSettings(settings)))
-    if (value !== DEFAULT_SETTINGS[key]) changed[key] = value;
+    if (value !== DEFAULT_SETTINGS[key] && !SESSION_KEYS.includes(key)) changed[key] = value;
   try {
     if (Object.keys(changed).length) storage?.setItem?.(SETTINGS_STORAGE_KEY, JSON.stringify(changed));
     else storage?.removeItem?.(SETTINGS_STORAGE_KEY);

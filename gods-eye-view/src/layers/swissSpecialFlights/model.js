@@ -36,8 +36,8 @@ export const SPECIAL_FLIGHTS_FIRST_YEAR = 2009;
 
 export const SPECIAL_FLIGHT_GROUPS = Object.freeze({
   // Wie die Gruppen im Contents Pane (Titel in Data-Info und Info-XYZ).
-  kry: 'Spezialbefliegungen - GLAMOS',
-  ram: 'Spezialbefliegungen - Rapid Mapping',
+  kry: 'Kryosphäre / GLAMOS',
+  ram: 'Rapid Mapping',
 });
 
 /** Orthofoto-Produkte (8-Bit-Mosaike, RGB; Bänder in Data-Info). */

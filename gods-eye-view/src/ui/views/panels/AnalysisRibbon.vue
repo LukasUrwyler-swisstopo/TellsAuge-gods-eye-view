@@ -1,6 +1,6 @@
 <script setup>
 import { t } from '../../../i18n/index.js';
-import { useRibbonTools } from '../../ribbonTools.js';
+import { toolTip, useRibbonTools } from '../../ribbonTools.js';
 
 // Ribbon-Gruppe "Analyse" (Layout ArcGIS Pro): Data-Info, Info XYZ, Messen
 // und Swipe.
@@ -19,7 +19,7 @@ const { analysis: tools } = useRibbonTools();
       :class="{ active: tool.pressed }"
       :data-tool="tool.id"
       :aria-pressed="String(tool.pressed)"
-      :title="tool.title"
+      :title="toolTip(tool)"
       @click="tool.run()"
     >
       <span class="material-symbols-outlined" aria-hidden="true">{{ tool.icon }}</span>

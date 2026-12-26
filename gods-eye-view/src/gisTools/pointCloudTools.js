@@ -183,6 +183,7 @@ export function createPointCloudDsmTool(ctx) {
         {
           id: 'cloud',
           type: 'select',
+          pick: true,
           label: t('Point cloud'),
           value: state.cloudId,
           options: state.clouds.map((cloud) => ({ value: cloud.id, label: cloud.label })),
@@ -217,7 +218,7 @@ export function createPointCloudDsmTool(ctx) {
         {
           id: 'area',
           type: 'select',
-          label: t('Area'),
+          label: t('Polygon / map view'),
           value: state.areaId,
           options: [{ value: 'view', label: t('Map view') }, ...areas.map((area) => ({ value: area.id, label: `${t('Drawn area')}: ${area.name}` }))],
         },
@@ -327,6 +328,7 @@ export function createPointCloudDsmTool(ctx) {
 
   return {
     id: 'pc-dsm',
+    refresh: () => (state ? refresh() : undefined),
     open() {
       state ||= { clouds: [], cloudId: null, statistic: 'max', classes: 'no-noise', resolution: 1, areaId: 'view', name: '', progress: null, message: null, rows: null, loading: false };
       present();
@@ -382,6 +384,7 @@ export function createPointCloudStatsTool(ctx) {
         {
           id: 'cloud',
           type: 'select',
+          pick: true,
           label: t('Point cloud'),
           value: state.cloudId,
           options: state.clouds.map((cloud) => ({ value: cloud.id, label: cloud.label })),
@@ -492,20 +495,24 @@ export function createPointCloudStatsTool(ctx) {
     }
   }
 
+  async function refresh() {
+    state.loading = true;
+    present();
+    const clouds = await cloudSources(ctx);
+    if (!state) return;
+    state.clouds = clouds;
+    state.loading = false;
+    if (!clouds.some((cloud) => cloud.id === state.cloudId)) state.cloudId = clouds[0]?.id ?? null;
+    present();
+  }
+
   return {
     id: 'pc-stats',
+    refresh: () => (state ? refresh() : undefined),
     open() {
       state ||= { clouds: [], cloudId: null, areaId: null, progress: null, message: null, rows: null, loading: false };
       present();
-      state.loading = true;
-      present();
-      void cloudSources(ctx).then((clouds) => {
-        if (!state) return;
-        state.clouds = clouds;
-        state.loading = false;
-        if (!clouds.some((cloud) => cloud.id === state.cloudId)) state.cloudId = clouds[0]?.id ?? null;
-        present();
-      });
+      void refresh();
     },
     close() {
       controller?.abort();

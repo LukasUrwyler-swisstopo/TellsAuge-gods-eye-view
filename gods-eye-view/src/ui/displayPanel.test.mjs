@@ -373,8 +373,8 @@ test('the Draw controls render what the draw tool publishes', async (t) => {
   assert.equal(toggle.getAttribute('aria-pressed'), 'false');
   assert.equal(segment('area').getAttribute('aria-checked'), 'true');
   // Shapes are icons, named for screen readers and tooltips.
-  assert.equal(segment('area').getAttribute('aria-label'), 'Area');
-  assert.equal(segment('area').title, 'Area');
+  assert.equal(segment('area').getAttribute('aria-label'), 'Polygon');
+  assert.equal(segment('area').title, 'Polygon');
   assert.equal(segment('area').textContent, 'pentagon');
   const swatch = (color) => document.querySelector(`#draw-colors [data-color="${color}"]`);
   assert.equal(swatch('primary').getAttribute('aria-checked'), 'true');

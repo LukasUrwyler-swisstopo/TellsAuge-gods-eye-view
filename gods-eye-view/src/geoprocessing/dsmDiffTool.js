@@ -1,4 +1,5 @@
 import * as Cesium from 'cesium';
+import { rememberAssetExtent } from '../ui/zoomToLayer.js';
 import { formatNumber, onLocaleChange, t } from '../i18n/index.js';
 import { openCog } from '../data/cogReader.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
@@ -578,6 +579,7 @@ export function initDsmDiffTool({
     const entry = results().find((item) => item.id === id);
     if (!entry?.bbox) return;
     const [west, south, east, north] = entry.bbox;
+    rememberAssetExtent([west, south, east, north]);
     viewer.camera.flyTo({ destination: Cesium.Rectangle.fromDegrees(west, south, east, north), duration: 1.2 });
   }
 

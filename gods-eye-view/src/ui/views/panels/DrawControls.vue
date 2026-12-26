@@ -24,7 +24,7 @@ const toggleDraw = () =>
 
 // Icons, named for screen readers and tooltips.
 const shapeOptions = computed(() => [
-  { value: 'area', label: t('Area'), icon: 'pentagon', attrs: { 'data-shape': 'area' } },
+  { value: 'area', label: t('Polygon'), icon: 'pentagon', attrs: { 'data-shape': 'area' } },
   { value: 'line', label: t('Line'), icon: 'timeline', attrs: { 'data-shape': 'line' } },
   { value: 'pin', label: t('Pin'), icon: 'location_on', attrs: { 'data-shape': 'pin' } },
 ]);

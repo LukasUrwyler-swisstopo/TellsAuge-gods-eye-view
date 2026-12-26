@@ -1,9 +1,10 @@
 import * as Cesium from 'cesium';
-import { setExtentZoom } from '../ui/zoomToLayer.js';
+import { rememberAssetExtent, setExtentZoom } from '../ui/zoomToLayer.js';
 import { viewExtent } from '../geoprocessing/assets.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
 import { ANALYSIS_LAYER_ID } from './analysisLayer.js';
+import { DSM_DIFF_LAYER_ID } from '../geoprocessing/dsmDiffLayer.js';
 import { createCogCache } from './rasterSources.js';
 import { createContoursTool, createPointSeriesTool, createZonalTool } from './rasterTools.js';
 import { createPointCloudDsmTool, createPointCloudStatsTool } from './pointCloudTools.js';
@@ -100,8 +101,18 @@ export function initGisTools({
       openLayerGroup('group:Temporary layers');
       return id;
     },
+    /** Ein DSM-DIFF (Zonenstatistik) in den Layer "DSM-DIFF" legen und einschalten. */
+    addDsmDiff(result, options) {
+      const module = dataManager?.layers?.get(DSM_DIFF_LAYER_ID)?.module;
+      if (!module) return null;
+      const id = module.addResult(result, options);
+      void dataManager.setEnabled(DSM_DIFF_LAYER_ID, true, { origin: 'user' }).catch((error) => console.warn('[GIS] layer not enabled:', error));
+      openLayerGroup('group:Temporary layers');
+      return id;
+    },
     /** Zu einem Rechteck [W, S, O, N] (Grad) zoomen. */
     flyToBbox([west, south, east, north]) {
+      rememberAssetExtent([west, south, east, north]);
       if (map2d?.active) {
         map2d.fitWgs84?.([west, south, east, north]);
         return;
@@ -145,12 +156,14 @@ export function initGisTools({
   // Neue oder gelöschte Zeichnungen: die Flächen-Auswahl der offenen Werkzeuge.
   const offBoard =
     annotations?.onChange?.(() => {
-      for (const tool of tools) if (tool.isOpen) tool.present();
+      for (const tool of tools) if (tool.isOpen) tool.present?.();
     }) || (() => {});
   for (const tool of tools) tool.present();
 
   return {
     tools: byId,
+    /** Die Asset-Liste eines offenen Werkzeugs für den aktuellen Ausschnitt neu lesen. */
+    refresh: (id) => byId.get(id)?.refresh?.(),
     /** 2D-Karte: Klick für die Punkt-Zeitreihe. */
     pickAt: (lonLat) => byId.get('point-series')?.pickAt?.(lonLat),
     destroy() {

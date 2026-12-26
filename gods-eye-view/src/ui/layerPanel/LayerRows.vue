@@ -60,7 +60,7 @@ const darkCanvasNote = computed(() =>
 );
 // `toggle.classes` ist ein Objekt { active, 'feed-…' } (layerPanel.js).
 const isActive = (item) => Boolean(item.toggle?.classes?.active);
-// Gruppen beliebiger Tiefe (Schweiz › swisstopo › Spezialbefliegungen - GLAMOS): ein
+// Gruppen beliebiger Tiefe (Schweiz › swisstopo › Spezialbefliegungen - swisstopo › …): ein
 // Stapel der offenen Überschriften. Eine Zeile ist versteckt, sobald eine
 // ihrer Gruppen zu ist; jede Überschrift zählt die eingeschalteten Ebenen
 // darunter, damit eine eingeklappte Gruppe nichts versteckt.

@@ -413,6 +413,22 @@ function getTile(cog, levelIndex, tileX, tileY, fetchImpl, bands = 'rgb', style 
 }
 
 /**
+ * Ob das Raster `product` einer Befliegung an einem Punkt Daten hat (Maske
+ * des COG); lässt sich die Datei nicht lesen, false.
+ * @param {{lon: number, lat: number, east: number, north: number}} point
+ */
+export async function flightCoversPoint(flight, product, point, fetchImpl) {
+  const [west, south, east, north] = paddedFlightBbox(flight);
+  if (point.lon < west || point.lon > east || point.lat < south || point.lat > north) return false;
+  try {
+    const cog = await getCog(flight[product], fetchImpl);
+    return await cogCoversPoint(cog, point.east, point.north, fetchImpl, product === 'dsmDiff' ? 'diff' : null);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Ob ein COG an einem LV95-Punkt wirklich Daten hat: innerhalb seines
  * Rechtecks und, laut Maske der gröbsten Übersicht, nicht im leeren Rand.
  * Lässt sich die Maske nicht lesen, gilt das Rechteck. Beim DSM-DIFF
@@ -1230,6 +1246,13 @@ export function createSpecialFlightRasterLayer(
       }
       if (!rows.length) return null;
       return { title: `${SPECIAL_FLIGHT_GROUPS[descriptor.group]} · ${descriptor.panelName}`, accent: true, rows, copy: rows.map((row) => row.value).join('\t') };
+    },
+    /** Gezeigte Assets an der Stelle, oberstes zuerst (geoprocessing/assetPick.js). */
+    async assetsAt(point) {
+      if (!enabled || !Number.isFinite(point?.east)) return [];
+      const shown = [...paintOrder(yearFlights, frontId)].reverse();
+      const covers = await Promise.all(shown.map((flight) => flightCoversPoint(flight, descriptor.product, point, fetchImpl)));
+      return shown.filter((_, i) => covers[i]).map((flight) => `${flight.id}|${descriptor.product}`);
     },
     async describeAt(point) {
       if (!enabled || !yearFlights.length || !Number.isFinite(point?.east))

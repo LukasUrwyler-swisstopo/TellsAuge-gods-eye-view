@@ -2,6 +2,20 @@ import { createAnnotationEngine } from './annotationEngine.js';
 import { createHybridAnnotationRenderer } from './hybridAnnotationRenderer.js';
 
 /**
+ * A renderer that leaves the hand-drawn marks alone: features/ draws them with
+ * their symbology, on the globe and in the 2D map.
+ */
+export function withoutManualMarks(renderer) {
+  return {
+    ...renderer,
+    add: (anno, options) => (anno.manual ? undefined : renderer.add(anno, options)),
+    update: (anno, options) => (anno.manual ? undefined : renderer.update(anno, options)),
+    remove: (anno) => (anno.manual ? undefined : renderer.remove(anno)),
+    sync: (marks) => renderer.sync(new Map([...marks].filter(([, anno]) => !anno.manual))),
+  };
+}
+
+/**
  * Initialize the map-annotation engine and expose it for the voice agent and
  * for manual/dev use via `window.__gevAnnotations`.
  *
@@ -15,6 +29,7 @@ export function initAnnotations({
   tileset = null,
   placeSearch,
   resolver,
+  drawManual = true,
 }) {
   // World-space footprint draping; clamped marks can use the photoreal tiles.
   if (tileset) {
@@ -24,7 +39,8 @@ export function initAnnotations({
       /* older tileset */
     }
   }
-  const renderer = createHybridAnnotationRenderer(viewer);
+  const hybrid = createHybridAnnotationRenderer(viewer);
+  const renderer = drawManual ? hybrid : withoutManualMarks(hybrid);
   const engine = createAnnotationEngine({
     viewer,
     renderer,

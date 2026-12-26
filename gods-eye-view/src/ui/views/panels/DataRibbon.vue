@@ -1,7 +1,7 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { t } from '../../../i18n/index.js';
-import { useRibbonTools } from '../../ribbonTools.js';
+import { toolTip, useRibbonTools } from '../../ribbonTools.js';
 import { useDisplayStore } from '../../stores/display.js';
 
 // Ribbon-Gruppe "Daten" (Layout ArcGIS Pro): Exportieren (Assets der
@@ -57,7 +57,7 @@ onBeforeUnmount(() => listen(false));
       :aria-pressed="tool.id === 'import' ? null : String(tool.pressed)"
       :aria-expanded="tool.id === 'import' ? String(menuOpen) : null"
       :aria-haspopup="tool.id === 'import' ? 'menu' : null"
-      :title="tool.title"
+      :title="toolTip(tool)"
       @click="press(tool)"
     >
       <span class="material-symbols-outlined" aria-hidden="true">{{ tool.icon }}</span>

@@ -19,6 +19,7 @@ export const STARTUP_COLLAPSED_PANEL_IDS = Object.freeze([
   'cctv-panel',
   'street-level-panel',
   'global-context-panel',
+  'symbology-panel',
   'weather-panel',
   'recent-imagery-panel',
   'radio-panel',

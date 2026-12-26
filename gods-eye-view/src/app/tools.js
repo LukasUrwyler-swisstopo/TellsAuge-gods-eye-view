@@ -29,9 +29,20 @@ import { initProfileTool } from '../geoprocessing/profileTool.js';
 import { initMeasureTool } from '../geoprocessing/measureTool.js';
 import { initAssetExport } from '../geoprocessing/assetExport.js';
 import { initSwipeTool } from '../geoprocessing/swipeTool.js';
+import { initAssetPick } from '../geoprocessing/assetPick.js';
+import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { initStacMonitor } from '../stacMonitor/stacMonitorTool.js';
 import { initMapViewers } from './mapViewers.js';
 import { loaderIntroFinished } from './loaderIntro.js';
+import { createFeatureHub } from '../features/featureHub.js';
+import { createGlobeRenderer } from '../features/globeRenderer.js';
+import { createMapOverlay } from '../features/overlay.js';
+import { createLabelPainter, createSelectionPainter } from '../features/painters.js';
+import { initFeatureEditor } from '../features/editController.js';
+import { FEATURE_LAYERS_ID, padBox } from '../features/featureLayersLayer.js';
+import { ANALYSIS_LAYER_ID } from '../gisTools/analysisLayer.js';
+import { zoomToExtent } from '../ui/zoomToLayer.js';
+import { initViewHistory } from '../ui/viewHistory.js';
 import { waitForStartView } from './startViewReady.js';
 import { t } from '../i18n/index.js';
 import { useWorkspaceStore } from '../ui/stores/workspace.js';
@@ -98,7 +109,16 @@ export function createApplicationTools({
     tileset,
     placeSearch,
     resolver: operations.annotationResolver,
+    // Von Hand Gezeichnetes stellt features/globeRenderer.js dar (Symbology).
+    drawManual: false,
   });
+  // Alle Vektor-Layer (Zeichnungen, Feature-Layer, lokale Dateien,
+  // Höhenlinien) für Symbology, Selection und Edit Features (features/).
+  const featureHub = createFeatureHub();
+  featureHub.attachBoard(annotations);
+  defer(() => featureHub.destroy());
+  const globeFeatures = createGlobeRenderer({ viewer, hub: featureHub });
+  defer(() => globeFeatures.destroy());
   defer(() => {
     if (window.__gevAnnotations === annotations) delete window.__gevAnnotations;
     annotations.destroy();
@@ -148,6 +168,16 @@ export function createApplicationTools({
     });
     if (typeof offDrawings === 'function') defer(offDrawings);
   }
+  // "Feature-Layer" im Contents Pane: ein neuer Layer schaltet ihn ein.
+  const enableLayer = (id, group) => {
+    if (dataManager.layers.get(id)?.enabled) return;
+    void dataManager.setEnabled(id, true, { origin: 'user' }).catch((error) => console.warn('[Features] layer not enabled:', id, error));
+    openLayerGroup(group);
+  };
+  const ownFeatureLayers = dataManager.layers.get(FEATURE_LAYERS_ID)?.module ?? null;
+  if (ownFeatureLayers?.attachHub) defer(ownFeatureLayers.attachHub(featureHub));
+  const analysisLayer = dataManager.layers.get(ANALYSIS_LAYER_ID)?.module ?? null;
+  if (analysisLayer?.lineResults) featureHub.attachResults(analysisLayer);
   // WERKZEUGE ▸ Zeichnen ▸ Exportieren: Gezeichnetes als KML / Shapefile.
   const drawExport = initDrawExport({
     annotations,
@@ -190,12 +220,22 @@ export function createApplicationTools({
     dataManager,
     drawOrder,
     annotations,
+    features: featureHub,
     basemap: data.basemap,
     publish: (view) => displayStore.publishGeo('mapProjection', view),
     publishCursor: (view) => displayStore.publishCursor(view),
     connect: connectDisplay,
   });
   defer(() => map2d?.destroy());
+  // Ribbon ▸ Ansicht: vorherige/nächste Ansicht, letztes Asset, Schweiz.
+  const viewHistory = initViewHistory({
+    viewer,
+    map2d,
+    publish: (view) => displayStore.publishGeo('viewHistory', view),
+    connect: connectDisplay,
+    toast: (text) => styleManager?._showToast?.(text),
+  });
+  defer(() => viewHistory.destroy());
   // Rechte Register folgen der Layerauswahl (Layout ArcGIS Pro).
   const rightPaneSync = initRightPaneSync({
     setPanelCollapsed: (...args) => styleManager.setPanelCollapsed(...args),
@@ -284,7 +324,15 @@ export function createApplicationTools({
   const gisTools = initGisTools({
     viewer,
     dataManager,
-    annotations,
+    // Auch Polygone aus Feature-Layern und lokalen Dateien; Gezeichnetes zuletzt.
+    annotations: {
+      ...annotations,
+      list: () => [...featureHub.polygonMarks(), ...annotations.list()],
+      onChange(listener) {
+        const offs = [annotations.onChange?.(listener), featureHub.subscribe(({ what }) => what === 'data' && listener())];
+        return () => offs.forEach((off) => typeof off === 'function' && off());
+      },
+    },
     map2d,
     publish: (id, view) => displayStore.publishGisTool(id, view),
     publishExport: (view) => displayStore.publishGeo('exportDialog', view),
@@ -292,15 +340,66 @@ export function createApplicationTools({
     toast,
     // Werkzeuge (z.B. Zonenstatistik) können eine Fläche zeichnen lassen.
     startDrawing: (shape) => {
+      // Die Asset-Wahl per Klick gibt den Zeiger frei.
+      displayStore.act('stopAssetPick');
       drawTool.setShape(shape);
       if (!drawTool.active) drawTool.setActive(true);
     },
   });
   defer(() => gisTools.destroy());
-  // Einstellungen ▸ Darstellung der aktiven Layer: Farbton der Punktwolken.
+  // Über den Asset-Dropdowns: das Asset durch Klick in die Karte wählen.
+  const assetPick = initAssetPick({
+    viewer,
+    dataManager,
+    display: displayStore,
+    index: sharedSpecialFlightIndex(),
+    layerOrder: () => drawOrder.flat(),
+    refresh: (tool) => gisTools.refresh(tool),
+    is2d: () => Boolean(map2d?.active),
+    publish: (view) => displayStore.publishGeo('assetPick', view),
+    connect: connectDisplay,
+    toast,
+  });
+  defer(() => assetPick.destroy());
+  // Beschriftung, Selektion und Editieren über Globus und 2D-Karte.
+  const overlay = createMapOverlay({ viewer, map2d });
+  defer(() => overlay.destroy());
+  let localFiles = null;
+  const featureEditor = initFeatureEditor({
+    viewer,
+    hub: featureHub,
+    overlay,
+    publish: (view) => displayStore.publishGeo('features', view),
+    connect: connectDisplay,
+    toast,
+    ensureVisible: (layer) => {
+      if (layer.kind === 'drawings') enableLayer(DRAWINGS_LAYER_ID, 'group:Temporary layers');
+      else if (layer.kind === 'feature') {
+        enableLayer(FEATURE_LAYERS_ID, 'group:Temporary layers');
+        if (!layer.on) featureHub.setLayerVisible(layer.id, true);
+      } else if (layer.kind === 'import') {
+        enableLayer(IMPORTED_LAYERS_ID, 'group:Imported layers');
+        if (!layer.visible) localFiles?.setVisible(layer.id, true);
+      }
+    },
+    zoomTo: (box) => zoomToExtent(padBox(box)),
+  });
+  defer(() => featureEditor.destroy());
+  const offLabels = overlay.addPainter(createLabelPainter(featureHub));
+  const offSelection = overlay.addPainter(createSelectionPainter(featureHub, { hidden: () => featureEditor.editedKey() }));
+  const offOverlay = featureHub.subscribe(() => overlay.refresh());
+  const offSurface = watch(() => displayStore.mapProjection?.active ?? displayStore.mapProjection?.id, () => featureEditor.surfaceChanged());
+  defer(() => {
+    offLabels();
+    offSelection();
+    offOverlay();
+    offSurface();
+  });
+  // Register "Symbology": Darstellung aller eingeschalteten Layer.
   const activeLayerSettings = initActiveLayerSettings({
     viewer,
     dataManager,
+    hub: featureHub,
     publish: (view) => displayStore.publishGeo('activeLayers', view),
     connect: connectDisplay,
   });
@@ -326,9 +425,12 @@ export function createApplicationTools({
         displayStore.measure?.mode,
         displayStore.probe?.active,
         displayStore.gisTools?.['point-series']?.picking,
+        Boolean(displayStore.assetPick),
       ],
-      ([drawActive, drawShape, measureOpen, measureMode, probeActive, seriesPicking]) => {
-        if (seriesPicking)
+      ([drawActive, drawShape, measureOpen, measureMode, probeActive, seriesPicking, assetPicking]) => {
+        if (assetPicking)
+          map2d.setTool({ kind: 'probe', onClick: (lonLat, anchor) => assetPick.pickLonLat(lonLat, anchor) });
+        else if (seriesPicking)
           map2d.setTool({ kind: 'probe', onClick: (lonLat) => gisTools.pickAt(lonLat) });
         else if (drawActive)
           map2d.setTool({
@@ -381,6 +483,12 @@ export function createApplicationTools({
     route: localImportRoute({ dataManager, toast: showToast }),
   });
   defer(() => geoFileImport?.destroy());
+  // Lokale Vektordateien auch für Symbology, Selection und Edit Features.
+  localFiles = geoFileImport;
+  if (geoFileImport) {
+    const files = { ...geoFileImport, list: () => geoFileImport.list().map((row) => ({ ...row, color: geoFileImport.colorOf(row.id) })) };
+    defer(watch(() => displayStore.geoImport, () => featureHub.syncFiles(files), { immediate: true, flush: 'sync' }));
+  }
   // Spiegel der lokalen Dateien: liest dieselbe Ansicht aus dem Store, die
   // auch das Import-Fenster zeigt (synchron, damit keine Meldung verloren geht).
   const importedLayers = dataManager.layers.get(IMPORTED_LAYERS_ID)?.module ?? null;

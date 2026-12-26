@@ -55,6 +55,7 @@ test('jedes Ribbon-Werkzeug ist erfasst', () => {
   assert.deepEqual(
     EXCLUSIVE_TOOLS.map((tool) => tool.id).sort(),
     [
+      'asset-pick',
       'contours',
       'coordinate-entry',
       'coordinates',
@@ -62,6 +63,7 @@ test('jedes Ribbon-Werkzeug ist erfasst', () => {
       'draw',
       'dsm-diff',
       'export',
+      'feature-tool',
       'hillshade',
       'map-layout',
       'measure',

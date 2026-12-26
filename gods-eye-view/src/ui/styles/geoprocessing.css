@@ -278,7 +278,7 @@
   }
 }
 
-/* ── Ribbon-Gruppe "Viewer" (RegisterRibbon.vue), gleich nach "Navigieren"
+/* ── Ribbon-Gruppe "Viewer" (RegisterRibbon.vue), gleich nach "Projektion/Modell"
    (vor "Daten" und "Suche"): Map-Viewer hinzufügen und Basemap (Galerie);
    wie die anderen Gruppen, die Beschriftung als eigenes Element. ── */
 #register-ribbon {
@@ -1602,6 +1602,25 @@
   width: min(640px, calc(100vw - 24px));
   max-height: calc(100vh - 140px);
 }
+/* Mit Karte: Kennzahlen links, die Karte gross rechts; schmal untereinander. */
+.zonal-report.has-map {
+  width: min(1240px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+}
+.zonal-report.has-map .zonal-report-columns {
+  display: grid;
+  grid-template-columns: minmax(280px, 370px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.zonal-report.has-map .zonal-report-cards {
+  grid-template-columns: 1fr 1fr;
+}
+@media (max-width: 860px) {
+  .zonal-report.has-map .zonal-report-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .zonal-report-meta {
   margin: 0 0 8px;
   color: var(--agp-text-dim, #a8a8a8);
@@ -1661,7 +1680,10 @@
 }
 .zonal-report-map-frame {
   position: relative;
-  width: 100%;
+  /* Ganz sichtbar auch auf niedrigen Bildschirmen (Kopf, Legende, Knöpfe ≈ 260 px). */
+  width: min(100%, calc(max(260px, 100vh - 260px) * var(--map-aspect, 1.27)));
+  margin-inline: auto;
+  aspect-ratio: var(--map-aspect, 1.27);
   overflow: hidden;
   border: 1px solid var(--agp-line, #4a4a4a);
   border-radius: 3px;
@@ -1676,6 +1698,30 @@
 }
 .zonal-report-map-frame img {
   object-fit: cover;
+}
+/* Unter dem DSM-DIFF die Karte in Grau, damit nur die Differenz farbig ist. */
+.zonal-report-map-frame.has-diff img {
+  filter: grayscale(1);
+}
+.zonal-report-map-frame.has-diff .zonal-report-map-area {
+  fill: none;
+}
+.zonal-report-legend {
+  position: relative;
+  display: flex;
+  height: 10px;
+  margin: 8px 0 18px;
+  border: 1px solid var(--agp-line, #4a4a4a);
+}
+.zonal-report-legend span {
+  flex: 1;
+}
+.zonal-report-legend small {
+  position: absolute;
+  top: 12px;
+  transform: translateX(-50%);
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 10px;
 }
 .zonal-report-map-halo {
   fill: none;
@@ -1744,4 +1790,55 @@
 .data-zoom-btn:hover {
   background: var(--agp-hover, #3d3d3d);
   color: var(--agp-blue, #4fb3ff);
+}
+
+/* Asset durch Klick in die Karte wählen (AssetPickButton.vue): Zeigersymbol und
+   Mauszeiger über der Karte (Globus, 2D) eisblau, solange die Wahl läuft. */
+.asset-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 6px;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 11px;
+}
+.asset-pick button.asset-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-height: 26px;
+  padding: 0;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--agp-text, #e2e2e2);
+  cursor: pointer;
+}
+.asset-pick button.asset-pick-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.asset-pick-btn svg {
+  flex: none;
+  fill: currentColor;
+}
+.asset-pick.is-active,
+.asset-pick.is-active button.asset-pick-btn {
+  color: #8fe3ff;
+}
+.asset-pick.is-active button.asset-pick-btn {
+  border-color: #8fe3ff;
+}
+.asset-pick-message {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.asset-pick-message:is(.is-warn, .is-error) {
+  color: #ffb86b;
+}
+.gev-asset-picking :is(.cesium-widget canvas, #map2d, #map2d .ol-viewport) {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24'%3E%3Cpath d='M5 2.5v17l4.6-4.3 2.9 6.3 2.9-1.3-2.9-6.2h6.3z' fill='%238fe3ff' stroke='%230b2a3a' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E") 6 3, crosshair !important;
 }

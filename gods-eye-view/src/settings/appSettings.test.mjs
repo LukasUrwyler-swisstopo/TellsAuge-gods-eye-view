@@ -9,6 +9,7 @@ import {
   createSettingsStore,
   normalizeSettings,
   readStoredSettings,
+  writeStoredSettings,
 } from './appSettings.js';
 import { applySceneSettings, tilesetsOf } from './sceneSettings.js';
 import { initAppSettings } from './settingsController.js';
@@ -53,6 +54,12 @@ test('Vorgaben: Detailstufe Hoch, Auflösung Scharf, Gelände verdeckt nichts', 
   assert.equal(DEFAULT_SETTINGS.quality, 'high');
   assert.equal(DEFAULT_SETTINGS.resolution, 'sharp');
   assert.equal(DEFAULT_SETTINGS.depthTest, false);
+  // Beginnt bei allen immer aus, auch wenn früher "ein" gespeichert wurde.
+  const old = { getItem: () => JSON.stringify({ depthTest: true, intro: false }), setItem: (key, value) => (old.saved = value) };
+  assert.equal(readStoredSettings(old).depthTest, false);
+  assert.equal(readStoredSettings(old).intro, false);
+  writeStoredSettings({ ...DEFAULT_SETTINGS, depthTest: true, intro: false }, old);
+  assert.deepEqual(JSON.parse(old.saved), { intro: false });
   const viewer = viewerDouble();
   viewer.scene.globe.depthTestAgainstTerrain = true;
   applySceneSettings(viewer, DEFAULT_SETTINGS);

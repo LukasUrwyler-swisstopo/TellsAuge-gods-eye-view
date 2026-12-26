@@ -12,8 +12,8 @@ export function drawnFeatures(marks = []) {
     if (mark?.manual !== true) continue;
     let geometry = null;
     if (mark.type === 'pin') {
-      const lon = Number(mark.longitude);
-      const lat = Number(mark.latitude);
+      const lon = Number(mark.longitude ?? mark.anchor?.lon);
+      const lat = Number(mark.latitude ?? mark.anchor?.lat);
       if (Number.isFinite(lon) && Number.isFinite(lat))
         geometry = { type: 'Point', coordinates: [lon, lat] };
     } else {
@@ -29,7 +29,8 @@ export function drawnFeatures(marks = []) {
           : geometry.type === 'LineString'
             ? 'line'
             : 'polygon',
-      color: mark.color || 'primary',
+      color: mark.symbol?.[geometry.type === 'Point' ? 'pointColor' : 'strokeColor'] || mark.color || 'primary',
+      ...(mark.properties ? { properties: mark.properties } : {}),
       geometry,
     });
   }

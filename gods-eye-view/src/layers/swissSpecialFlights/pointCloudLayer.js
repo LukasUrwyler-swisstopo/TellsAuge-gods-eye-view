@@ -687,6 +687,19 @@ export function createSpecialFlightPointCloudLayer(
   let yearFlights = [];
   /** Geöffnete Befliegungen: Item-ID -> Promise<cloud>. */
   const clouds = new Map();
+  /** Die Punktwolke einer Befliegung, einmal geöffnet; null bei einem Fehler (nach 30 s erneut). */
+  function openCloud(flight) {
+    let pending = clouds.get(flight.id);
+    if (!pending) {
+      pending = openFlightCloud(flight, fetchImpl).catch((error) => {
+        noteError(error);
+        setTimeout(() => clouds.delete(flight.id), 30_000);
+        return null;
+      });
+      clouds.set(flight.id, pending);
+    }
+    return pending;
+  }
   /** Geladene Knoten: "ItemID|Key" -> { primitive, points }. */
   const loaded = new Map();
   const loading = new Set();
@@ -848,15 +861,7 @@ export function createSpecialFlightPointCloudLayer(
       const pixelAngle = (frustum.fovy || frustum.fov || 1) / canvas.clientHeight;
       const wanted = [];
       for (const flight of near) {
-        let pending = clouds.get(flight.id);
-        if (!pending) {
-          pending = openFlightCloud(flight, fetchImpl).catch((error) => {
-            noteError(error);
-            setTimeout(() => clouds.delete(flight.id), 30_000);
-            return null;
-          });
-          clouds.set(flight.id, pending);
-        }
+        const pending = openCloud(flight);
         const cloud = await pending;
         if (!cloud || !enabled) continue;
         const queue = ['0-0-0-0'];
@@ -1096,6 +1101,16 @@ export function createSpecialFlightPointCloudLayer(
      * @param {{lon:number, lat:number, east:number|null, north:number|null}} point
      * @returns {Promise<object[]>} Abschnitte für das Pop-up.
      */
+    /** Gezeigte Punktwolken an der Stelle, jüngste zuerst (geoprocessing/assetPick.js). */
+    async assetsAt(point) {
+      if (!enabled || !Number.isFinite(point?.east)) return [];
+      const near = [...yearFlights].reverse().filter((flight) => {
+        const [west, south, east, north] = paddedFlightBbox(flight);
+        return point.lon >= west && point.lon <= east && point.lat >= south && point.lat <= north;
+      });
+      const opened = await Promise.all(near.map(openCloud));
+      return near.filter((_, i) => opened[i] && cloudCoversPoint(opened[i], point.east, point.north)).map((flight) => `${flight.id}|pointcloud`);
+    },
     async describeAt(point) {
       if (!enabled || !yearFlights.length || !Number.isFinite(point?.east))
         return [];
@@ -1109,15 +1124,7 @@ export function createSpecialFlightPointCloudLayer(
           point.lat > north
         )
           continue;
-        let pending = clouds.get(flight.id);
-        if (!pending) {
-          pending = openFlightCloud(flight, fetchImpl).catch((error) => {
-            noteError(error);
-            setTimeout(() => clouds.delete(flight.id), 30_000);
-            return null;
-          });
-          clouds.set(flight.id, pending);
-        }
+        const pending = openCloud(flight);
         const infoPending = fetchAssetInfo(flight.id, flight.pointcloud, {
           fetchImpl,
         });
@@ -1192,15 +1199,7 @@ export function createSpecialFlightPointCloudLayer(
       if (!enabled || !yearFlights.length || !ray) return null;
       let best = null;
       for (const flight of yearFlights) {
-        let pending = clouds.get(flight.id);
-        if (!pending) {
-          pending = openFlightCloud(flight, fetchImpl).catch((error) => {
-            noteError(error);
-            setTimeout(() => clouds.delete(flight.id), 30_000);
-            return null;
-          });
-          clouds.set(flight.id, pending);
-        }
+        const pending = openCloud(flight);
         const cloud = await pending;
         if (!cloud) continue;
         // Überquert der Strahl die Befliegung überhaupt? (Wurzelknoten)

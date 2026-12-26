@@ -13,6 +13,8 @@ export const STAC_MONITOR_TOOL = 'stac-monitor';
 
 /** @type {ReadonlyArray<{id: string, active: Function, close: Function}>} */
 export const EXCLUSIVE_TOOLS = Object.freeze([
+  // Asset-Wahl per Klick: gibt den Zeiger zuerst frei (geoprocessing/assetPick.js).
+  { id: 'asset-pick', active: (d) => Boolean(d.assetPick), close: (d) => d.act('stopAssetPick') },
   {
     id: 'coordinate-entry',
     active: (d) => Boolean(d.coordinateEntry?.open),
@@ -41,6 +43,8 @@ export const EXCLUSIVE_TOOLS = Object.freeze([
     // Das Register bleibt offen; die Karte kommt nach vorne.
     close: (d, w) => w?.activate(null),
   },
+  // Selection und Edit Features: das Kartenwerkzeug, nicht die Editier-Sitzung.
+  { id: 'feature-tool', active: (d) => Boolean(d.features?.tool), close: (d) => d.act('stopFeatureTool') },
   { id: 'draw', active: (d) => Boolean(d.draw?.active), close: (d) => d.act('toggleDraw') },
   { id: 'map-layout', active: (d) => Boolean(d.mapLayout?.dialog?.open), close: (d) => d.act('closeMapLayout') },
   { id: 'export', active: (d) => Boolean(d.assetExport?.open), close: (d) => d.act('closeAssetExport') },
