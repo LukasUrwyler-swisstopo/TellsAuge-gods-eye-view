@@ -1,21 +1,46 @@
 # Tell’s Auge
 
-**3D-Viewer und Geoverarbeitung für die Spezialbefliegungen von swisstopo – direkt aus dem
-STAC-Katalog, im Browser, lokal unter Windows.**
+**Fernerkundung und Geoprocessing mit STAC-Assets, direkt im Browser. Optimiert für die
+Spezialbefliegungen von swisstopo.**
 
-> **Ein Mod von God's Eye View.** Tell’s Auge ist eine umgebaute und auf Schweizer Geodaten
-> abgestimmte Fassung des Open-Source-Projekts
-> [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) von Bilawal Sidhu
-> (MIT-Lizenz, Basis: Upstream-Stand `c733e4d2a`). Neu sind die Anbindung der STAC-Collection
-> `ch.swisstopo.spezialbefliegungen`, die Geoverarbeitungs-Werkzeuge, die Schweizer
-> Bezugssysteme (LV95 / LN02) und eine Oberfläche im Stil von ArcGIS Pro. Die
-> Original-Funktionen (Live-Flüge, Satelliten, Kameras …) sind weiterhin da, aber Nebensache.
+Wie viel Eis hat ein Gletscher seit 2016 verloren? Wo hat ein Murgang Material abgetragen, wo
+abgelagert? Die Daten dafür sind öffentlich: Orthofotos, Oberflächenmodelle und Punktwolken
+liegen als STAC-Assets in der Cloud. Tell’s Auge macht sie ohne Umweg nutzbar. Gebiet
+wählen, Layer einschalten, durch die Jahre gehen, rechnen, exportieren.
+
+Heruntergeladen wird dafür nichts: Die App liest aus den Cloud-Formaten COG und COPC nur die
+Teile, die es für Ansicht und Rechnung braucht. Resultate entstehen lokal auf dem eigenen
+Rechner und lassen sich mit Metadaten für QGIS und andere GIS exportieren.
+
+**Wofür Tell’s Auge gedacht ist**
+
+| Anwendung | Beispiel |
+|---|---|
+| **Gletscher und Kryosphäre** | Höhen- und Volumenänderung zwischen zwei GLAMOS-Befliegungen, Höhenprofil über alle Jahre |
+| **Naturereignisse** | Rapid-Mapping-Daten nach Murgang oder Bergsturz sichten, Abtrag und Ablagerung abschätzen |
+| **Geländeanalyse** | Hillshade, Neigung, Exposition, Höhenlinien und Zonenstatistik aus Höhenrastern |
+| **Punktwolken** | COPC rastern, Dichte und Klassen auswerten, Querprofile schneiden |
+| **Datenkontrolle** | Items und Assets einer STAC-Collection suchen, prüfen und vergleichen |
+
+**Für wen:** Fachleute aus Geomatik, Fernerkundung, Glaziologie und Naturgefahren sowie alle,
+die Schweizer Befliegungsdaten ansehen und auswerten wollen, ohne zuerst Gigabytes
+herunterzuladen.
+
+**Besonders abgestimmt** ist die App auf die STAC-Collection
+`ch.swisstopo.spezialbefliegungen` mit den Aufträgen **GLAMOS** (Gletscher) und **Rapid
+Mapping** (Ereignisse): eigene Layer je Produkt, eine Zeitachse über alle Befliegungen und
+LV95 / LN02 als Bezugssysteme. Weitere STAC-Kataloge und eigene Dateien lassen sich
+dazuladen und mit denselben Werkzeugen auswerten.
+
+> **Ein Mod von God's Eye View.** Tell’s Auge baut auf dem Open-Source-Projekt
+> [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) von Bilawal Sidhu auf
+> (MIT-Lizenz, Basis: Upstream-Stand `c733e4d2a`). Neu sind die STAC-Anbindung, die
+> Geoverarbeitung, die Schweizer Bezugssysteme und eine Oberfläche im Stil von ArcGIS Pro.
+> Die [Original-Funktionen](#original-funktionen-von-gods-eye-view) (Live-Flüge, Satelliten,
+> Kameras …) sind weiterhin da, aber Nebensache.
 
 <img width="2542" height="1267" alt="image" src="https://github.com/user-attachments/assets/606613bc-8043-481f-9dc8-70fde0ecf0a1" />
 Abbildung 1: "Silvretta" DOPmosaik RGBN 8BIT, STAC-Asset (COGTIFF)
-
->
->
 
 <img width="2536" height="1264" alt="image" src="https://github.com/user-attachments/assets/7ee09229-636f-45d6-ad83-ffefe1f14b97" />
 Abbildung 2: Höhenprofil bei "Silvretta" 2026 & 2016 (sowie swissALTI3D)
@@ -42,18 +67,20 @@ Abbildung 2: Höhenprofil bei "Silvretta" 2026 & 2016 (sowie swissALTI3D)
 
 ## Auf einen Blick
 
-- **Alle Spezialbefliegungen seit 2009** (GLAMOS und Rapid Mapping) als Layer auf einem
-  3D-Globus: Orthofotos, Oberflächenmodelle, Reliefschattierungen und Punktwolken, mit einer
-  Zeitleiste über die Jahre.
-- **Direkt aus der Cloud:** Die Dateien werden nicht heruntergeladen. Gelesen werden nur die
-  nötigen Teile der COGs und COPCs (HTTP-Range).
-- **Geoverarbeitung im Browser:** Höhenprofil über alle Jahre, DSM-Differenz (DoD), Swipe,
-  Messen, Kartenlayout und Export, dazu das Register **STAC - Item/Asset** zur Kontrolle der
-  Collection.
-- **Schweizer Bezugssysteme durchgehend:** Lage in LV95 (EPSG:2056), Höhen in LN02
-  (EPSG:5728). Koordinaten lassen sich auch in WGS 84 und LV03 eingeben.
-- **Ohne Login, ohne API-Key und ohne GDAL/QGIS-Installation.** Start per Doppelklick;
-  Node.js bringt der Launcher selbst mit.
+- **Alle Spezialbefliegungen seit 2009** (GLAMOS und Rapid Mapping) auf einem 3D-Globus oder
+  einer 2D-Karte in LV95: Orthofotos, Oberflächenmodelle, Reliefschattierungen und
+  Punktwolken.
+- **Zeitachse mit Assets:** Gelbe Markierungen zeigen, wann der Kartenausschnitt beflogen
+  wurde. Ein Klick wechselt auf dieses Datum.
+- **STAC-Suche über mehrere Kataloge** (swisstopo, Planetary Computer, Earth Search …), nach
+  Ausschnitt und Zeitraum; COG und COPC werden direkt als Layer geladen.
+- **Geoprocessing im Browser:** DSM-Differenz, Höhenprofil, Hillshade, Neigung und Exposition,
+  Höhenlinien, Zonenstatistik, Zeitreihen und Punktwolken-Auswertung.
+- **Export mit Metadaten:** Ausdehnung, Bezugssystem, Zeitstand, Herkunft und Lizenz gehen
+  mit, soweit sie bekannt sind.
+- **Schweizer Bezugssysteme:** Lage in LV95 (EPSG:2056), Höhen in LN02 (EPSG:5728).
+- **Ohne Login, API-Key oder GDAL/QGIS-Installation.** Start per Doppelklick; Node.js bringt
+  der Launcher selbst mit.
 
 ---
 
@@ -81,7 +108,14 @@ Layern:
 | **DSM-PointCloud** | `…-pointcloud.copc.laz` | Punktwolke (COPC). Geladen werden nur die Oktree-Knoten im Blickfeld, höchstens 2 Mio. Punkte |
 
 **Zeit:** Jeder Layer zeigt alle Befliegungen *eines* Jahres zusammen. Das Jahr folgt der
-Zeitleiste (die zeitlich nächste Befliegung; im Live-Modus die jüngste).
+Zeitachse am unteren Rand (die zeitlich nächste Befliegung; im Live-Modus die jüngste). Die
+Achse erscheint, sobald ein Layer mit Zeitstand eingeschaltet ist:
+
+- **Gelbe Markierungen** sind die Assets der *eingeschalteten* Layer im Kartenausschnitt. Sie
+  passen sich an, wenn sich der Ausschnitt oder die Layer-Auswahl ändert.
+- **Klick auf eine Markierung** stellt die Zeit auf dieses Datum und holt die Befliegung nach
+  vorne. Eine Zahl steht für mehrere nahe Assets; jeder Klick geht zum nächsten.
+- **Mausrad** zoomt die Achse, **Doppelklick** zeigt sie wieder ganz.
 
 **Weitere Schweizer Layer:** SWISSIMAGE 10 cm, Landeskarte farbig, swissALTI3D-Relief
 (DTM-Hillshade), swissSURFACE3D-Relief (DSM-Hillshade) und das Niederschlagsradar von
@@ -104,19 +138,29 @@ Werkzeug schliesst das vorherige.
 
 | Ribbon-Gruppe | Werkzeug | Was es macht |
 |---|---|---|
-| Suche | **STAC - Item/Asset** | Die Collection kontrollieren: Items filtern, Assets prüfen, Links exportieren, herunterladen, hinzoomen |
-| | **Ort / Suche** | Ort oder Adresse suchen |
+| Daten | **Importieren** | Eigene Dateien (GeoJSON, KML, KMZ, GPX, COG, COPC; auch per Drag & Drop) und Online-Daten laden |
+| | **Exportieren** | Die Assets aller Befliegungen im Ausschnitt herunterladen oder ein GDAL/PDAL-Skript nur für den Ausschnitt erzeugen |
+| Suche | **STAC-GLAMOS/RM** | Register «STAC - Item/Asset»: die Collection der Spezialbefliegungen kontrollieren: filtern, prüfen, herunterladen, hinzoomen |
+| | **STAC-Suche** | STAC-Kataloge weltweit im Ausschnitt durchsuchen und Assets als Layer laden |
 | | **Koordinaten** | Koordinaten in WGS 84, LV95 oder LV03 eingeben und hinfliegen |
+| Selection, Create und Edit Features | | Features auswählen, eigene Layer anlegen, zeichnen und bearbeiten |
+| Attributtabelle | | Attribute ansehen, Felder bearbeiten und berechnen, Statistik als Grafik |
 | Analyse | **Data-Info** | Einen Datensatz anklicken: Quelle, Stand, Befliegung, Links zum STAC-Item |
 | | **Info-XYZ** | Einen Punkt anklicken: Koordinaten (LV95, WGS 84) und Höhe (LN02) |
-| | **Messen** | Strecke oder Fläche; jeder Wert mit seinem Bezugssystem (siehe [Methoden](#bezugssysteme-und-methoden)) |
-| | **Swipe** | Zwei Bilder links und rechts einer verschiebbaren Linie vergleichen: SWISSIMAGE, nur Basemap oder Befliegungen beliebiger Jahre |
-| Geoprocessing | **Höhenprofil** | Linie zeichnen: Gelände und die DSM aller Jahre entlang der Linie, mit Kennzahlen, PDF und CSV |
-| | **DSM-Differenz** | DSM-1 minus DSM-2 zweier Befliegungen (DoD) als temporärer Layer, Export als COG oder TIFF |
-| Create | **Karte erstellen** | Druckbare Karte des Ausschnitts (A4/A3) mit LV95-Koordinatennetz, als PDF |
-| Daten | **Exportieren** | Die Assets aller Befliegungen im Ausschnitt herunterladen oder ein GDAL/PDAL-Skript nur für den Ausschnitt erzeugen |
-| | **Importieren** | Eigene GeoJSON-, KML-, KMZ- und GPX-Dateien anzeigen (auch per Drag & Drop) |
-| Teilen | **Link kopieren** | Link auf die aktuelle Ansicht |
+| | **Messen** | Strecke oder Fläche, jeder Wert mit seinem Bezugssystem (siehe [Methoden](#bezugssysteme-und-methoden)) |
+| | **Swipe** | Zwei Bilder links und rechts einer verschiebbaren Linie vergleichen |
+| Raster-DSM/DTM Functions | **Hillshade** | Reliefschattierung mit wählbarem Sonnenstand, auch multidirektional |
+| | **Neigung & Exposition** | Neigung in Grad oder Prozent, Exposition in Grad |
+| | **DSM-Differenz** | DSM-1 minus DSM-2 zweier Befliegungen (DoD) als temporärer Layer |
+| | **Höhenprofil** | Gelände und die DSM aller Jahre entlang einer Linie, mit Kennzahlen, PDF und CSV |
+| | **Höhenlinien** | Aus einem Höhenraster im Ausschnitt oder in einem gezeichneten Polygon |
+| | **Punkt-Höhen-Zeitreihe** | Höhe eines Punkts in allen Befliegungen, mit Trend (Sen) und Signifikanz |
+| | **Zonenstatistik** | Höhen, Fläche und Volumen in einem Polygon, auch gegen ein Referenz-DSM |
+| DSM/DTM-PointCloud Functions | **Punktwolke rastern** | DSM, tiefster oder mittlerer Punkt oder Punktdichte je Zelle |
+| | **Statistik, Querprofil** | Dichte, Höhen und Klassen in einem Polygon; Schnitt entlang einer Linie |
+| | **Virtuelle Punktwolke** | Alle Punktwolken im Ausschnitt als VPC für QGIS und PDAL |
+| Erstellen, Teilen | **Karte erstellen** | Druckbare Karte (A4/A3) mit LV95-Koordinatennetz, als PDF |
+| | **Link kopieren** | Link auf die aktuelle Ansicht |
 
 Die Statusleiste zeigt die Koordinaten des Mauszeigers: mit der Basemap swisstopo 3D über
 der Schweiz in LV95 mit LN02-Höhe, sonst in WGS 84.
@@ -163,7 +207,7 @@ Die ITEM-Liste lädt die Brücke schon beim Start von Tell’s Auge, parallel zu
 Alle), Jahr, Gebiet, Asset-Key oder Dateiendung (Vorgabe: tif/tiff und copc.laz/laz),
 Assets prüfen (HEAD: Status, Grösse, Datum), Links exportieren (STAC-Browser, STAC-JSON,
 Download-Links) und herunterladen. **Zoom to Asset** schaltet den passenden Layer ein, setzt
-die Zeitleiste auf die Befliegung und zoomt hin. Einzelfotos (JPG) öffnen sich in einem
+die Zeitachse auf die Befliegung und zoomt hin. Einzelfotos (JPG) öffnen sich in einem
 eigenen Register. Die Arbeit macht eine lokale Python-Brücke (`stac/stac_bridge.py`), die
 der Launcher mitstartet.
 
@@ -182,6 +226,16 @@ speichern» erzeugt das PDF.
 - **Nur den Ausschnitt:** ein Windows-Skript (`.bat`) mit `gdal_translate -projwin …
   /vsicurl/…` und `pdal translate --readers.copc.bounds`, auszuführen in der OSGeo4W-Shell
   (z. B. nach `call "<QGIS>\bin\o4w_env.bat"`). Nur hierfür braucht es GDAL/PDAL.
+
+- **Berechnete und importierte Layer** (Export-Symbol im Contents Pane): Raster als COG,
+  GeoTIFF, ASCII Grid, XYZ oder PNG, Vektoren als GeoJSON, Shapefile, KML, GPX, DXF oder CSV,
+  Punktwolken als LAS oder XYZ, mit wählbarem Bezugssystem.
+
+**Metadaten:** Neben jeder Layer-Datei liegt eine gleichnamige `.qmd`-Datei (beim Shapefile im
+ZIP). QGIS liest sie beim Laden automatisch und zeigt unter *Layer Properties › Information*
+Titel, Beschreibung, räumliche und zeitliche Ausdehnung, Lizenz, Anbieter, Links und
+Verarbeitungsschritte. Beide Dateien müssen im gleichen Ordner bleiben. GeoTIFF tragen die
+Angaben zusätzlich in sich (`gdalinfo`). Unbekannte Angaben bleiben leer.
 
 ---
 
@@ -271,7 +325,7 @@ Zustand (`?welcome=0` startet ohne, `?welcome=1` wendet die Ansicht erneut an).
 1. **Daten zeigen:** Im Contents Pane *Schweiz › swisstopo › Spezialbefliegungen - GLAMOS*
    aufklappen und **DOP** einschalten. Über den Alpen wechselt die Basemap von selbst auf
    swisstopo 3D.
-2. **Jahr wählen:** Mit der Zeitleiste unten durch die Jahre gehen; der Layer zeigt jeweils
+2. **Jahr wählen:** Auf der Zeitachse unten eine gelbe Markierung anklicken; der Layer zeigt jeweils
    alle Befliegungen des Jahres.
 3. **Hinfliegen:** Mit **Koordinaten** eine LV95-Koordinate eingeben, z. B. einen Gletscher,
    oder über **STAC - Item/Asset › Zoom to Asset**.
@@ -445,7 +499,7 @@ Die App verlangt Node **24.x (≥ 24.14) oder 26.x** (`engines` in
 | Fenster schliesst sofort / «Python nicht gefunden» | Python ≥ 3.10 installieren. Die Batch-Datei versucht zuerst `py -3`, dann `python` |
 | «Die App fehlt in …\tells-eye-view» | Das Projekt ist unvollständig: neu klonen (siehe [Installation](#installation)) |
 | Register STAC - Item/Asset: «Die STAC-Brücke läuft nicht» | Über `Tell's Auge` bzw. `bat\TellsAuge.bat` starten (nicht `npm run dev`). Fehlt `requests`, zeigt das Register den Installationsbefehl |
-| Layer der Spezialbefliegungen bleiben leer | Zeitleiste prüfen: nicht jedes Gebiet wird jedes Jahr beflogen. **Data-Info** zeigt, welche Befliegung an einem Punkt liegt |
+| Layer der Spezialbefliegungen bleiben leer | Zeitachse prüfen: nicht jedes Gebiet wird jedes Jahr beflogen. **Data-Info** zeigt, welche Befliegung an einem Punkt liegt |
 | «Port 4173 belegt – versuche nächsten» | Kein Fehler; der Launcher nimmt 4174 usw. Einstellungen im Browser gelten pro Port |
 | Seite bleibt weiss / Fehler nach Update | `--fresh`, im Browser **Ctrl+F5** |
 | Globus ruckelt stark | Hardwarebeschleunigung im Browser aktivieren (`chrome://gpu` bzw. `edge://gpu`) |
