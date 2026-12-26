@@ -316,11 +316,21 @@
     "Select Feature",
     "Select by attribute",
     "Select by location",
-    "Start Edit",
     "Symbol",
     "Text",
     "tool group|Selection",
-    "Create Features"
+    "Create Features",
+    "Draw",
+    "Optional",
+    "Start Editing",
+    "KML-draw",
+    "Vertex Editor",
+    "Features",
+    "Add Field",
+    "Edit Field",
+    "Calculate Field",
+    "Visualize Statistics",
+    "Asset"
   ],
   "es": [
     "1 min/s",

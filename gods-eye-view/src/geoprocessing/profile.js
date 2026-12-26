@@ -1,5 +1,6 @@
 import { formatDate, formatNumber, t } from '../i18n/index.js';
 import { lv95ToWgs84 } from '../data/lv95.js';
+import { crsSync } from '../data/crsRegistry.js';
 
 /**
  * @file Höhenprofil entlang einer Linie: Abtastung, Kennzahlen, Diagramm
@@ -15,7 +16,8 @@ import { lv95ToWgs84 } from '../data/lv95.js';
  *    (geprüft am Silvrettagletscher: Stand 2023 statt 2019); das Jahr kommt
  *    aus der STAC-Collection ch.swisstopo.swissalti3d.
  *  - Oberflächen: DSM-Raster der Spezialbefliegungen (LN02), bilinear an
- *    denselben Stützpunkten.
+ *    denselben Stützpunkten; dazu importierte und berechnete Höhenraster in
+ *    jedem Koordinatensystem (Höhen im Bezug der Datei, nicht umgerechnet).
  * Differenz je Kurve: Höhe der Kurve minus Höhe des jüngsten DSM an den
  * Stützpunkten, die beide abdecken; positiv = die Kurve liegt höher als das
  * jüngste DSM (z.B. eine ältere Gletscheroberfläche).
@@ -30,6 +32,10 @@ export const SERIES_COLORS = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#E69F
 /** Ab der 7. Oberfläche dieselben Farben gestrichelt (SVG-Einheiten). */
 export const SERIES_DASH = '7 4';
 const TERRAIN_COLOR = '#6b5636';
+
+/** Lagebezug eines Profils als Text: LV95, ausserhalb der Schweiz UTM (importierte Höhenraster). */
+export const profileCrs = (epsg) => (!epsg || epsg === 2056 ? 'CH1903+ / LV95 (EPSG:2056)' : `${crsSync(epsg)?.name ?? ''} (EPSG:${epsg})`.trim());
+const isSwiss = (profile) => !profile.epsg || profile.epsg === 2056;
 
 /** Farbe und Strichart der `index`-ten Oberfläche (0 = jüngste). */
 export function seriesStyle(index) {
@@ -337,8 +343,8 @@ export function profileSvg(
   parts.push(`<text x="${margin.left}" y="${margin.top - 10}" font-size="14" font-weight="700" fill="${ink}">A</text>`);
   parts.push(`<text x="${width - margin.right}" y="${margin.top - 10}" text-anchor="end" font-size="14" font-weight="700" fill="${ink}">B</text>`);
   // Achsbeschriftungen
-  parts.push(`<text x="${margin.left + plotW / 2}" y="${height - 14}" text-anchor="middle" font-size="13" fill="${ink}">${esc(t('Distance along the profile line [m] · horizontal in CH1903+ / LV95 (EPSG:2056)'))}</text>`);
-  parts.push(`<text transform="translate(18 ${margin.top + plotH / 2}) rotate(-90)" text-anchor="middle" font-size="13" fill="${ink}">${esc(t('Height [m a.s.l.] · LN02 (EPSG:5728)'))}</text>`);
+  parts.push(`<text x="${margin.left + plotW / 2}" y="${height - 14}" text-anchor="middle" font-size="13" fill="${ink}">${esc(t('Distance along the profile line [m] · horizontal in {crs}', { crs: profileCrs(profile.epsg) }))}</text>`);
+  parts.push(`<text transform="translate(18 ${margin.top + plotH / 2}) rotate(-90)" text-anchor="middle" font-size="13" fill="${ink}">${esc(isSwiss(profile) ? t('Height [m a.s.l.] · LN02 (EPSG:5728)') : t('Height [m] · height reference of the source'))}</text>`);
   parts.push(`<text x="${width - margin.right}" y="${height - 14}" text-anchor="end" font-size="11" fill="${dim}">${esc(t('Vertical exaggeration {factor}×', { factor: fmt(exaggeration, exaggeration < 10 ? 1 : 0) }))}</text>`);
   // Keine Legende in der Grafik: die Tabelle darunter nennt jede Kurve.
   parts.push('</svg>');
@@ -418,7 +424,8 @@ export function profileSubtitle(profile) {
 
 /** CSV (Semikolon, Dezimalpunkt, UTF-8 mit BOM für Excel). */
 export function profileCsv(profile) {
-  const head = ['distanz_m', 'E_LV95', 'N_LV95', ...profile.series.map((series) => `${series.label} [m LN02]`)];
+  const system = isSwiss(profile) ? 'LV95' : `EPSG${profile.epsg}`;
+  const head = ['distanz_m', `E_${system}`, `N_${system}`, ...profile.series.map((series) => `${series.label.replaceAll(';', ',')} [${series.own ? 'm' : 'm LN02'}]`)];
   const lines = [head.join(';')];
   profile.samples.forEach((sample, i) => {
     lines.push(

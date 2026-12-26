@@ -199,6 +199,10 @@ export class PanelLayoutController {
       if (!panel) continue;
       stack.insertBefore(panel, globalContextPanel);
     }
+    // "Werkzeuge" ist das letzte Register der rechten Leiste (Vorgabe von
+    // Lukas): links bleibt das Contents Pane offen.
+    const toolPanel = document.getElementById('utilities-panel');
+    if (toolPanel) (document.getElementById('symbology-panel') ?? globalContextPanel)?.after(toolPanel);
     if (typeof ResizeObserver !== 'undefined') {
       this._rightStackResizeObserver = new ResizeObserver(() => {
         this._scheduleRightPanelLayout();
@@ -212,6 +216,7 @@ export class PanelLayoutController {
         this._streetLevelPanel,
         globalContextPanel,
         document.getElementById('symbology-panel'),
+        toolPanel,
         document.getElementById('radio-panel'),
       ]) {
         if (panel) this._rightStackResizeObserver.observe(panel);

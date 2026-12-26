@@ -2,6 +2,7 @@ import * as Cesium from 'cesium';
 import { formatNumber, t } from '../i18n/index.js';
 import { NO_IMAGERY_HOST, resolveImageryHost } from '../maps/imageryHost.js';
 import { lv95ToWgs84, mercatorTileLattice } from '../data/lv95.js';
+import { crsSync, transformBox } from '../data/crsRegistry.js';
 import { SWISS_IMAGERY_RANK, addRankedImageryLayer } from '../data/swissImageryOrder.js';
 import { writeGeoTiff } from '../export/geotiff.js';
 import { requestExport } from '../export/exportDialog.js';
@@ -80,8 +81,17 @@ export function formatVolume(value) {
 
 const toCss = ([r, g, b]) => `rgb(${r}, ${g}, ${b})`;
 
-/** Umschliessendes WGS84-Rechteck [W, S, O, N] eines LV95-Rasters. */
-export function gridBoundsWgs84({ originX, originY, width, height, res }) {
+/** System eines Rasters: LV95 als Vorgabe, ausserhalb der Schweiz UTM (Importe). */
+const crsOfGrid = (grid) => crsSync(grid.epsg || 2056);
+const isLv95 = (grid) => !grid.epsg || grid.epsg === 2056;
+/** Bezugssystem als Text; die Höhen von Importen haben ihren eigenen Bezug. */
+const crsLine = ({ grid, mixed }) =>
+  `${isLv95(grid) ? 'CH1903+ / LV95 (EPSG:2056)' : `EPSG:${grid.epsg} · ${crsOfGrid(grid)?.name ?? ''}`} · ${mixed ? t('heights as in the input rasters') : 'LN02 (EPSG:5728)'}`;
+
+/** Umschliessendes WGS84-Rechteck [W, S, O, N] eines Rasters. */
+export function gridBoundsWgs84(grid) {
+  const { originX, originY, width, height, res } = grid;
+  if (!isLv95(grid)) return transformBox([originX, originY - height * res, originX + width * res, originY], crsOfGrid(grid), crsSync(4326));
   const corners = [
     lv95ToWgs84(originX, originY),
     lv95ToWgs84(originX + width * res, originY),
@@ -94,10 +104,10 @@ export function gridBoundsWgs84({ originX, originY, width, height, res }) {
 }
 
 /**
- * Das Ergebnis als GeoTIFF (Float32, NoData −9999, EPSG:2056) mit den
+ * Das Ergebnis als GeoTIFF (Float32, NoData −9999, System des Rasters) mit den
  * Herkunftsangaben als GDAL-Metadaten; `cog`: mit Übersichten (COG).
  */
-export function dsmDiffTiff({ grid, a, b }, { cog = true } = {}) {
+export function dsmDiffTiff({ grid, a, b, mixed = false }, { cog = true } = {}) {
   return writeGeoTiff({
     ...grid,
     cog,
@@ -106,7 +116,7 @@ export function dsmDiffTiff({ grid, a, b }, { cog = true } = {}) {
       DSM_1: `${a.flightId} (${a.date}) ${a.href}`,
       DSM_2: `${b.flightId} (${b.date}) ${b.href}`,
       METHOD: `DSM-1 minus DSM-2, bilinear, cell ${grid.res} m`,
-      CRS: 'CH1903+ / LV95 (EPSG:2056), heights LN02 (EPSG:5728)',
+      CRS: `${isLv95(grid) ? 'CH1903+ / LV95 (EPSG:2056)' : `EPSG:${grid.epsg}`}, heights ${mixed ? 'as in the input rasters' : 'LN02 (EPSG:5728)'}`,
       // TIFF-ASCII: einfacher Apostroph.
       SOFTWARE: "Tell's Auge",
       CREATED: new Date().toISOString(),
@@ -184,8 +194,9 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
   function valueAt(entry, point) {
     if (!entry || !Number.isFinite(point?.east) || !Number.isFinite(point?.north)) return undefined;
     const { grid } = entry;
-    const col = Math.floor((point.east - grid.originX) / grid.res);
-    const row = Math.floor((grid.originY - point.north) / grid.res);
+    const [x, y] = isLv95(grid) ? [point.east, point.north] : crsOfGrid(grid).forward(...crsSync(2056).inverse(point.east, point.north));
+    const col = Math.floor((x - grid.originX) / grid.res);
+    const row = Math.floor((grid.originY - y) / grid.res);
     if (col < 0 || row < 0 || col >= grid.width || row >= grid.height) return undefined;
     return grid.values[row * grid.width + col];
   }
@@ -226,7 +237,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
       maximumLevel: 22,
       tileDiscardPolicy: undefined,
       errorEvent: new Cesium.Event(),
-      credit: new Cesium.Credit(t('DSM-DIFF · own calculation from swisstopo special flights')),
+      credit: new Cesium.Credit(entry.mixed ? t('DSM-DIFF · own calculation') : t('DSM-DIFF · own calculation from swisstopo special flights')),
       proxy: undefined,
       hasAlphaChannel: true,
       getTileCredits: () => undefined,
@@ -234,7 +245,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
       // Cesium erwartet ein Promise (oder undefined); ein direkt zurückgegebenes
       // Bild hält die ganze Darstellung an ("imagePromise.then is not a function").
       async requestImage(x, y, level) {
-        const lattice = mercatorTileLattice(x, y, level, TILE_SIZE, 8);
+        const lattice = mercatorTileLattice(x, y, level, TILE_SIZE, 8, crsOfGrid(entry.grid).forward);
         const { step, nodes, eastAt, northAt } = lattice;
         const rgba = new Uint8ClampedArray(TILE_SIZE * TILE_SIZE * 4);
         let painted = false;
@@ -419,6 +430,8 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     updateResult,
     getResults: () => results.map(describe),
     getResultById: (id) => byId(id),
+    /** Ein eigener Bildlayer eines Ergebnisses (Swipe); der Aufrufer hängt ihn ein und ab. */
+    imageryFor: (id) => (byId(id) ? new Cesium.ImageryLayer(provider(byId(id))) : null),
     /** Änderungen an den Ergebnissen (Werkzeug DSM-Differenz). */
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {};
@@ -509,7 +522,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
               title: entry.name,
               baseName: entry.name === 'DSM-DIFF' ? `DSM-DIFF_${entry.a.date}_${entry.b.date}` : entry.name,
               bbox: gridBoundsWgs84(entry.grid),
-              sourceEpsg: 2056,
+              sourceEpsg: entry.grid.epsg || 2056,
               raster: { grid: entry.grid, heights: false, unit: 'm', style: { mode: 'single', bands: [0], ramp: 'rdbu', min: [-5], max: [5] } },
             }),
         };
@@ -551,7 +564,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
             label: 'Δh (DSM-1 − DSM-2)',
             hint: `${entry.a.date} − ${entry.b.date}`,
             value: value === value ? signed(value) : t('No data'),
-            crs: 'EPSG:5728',
+            crs: entry.mixed ? undefined : 'EPSG:5728',
           },
         ],
         copy: value === value ? value.toFixed(2) : '',
@@ -577,13 +590,13 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
         list.push({
           rank: 0,
           title: entry.name || 'DSM-DIFF',
-          subtitle: `${entry.a.date} − ${entry.b.date} · ${entry.a.flightId} − ${entry.b.flightId}`,
+          subtitle: [`${entry.a.date} − ${entry.b.date}`, `${entry.a.flightId} − ${entry.b.flightId}`].filter((text, i, all) => all.indexOf(text) === i).join(' · '),
           rows: [
             { label: 'Δh (DSM-1 − DSM-2)', value: value === value ? signed(value) : t('No data') },
             { label: 'DSM-1', value: `${entry.a.date} · ${entry.a.groupLabel}` },
             { label: 'DSM-2', value: `${entry.b.date} · ${entry.b.groupLabel}` },
             { label: t('Cell size'), value: metres(entry.grid.res, entry.grid.res < 1 ? 1 : 0) },
-            { label: t('Reference system'), value: 'CH1903+ / LV95 (EPSG:2056) · LN02 (EPSG:5728)' },
+            { label: t('Reference system'), value: crsLine(entry) },
           ],
         });
       }

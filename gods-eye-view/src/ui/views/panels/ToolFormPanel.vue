@@ -87,6 +87,17 @@ function optionBlocks(options = []) {
           <span>{{ field.label }}</span>
           <input type="text" :value="field.value" :placeholder="field.placeholder" spellcheck="false" :disabled="view.busy" @input="field.lazy || setField(field.id, $event.target.value)" @change="field.lazy && setField(field.id, $event.target.value)" @keydown.enter="field.submit && act(field.submit)" />
         </label>
+        <!-- Datum in Schweizer Schreibweise (13.03.2023), getippt oder aus dem Kalender. -->
+        <div v-else-if="field.type === 'date'" class="draw-export-field">
+          <span>{{ field.label }}</span>
+          <div class="tool-pane-date">
+            <input type="text" inputmode="numeric" :aria-label="field.label" :value="field.value" :placeholder="field.placeholder" :disabled="view.busy" @input="setField(field.id, $event.target.value)" @change="setField(`${field.id}:done`, $event.target.value)" @keydown.enter="field.submit && (setField(`${field.id}:done`, $event.target.value), act(field.submit))" />
+            <button type="button" class="tool-pane-icon" :aria-label="t('Open calendar')" :title="t('Open calendar')" :disabled="view.busy" @click="$event.currentTarget.nextElementSibling.showPicker?.()">
+              <span class="material-symbols-outlined" aria-hidden="true">calendar_month</span>
+            </button>
+            <input type="date" tabindex="-1" aria-hidden="true" :value="field.iso" @change="setField(`${field.id}:done`, $event.target.value)" />
+          </div>
+        </div>
         <!-- Suche mit Vorschlägen (STAC-Anbieter, Collections): Tippen filtert, Wahl übernimmt. -->
         <label v-else-if="field.type === 'search'" class="draw-export-field">
           <span>{{ field.label }}</span>

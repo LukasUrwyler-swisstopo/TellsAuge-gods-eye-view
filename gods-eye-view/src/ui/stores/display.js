@@ -81,6 +81,8 @@ export const useDisplayStore = defineStore('gev-display', () => {
   const features = shallowRef(null);
   /** Ribbon ▸ Ansicht (ui/viewHistory.js): { canBack, canForward, hasAsset }. */
   const viewHistory = shallowRef(null);
+  /** Attributtabellen (features/attributeController.js): { tables, panes }. */
+  const attributes = shallowRef(null);
   /** Ribbon ▸ Viewer ▸ Basemap: die Galerie (maps/basemapControl.js). */
   const basemapGallery = shallowRef(null);
   /**
@@ -94,7 +96,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
   }
   /** @param {string} slot @param {object|null} next */
   function publishGeo(slot, next) {
-    const target = { dsmDiff, profileTool, measure, assetExport, swipe, assetPick, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, features, viewHistory, basemapGallery }[slot];
+    const target = { dsmDiff, profileTool, measure, assetExport, swipe, assetPick, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, features, viewHistory, attributes, basemapGallery }[slot];
     if (target) target.value = next && markRaw(next);
   }
 
@@ -219,6 +221,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
     activeLayers,
     features,
     viewHistory,
+    attributes,
     basemapGallery,
     publishGeo,
     coordinateEntry,

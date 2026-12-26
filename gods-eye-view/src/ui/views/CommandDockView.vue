@@ -31,6 +31,7 @@ import CoordinateEntryDialog from './panels/CoordinateEntryDialog.vue';
 import OnlineImportDialog from './panels/OnlineImportDialog.vue';
 import { attachRibbonFit } from '../ribbonFit.js';
 import ExportPropertiesDialog from './panels/ExportPropertiesDialog.vue';
+import PointSectionDialog from './panels/PointSectionDialog.vue';
 import ZonalReportDialog from './panels/ZonalReportDialog.vue';
 
 // Das Register "Visuelle Presets" (Stile, Ansichten, Kartenquelle) entfällt:
@@ -146,6 +147,7 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   <ToolGroupRibbon group-id="selection-ribbon" group="selection" :label="t('Selection', { context: 'tool group' })" />
   <CreateRibbon />
   <ToolGroupRibbon group-id="edit-ribbon" group="edit" :label="t('Edit Features')" />
+  <ToolGroupRibbon group-id="attributes-ribbon" group="attributes" :label="t('Attribute table')" />
   <AnalysisRibbon />
   <ToolGroupRibbon group-id="heights-ribbon" group="heights" :label="t('Raster DSM/DTM functions')" />
   <ToolGroupRibbon group-id="pointcloud-ribbon" group="pointcloud" :label="t('DSM/DTM point cloud functions')" />
@@ -158,6 +160,7 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   <ExportPropertiesDialog />
   <!-- Zonenstatistik: Bericht als Pop-up mit PDF (gisTools/zonalReport.js) -->
   <ZonalReportDialog />
+  <PointSectionDialog />
   <!-- Koordinaten als Pop-up, solange das Pane "Werkzeuge" zu ist (sonst eingebettet dort) -->
   <CoordinateEntryDialog v-if="panels[TOOL_PANE_ID]?.collapsed !== false" />
   <!-- Daten ▸ Import ▸ Online: Adresse eines COG / einer COPC-Punktwolke -->

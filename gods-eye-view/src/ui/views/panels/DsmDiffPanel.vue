@@ -26,7 +26,7 @@ const start = () => activateTool('dsm-diff', () => act('openDsmDiff'), { display
 <template>
   <div class="tool-pane" data-tool-pane="dsm-diff">
     <template v-if="view">
-      <p class="tool-pane-note">{{ t('DSM-DIFF = DSM-1 minus DSM-2 (heights in LN02). Positive: DSM-1 higher, negative: lower. All DSM-Rasters of GLAMOS and Rapid Mapping of all years with data in the map view are offered, whether or not their layers are on.') }}</p>
+      <p class="tool-pane-note">{{ t('DSM-DIFF = DSM-1 minus DSM-2. Positive: DSM-1 higher, negative: lower. Offered are your imported and calculated elevation rasters (any coordinate system) and all DSM-Rasters of GLAMOS and Rapid Mapping of all years with data in the map view, whether or not their layers are on.') }}</p>
       <p v-if="view.loading" class="draw-export-status is-info" role="status">{{ t('Reading flight index …') }}</p>
       <AssetPickButton target="dsm-diff:aId" :disabled="busy" />
       <label class="draw-export-field">
@@ -98,7 +98,7 @@ const start = () => activateTool('dsm-diff', () => act('openDsmDiff'), { display
           </div>
           <p v-else class="tool-pane-note">{{ t('This browser cannot choose a folder: the file is downloaded.') }}</p>
         </div>
-        <p class="tool-pane-note">{{ t('Float32, CH1903+ / LV95 (EPSG:2056), NoData −9999, Deflate. The TFW world file places the TIFF in programs that do not read GeoTIFF keys.') }}</p>
+        <p class="tool-pane-note">{{ t('Float32, NoData −9999, Deflate; LV95 (EPSG:2056), outside Switzerland UTM. The TFW world file places the TIFF in programs that do not read GeoTIFF keys.') }}</p>
         <p v-if="view.exportStatus" class="draw-export-status" :class="`is-${view.exportStatusKind}`" role="status">{{ view.exportStatus }}</p>
         <div class="tool-pane-actions tool-pane-actions--end">
           <button type="button" @click="act('exportDsmDiff')">

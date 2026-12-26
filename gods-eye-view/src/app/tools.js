@@ -39,10 +39,16 @@ import { createGlobeRenderer } from '../features/globeRenderer.js';
 import { createMapOverlay } from '../features/overlay.js';
 import { createLabelPainter, createSelectionPainter } from '../features/painters.js';
 import { initFeatureEditor } from '../features/editController.js';
+import { requestExport } from '../export/exportDialog.js';
+import { initAttributeTables } from '../features/attributeController.js';
 import { FEATURE_LAYERS_ID, padBox } from '../features/featureLayersLayer.js';
 import { ANALYSIS_LAYER_ID } from '../gisTools/analysisLayer.js';
 import { zoomToExtent } from '../ui/zoomToLayer.js';
 import { initViewHistory } from '../ui/viewHistory.js';
+import { initAssetsInView } from '../time/assetsInView.js';
+import { worldClock } from '../time/worldClock.js';
+import { useWorldTimeStore } from '../ui/stores/worldTime.js';
+import { setVectorsAbove } from '../layers/swissSpecialFlights/pointCloudLayer.js';
 import { waitForStartView } from './startViewReady.js';
 import { t } from '../i18n/index.js';
 import { useWorkspaceStore } from '../ui/stores/workspace.js';
@@ -211,9 +217,17 @@ export function createApplicationTools({
   resortAllRankedImagery();
   defer(
     drawOrder.subscribe(() => {
-      if (resortAllRankedImagery()) viewer.scene.requestRender();
+      resortAllRankedImagery();
+      viewer.scene.requestRender();
     }),
   );
+  // Zeichnungen, KML, Feature-Layer und Höhenlinien liegen auf einer
+  // Punktwolke, wenn sie im Contents Pane weiter oben stehen, sonst darunter.
+  setVectorsAbove((cloudId) => {
+    const own = drawOrder.rankOf(cloudId) ?? drawOrder.rankOf(IMPORTED_LAYERS_ID) ?? 0;
+    return [DRAWINGS_LAYER_ID, FEATURE_LAYERS_ID, ANALYSIS_LAYER_ID, IMPORTED_LAYERS_ID].some((id) => dataManager.layers.get(id)?.enabled && (drawOrder.rankOf(id) ?? 0) >= own);
+  });
+  defer(() => setVectorsAbove(null));
   defer(() => setDrawRankProvider(null));
   const map2d = initMap2d({
     viewer,
@@ -236,6 +250,13 @@ export function createApplicationTools({
     toast: (text) => styleManager?._showToast?.(text),
   });
   defer(() => viewHistory.destroy());
+  // Zeitachse: gelbe Markierungen für die Assets im Kartenausschnitt.
+  const assetsInView = initAssetsInView({ viewer, map2d, clock: worldClock, publish: (marks) => useWorldTimeStore(applicationPinia).setAssets(marks) });
+  const offAssetMap = watch(() => displayStore.mapProjection?.active, () => assetsInView.refresh());
+  defer(() => {
+    offAssetMap();
+    assetsInView.destroy();
+  });
   // Rechte Register folgen der Layerauswahl (Layout ArcGIS Pro).
   const rightPaneSync = initRightPaneSync({
     setPanelCollapsed: (...args) => styleManager.setPanelCollapsed(...args),
@@ -280,6 +301,7 @@ export function createApplicationTools({
     }),
     initProfileTool({
       viewer,
+      dataManager,
       publish: geoPublisher('profileTool'),
       connect: connectDisplay,
       toast,
@@ -328,6 +350,7 @@ export function createApplicationTools({
     annotations: {
       ...annotations,
       list: () => [...featureHub.polygonMarks(), ...annotations.list()],
+      lines: () => featureHub.lineMarks(),
       onChange(listener) {
         const offs = [annotations.onChange?.(listener), featureHub.subscribe(({ what }) => what === 'data' && listener())];
         return () => offs.forEach((off) => typeof off === 'function' && off());
@@ -385,6 +408,22 @@ export function createApplicationTools({
     zoomTo: (box) => zoomToExtent(padBox(box)),
   });
   defer(() => featureEditor.destroy());
+  // KML-draw und eine Editier-Sitzung lösen einander ab (Vorgabe von Lukas);
+  // das Bearbeitete bleibt erhalten.
+  defer(watch(() => Boolean(displayStore.draw?.active), (on) => on && featureEditor.session && displayStore.act('stopFeatureEdit', true)));
+  defer(watch(() => Boolean(displayStore.features?.session), (on) => on && displayStore.draw?.active && displayStore.act('toggleDraw')));
+  // Ribbon ▸ Attributtabelle: je Layer ein Register, Formulare in "Werkzeuge".
+  const workspaceStore = useWorkspaceStore(applicationPinia());
+  const attributeTables = initAttributeTables({
+    hub: featureHub,
+    editor: featureEditor,
+    workspace: workspaceStore,
+    publish: (view) => displayStore.publishGeo('attributes', view),
+    connect: connectDisplay,
+    requestExport,
+  });
+  defer(() => attributeTables.destroy());
+  defer(watch(() => workspaceStore.active, () => attributeTables.tabChanged()));
   const offLabels = overlay.addPainter(createLabelPainter(featureHub));
   const offSelection = overlay.addPainter(createSelectionPainter(featureHub, { hidden: () => featureEditor.editedKey() }));
   const offOverlay = featureHub.subscribe(() => overlay.refresh());
@@ -457,7 +496,6 @@ export function createApplicationTools({
   }
   // Ribbon ▸ Register ▸ Map-Viewer hinzufügen: weitere Kartenregister mit
   // eigener Kamera und Layer-Auswahl (app/mapViewers.js).
-  const workspaceStore = useWorkspaceStore(applicationPinia());
   const mapViewers = initMapViewers({
     viewer,
     dataManager,

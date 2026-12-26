@@ -55,9 +55,10 @@ export async function readBandTile(cog, levelIndex, tileX, tileY, band = 0, { fe
 
 /**
  * Kacheln eines Bands einer Stufe, einmal geladen; Werte an beliebigen
- * Koordinaten im System des COG (bilinear, am Rand der Daten nächster Wert).
+ * Koordinaten im System des COG (bilinear, am Rand der Daten nächster Wert;
+ * `edge: 'nan'`: dort keiner, für Differenzen).
  */
-export function createBandSampler(cog, levelIndex, band = 0, { fetchImpl, signal } = {}) {
+export function createBandSampler(cog, levelIndex, band = 0, { fetchImpl, signal, edge = 'nearest' } = {}) {
   const level = cog.levels[levelIndex];
   const across = Math.ceil(level.width / level.tileWidth);
   const down = Math.ceil(level.height / level.tileHeight);
@@ -73,6 +74,25 @@ export function createBandSampler(cog, levelIndex, band = 0, { fetchImpl, signal
     const queue = [];
     for (let ty = ty0; ty <= ty1; ty += 1)
       for (let tx = tx0; tx <= tx1; tx += 1) if (!tiles.has(ty * across + tx)) queue.push([tx, ty]);
+    return load(queue, onTile);
+  }
+
+  /** Nur die Kacheln laden, in denen die Punkte [x, y] (und ihre Nachbarn) liegen. */
+  async function prefetchAt(points, onTile = () => {}) {
+    const wanted = new Set();
+    for (const [x, y] of points) {
+      const c = (x - cog.originX) / sx;
+      const r = (cog.originY - y) / sy;
+      for (const col of [Math.floor(c - 1), Math.floor(c + 1)])
+        for (const row of [Math.floor(r - 1), Math.floor(r + 1)]) {
+          if (col < 0 || row < 0 || col >= level.width || row >= level.height) continue;
+          wanted.add(Math.floor(row / level.tileHeight) * across + Math.floor(col / level.tileWidth));
+        }
+    }
+    return load([...wanted].filter((key) => !tiles.has(key)).map((key) => [key % across, Math.floor(key / across)]), onTile);
+  }
+
+  async function load(queue, onTile) {
     const total = queue.length;
     let done = 0;
     const worker = async () => {
@@ -97,10 +117,10 @@ export function createBandSampler(cog, levelIndex, band = 0, { fetchImpl, signal
 
   /** Bilinear an (x, y) im System des COG; fehlt ein Nachbar, der nächste Wert. */
   function sample(x, y) {
-    return bilinearAt(pixel, (x - cog.originX) / sx - 0.5, (cog.originY - y) / sy - 0.5);
+    return bilinearAt(pixel, (x - cog.originX) / sx - 0.5, (cog.originY - y) / sy - 0.5, edge !== 'nan');
   }
 
-  return { level, prefetch, pixel, sample };
+  return { level, prefetch, prefetchAt, pixel, sample };
 }
 
 /** Ausdehnung eines COG in seinem System [xmin, ymin, xmax, ymax]. */
@@ -183,7 +203,7 @@ export function summarize(values) {
  * @param {object} source `{cog, crs, band}`
  * @returns {Promise<{originX, originY, width, height, res, epsg, values: Float32Array}>}
  */
-export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fetchImpl, signal, onProgress = () => {}, maxCells = 9_000_000, resampling = 'bilinear', grid: fixedGrid = null } = {}) {
+export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fetchImpl, signal, onProgress = () => {}, maxCells = 9_000_000, resampling = 'bilinear', edge = 'nearest', grid: fixedGrid = null } = {}) {
   const sourceBox = cogBox(cog);
   const inWork = crs.epsg === work.epsg ? sourceBox : transformBox(sourceBox, crs, work);
   const box = inWork && intersect(inWork, bbox);
@@ -197,7 +217,7 @@ export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fe
   const cogArea = crs.epsg === work.epsg ? [originX, originY - height * res, originX + width * res, originY] : transformBox([originX, originY - height * res, originX + width * res, originY], work, crs);
   const cogRes = ((cogArea[2] - cogArea[0]) / width + (cogArea[3] - cogArea[1]) / height) / 2;
   const levelIndex = chooseCogLevel(cog.levels.map((level) => ({ pixelSize: level.pixelSize })), cogRes);
-  const sampler = createBandSampler(cog, levelIndex, band, { fetchImpl, signal });
+  const sampler = createBandSampler(cog, levelIndex, band, { fetchImpl, signal, edge });
   await sampler.prefetch(cogArea, (done, total) => onProgress(0.8 * (done / Math.max(1, total))));
   const at = gridTransform(grid, work, crs);
   const nearest = resampling === 'nearest';

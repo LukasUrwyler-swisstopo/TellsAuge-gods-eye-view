@@ -11,7 +11,7 @@ import { stretchRange, toneValue } from '../import/styledRaster.js';
 import { csvText, dxfText, gpxText, writeLas, wkt } from '../export/exportFormats.js';
 import { alignGrid, convertRes, crsChoices, resampleGrid } from '../export/exportDialog.js';
 import { terrainDerivative } from './terrain.js';
-import { PROVIDER_GROUPS, STAC_PROVIDERS, collectionThemes, datetimeRange, fetchStaticCollections, isStaticCatalogUrl, layerAsset, s3ToHttps, searchStaticItems } from './stacSearchTool.js';
+import { PROVIDER_GROUPS, STAC_PROVIDERS, collectionThemes, datetimeRange, fetchStaticCollections, isStaticCatalogUrl, layerAsset, s3ToHttps, searchStaticItems } from './stacApi.js';
 import { vpcItem } from './vpcTool.js';
 
 test('Koordinatensysteme: LV95 streng, UTM über proj4, Rechensystem nach Gebiet', () => {
@@ -254,7 +254,7 @@ test('GeoTIFF: benutzerdefiniertes LV95/LV03 (Esri/FME, ohne EPSG-Code) wird erk
 });
 
 test('STAC: Collections ohne Zugriff (CORS, Konto) werden erkannt und gemerkt', async () => {
-  const { createAccessChecker, probeCollectionAccess } = await import('./stacSearchTool.js');
+  const { createAccessChecker, probeCollectionAccess } = await import('./stacApi.js');
   const store = new Map();
   const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
   const COG = 'image/tiff; application=geotiff; profile=cloud-optimized';

@@ -5,9 +5,10 @@ import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIn
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
 import { ANALYSIS_LAYER_ID } from './analysisLayer.js';
 import { DSM_DIFF_LAYER_ID } from '../geoprocessing/dsmDiffLayer.js';
-import { createCogCache } from './rasterSources.js';
+import { createCogCache, onImportsChange } from './rasterSources.js';
 import { createContoursTool, createPointSeriesTool, createZonalTool } from './rasterTools.js';
 import { createPointCloudDsmTool, createPointCloudStatsTool } from './pointCloudTools.js';
+import { createPointCloudSectionTool } from './pointCloudSection.js';
 import { createStacSearchTool } from './stacSearchTool.js';
 import { createTerrainTool } from './terrainTools.js';
 import { createVpcTool } from './vpcTool.js';
@@ -38,6 +39,7 @@ export const GIS_TOOL_IDS = Object.freeze([
   'point-series',
   'pc-dsm',
   'pc-stats',
+  'pc-section',
   'vpc',
 ]);
 
@@ -133,6 +135,7 @@ export function initGisTools({
     createPointSeriesTool(ctx),
     createPointCloudDsmTool(ctx),
     createPointCloudStatsTool(ctx),
+    createPointCloudSectionTool(ctx),
     createVpcTool(ctx),
   ];
   const byId = new Map(tools.map((tool) => [tool.id, tool]));
@@ -159,6 +162,10 @@ export function initGisTools({
       for (const tool of tools) if (tool.isOpen) tool.present?.();
     }) || (() => {});
   for (const tool of tools) tool.present();
+  // Ein neuer Import steht in offenen Werkzeugen sofort zur Wahl.
+  const offImports = onImportsChange(imports(), () => {
+    for (const tool of tools) if (tool.isOpen && tool.id !== 'stac-search') void tool.refresh?.();
+  });
 
   return {
     tools: byId,
@@ -169,6 +176,7 @@ export function initGisTools({
     destroy() {
       disconnect?.();
       offBoard();
+      offImports();
       exportDialog.destroy();
       for (const tool of tools) {
         if (tool.isOpen) tool.close();

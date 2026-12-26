@@ -6,10 +6,13 @@ import {
   midpointsOf, moveVertex, nearestOnSegment, partsOf, problemOf, removeVertex, reshapeGeometry, splitGeometry, distanceBetween, translate, verticesOf,
 } from './geometry.js';
 import { DRAWINGS_ID } from './featureHub.js';
+import { typed } from './attributes.js';
 import { screenLine, tracePath } from './overlay.js';
 import { SELECTION_COLOR } from './painters.js';
 import { byAttribute, byLocation, fieldChoices } from './selection.js';
 import { VIRTUAL_FIELDS } from './style.js';
+import { parseCoordinates } from '../coordinates/coordinateInput.js';
+import { inSwissPerimeter, wgs84ToLv95 } from '../data/lv95.js';
 
 /**
  * @file Ribbon ▸ Selection und Edit Features: Features mit Rechteck oder Klick,
@@ -35,8 +38,18 @@ const MAX_COPY_FEATURES = 4000;
 const MAX_COPY_POINTS = 200_000;
 /** Mehr Stützpunkte zeigt der Vertex-Editor nicht auf einmal (die nächsten zuerst sichtbaren). */
 const MAX_HANDLES = 3000;
+/** Zeilen je Seite im Vertex Editor (Liste der Koordinaten). */
+const VERTEX_PAGE = 100;
+/** Koordinatensysteme des Vertex Editors: Achsen und Nachkommastellen (cm bzw. ~1 cm). */
+const VERTEX_SYSTEMS = Object.freeze({
+  lv95: { label: 'LV95 (EPSG:2056)', axes: [['east', 'E (m)'], ['north', 'N (m)']], digits: 2, of: ([lon, lat]) => wgs84ToLv95(lon, lat).slice(0, 2) },
+  wgs84: { label: 'WGS 84 (EPSG:4326)', axes: [['lat', msg('Latitude (°)')], ['lon', msg('Longitude (°)')]], digits: 7, of: ([lon, lat]) => [lat, lon] },
+});
 
 export const CREATE_SHAPES = Object.freeze({ polygon: msg('Polygon'), rectangle: msg('Rectangle'), circle: msg('Circle'), line: msg('Line'), point: msg('Point') });
+/** Feature-Klassen eines neuen Layers und die Formen, die "Draw" darin zeichnet. */
+export const FEATURE_CLASSES = Object.freeze({ polygon: msg('Polygon'), line: msg('Line'), point: msg('Point') });
+const CLASS_SHAPES = Object.freeze({ polygon: ['polygon', 'rectangle', 'circle'], line: ['line'], point: ['point'] });
 const SKETCH_TOOLS = Object.freeze({ create: null, reshape: 'line', hole: 'polygon', split: 'line' });
 export const EDIT_TOOLS = Object.freeze(['create', 'vertices', 'move', 'reshape', 'hole', 'split']);
 
@@ -92,8 +105,11 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   const forms = {
     location: { target: 'all', relation: 'intersects', source: '', distance: 10, mode: 'new', message: null },
     attributes: { layer: '', field: '', operator: '=', value: '', mode: 'new', message: null },
-    newField: '',
+    create: { geometry: '', name: '' },
+    vertex: { system: null, page: 0, shownFor: null, active: null },
   };
+  /** Zählt mit, damit eine abgelehnte Eingabe wieder den gültigen Wert zeigt. */
+  let vertexRevision = 0;
 
   const container = viewer.container;
   const layerOf = () => (session ? hub.get(session.layerId) : null);
@@ -101,6 +117,11 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   const chosen = () => {
     const ids = new Set(session ? hub.selectedIds(session.layerId) : []);
     return features().filter((feature) => ids.has(feature.id));
+  };
+  /** Formen, die der editierte Layer aufnimmt (Zeichnungen und gemischte Dateien: alle). */
+  const allowedShapes = () => CLASS_SHAPES[hub.geometryOf(session?.layerId)] ?? Object.keys(CREATE_SHAPES);
+  const fitShape = () => {
+    if (!allowedShapes().includes(shape)) shape = allowedShapes()[0];
   };
   const say = (kind, text) => {
     message = text ? { kind, text } : null;
@@ -189,7 +210,30 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     };
   }
 
-  /** Dropdown "Layer": Zeichnungen, Feature-Layer, Dateien, Linien-Ergebnisse, neuer Layer. */
+  /** "Create new Feature": Feature-Klasse wählen, ein neuer leerer Layer entsteht. */
+  function createPane() {
+    const form = forms.create;
+    return {
+      open: true,
+      note: t('Creates a new, empty layer for one kind of geometry. It can be edited right away: "Draw" in "Edit Features" adds features to it.'),
+      fields: [
+        { id: 'geometry', type: 'segmented', label: t('Feature class'), value: form.geometry, options: Object.entries(FEATURE_CLASSES).map(([value, label]) => ({ value, label: t(label) })) },
+        { id: 'name', type: 'text', label: t('Layer name'), value: form.name, placeholder: t('Optional'), submit: 'create' },
+      ],
+      message: form.geometry ? null : { kind: 'info', text: t('Choose what the layer will contain: polygons, lines or points.') },
+      actions: [{ id: 'create', label: t('Create layer'), icon: 'add', primary: true, disabled: !form.geometry }],
+    };
+  }
+  function createFeatureLayer() {
+    const { geometry, name } = forms.create;
+    if (!(geometry in FEATURE_CLASSES)) return;
+    if (session) finishEdit(true);
+    if (!startEdit(hub.createLayer({ name: name.trim(), geometry }).id, { fresh: true })) return;
+    forms.create = { geometry: '', name: '' };
+    say('ok', t('"{name}" is ready for editing: choose "Draw" in "Edit Features" to add features.', { name: hub.nameOf(layerOf()) }));
+  }
+
+  /** Dropdown "Layer": die vorhandenen Layer des Contents Pane, die sich editieren lassen. */
   function editTargets() {
     const list = hub.layers();
     const of = (kind) => list.filter((layer) => layer.kind === kind).map((layer) => ({ value: layer.id, label: hub.nameOf(layer) }));
@@ -197,10 +241,9 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     return [
       { value: '', label: t('Choose a layer …') },
       ...of('feature').map((option) => ({ ...option, group: temporary })),
-      { value: DRAWINGS_ID, label: t('Drawings'), group: temporary },
+      ...of('drawings').map((option) => ({ ...option, label: `${option.label} (KML-draw)`, group: temporary })),
       ...of('import').map((option) => ({ ...option, group: t('Imported layers') })),
       ...of('result').map((option) => ({ ...option, label: t('{name} (edit a copy)', { name: option.label }), group: t('Calculated layers') })),
-      { value: '@new', label: t('New empty layer'), group: t('New', { context: 'layer' }) },
     ];
   }
 
@@ -211,14 +254,16 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   function editPane() {
     const layer = layerOf();
     const fields = [{ id: 'layer', type: 'select', label: t('Layer to edit'), value: session?.layerId ?? '', options: editTargets() }];
+    if (fields[0].options.length < 2) fields[0].hint = t('There is no layer to edit yet: "Create new Feature" makes one, or add a file with "Add Data".');
     if (!session || !layer)
-      return { open: true, note: t('Choose the layer to edit: drawings, your own files and calculated contour lines. Changes apply to this session; save them with Export.'), fields, message };
+      return { open: true, note: t('Choose an existing layer of the Contents pane to make it editable (or click the pencil in its row there). Changes apply to this session; save them with Export.'), fields, message };
     if (layer.kind === 'feature') fields.push({ id: 'layerName', type: 'text', label: t('Layer name'), value: layer.name, lazy: true });
-    if (tool === 'create')
-      fields.push({ id: 'shape', type: 'segmented', label: t('Geometry'), value: shape, options: Object.entries(CREATE_SHAPES).map(([value, label]) => ({ value, label: t(label) })) });
+    if (tool === 'create' && allowedShapes().length > 1)
+      fields.push({ id: 'shape', type: 'segmented', label: t('Shape to draw'), value: shape, options: allowedShapes().map((value) => ({ value, label: t(CREATE_SHAPES[value]) })) });
     fields.push({ id: 'snapping', type: 'check', label: t('Snap to vertices and edges'), value: snapping });
     const list = chosen();
-    const rows = [{ label: t('Features in the layer'), value: formatNumber(features().length) }, { label: t('Selected'), value: formatNumber(list.length) }];
+    const featureClass = FEATURE_CLASSES[hub.geometryOf(layer.id)];
+    const rows = [...(featureClass ? [{ label: t('Feature class'), value: t(featureClass) }] : []), { label: t('Features in the layer'), value: formatNumber(features().length) }, { label: t('Selected'), value: formatNumber(list.length) }];
     if (list.length) {
       const measures = list.length <= 500 ? list.map((feature) => measureGeometry(feature.geometry)) : [];
       const area = measures.reduce((sum, m) => sum + m.area, 0);
@@ -233,7 +278,6 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
         const value = common(list, (feature) => feature.properties?.[key] ?? '');
         fields.push({ id: `attr:${key}`, type: 'text', label: key, value: shown(value), placeholder: value === COMMON ? mixed : '', lazy: true });
       }
-      fields.push({ id: 'newField', type: 'text', label: t('New attribute field'), value: forms.newField, placeholder: t('Field name'), submit: 'addField', action: { id: 'addField', label: t('Add field'), icon: 'add', disabled: !forms.newField.trim() } });
     }
     return {
       open: true,
@@ -247,6 +291,108 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
         { id: 'save', label: t('Finish editing'), icon: 'check', primary: true },
       ],
     };
+  }
+
+  // ── Vertex Editor: Liste der Koordinaten ──
+  const samePath = (a, b) => Boolean(a && b) && a.length === b.length && a.every((v, i) => v === b[i]);
+  const vertexSystem = (list) => {
+    if (forms.vertex.system) return forms.vertex.system;
+    return list.length && inSwissPerimeter(...VERTEX_SYSTEMS.lv95.of(list[0].coord)) ? 'lv95' : 'wgs84';
+  };
+  function vertexPart(type, path) {
+    if (type === 'Polygon') return path[0] ? t('Hole {number}', { number: path[0] }) : t('Outer ring');
+    if (type === 'MultiPolygon') return `${t('Part {number}', { number: path[0] + 1 })} · ${path[1] ? t('Hole {number}', { number: path[1] }) : t('Outer ring')}`;
+    return type === 'MultiLineString' ? t('Part {number}', { number: path[0] + 1 }) : '';
+  }
+  function vertexEditor() {
+    const feature = session && editTarget();
+    if (!feature) return { hint: !session ? t('First create a layer with "Create new Feature" or choose one with "Start Editing"') : t('Click the feature whose vertices you want to edit.'), message };
+    const form = forms.vertex;
+    const list = verticesOf(feature.geometry);
+    const pages = Math.max(1, Math.ceil(list.length / VERTEX_PAGE));
+    if (form.shownFor !== feature.id) Object.assign(form, { shownFor: feature.id, page: 0, active: null });
+    // Ein in der Karte gewählter Stützpunkt holt seine Seite nach vorn.
+    const at = activeVertex ? list.findIndex((entry) => samePath(entry.path, activeVertex)) : -1;
+    if (at >= 0 && form.active !== activeVertex) form.page = Math.floor(at / VERTEX_PAGE);
+    form.active = activeVertex;
+    form.page = Math.min(form.page, pages - 1);
+    const id = vertexSystem(list);
+    const system = VERTEX_SYSTEMS[id];
+    const kind = kindOf(feature.geometry);
+    const first = form.page * VERTEX_PAGE;
+    return {
+      hint: t('Type new coordinates and confirm with Enter. The number shows the vertex on the map.'),
+      revision: vertexRevision,
+      system: id,
+      systems: Object.entries(VERTEX_SYSTEMS).map(([value, entry]) => ({ value, label: entry.label })),
+      axes: system.axes.map(([axis, label]) => ({ id: axis, label: t(label) })),
+      page: form.page,
+      pages,
+      rows: list.slice(first, first + VERTEX_PAGE).map(({ path, coord }, i) => {
+        const index = first + i;
+        const before = list[index - 1];
+        const next = list[index + 1];
+        const starts = !before || !samePath(before.path.slice(0, -1), path.slice(0, -1));
+        const ends = !next || !samePath(next.path.slice(0, -1), path.slice(0, -1));
+        return {
+          index,
+          number: (path.at(-1) ?? 0) + 1,
+          heading: starts || !i ? vertexPart(feature.geometry.type, path) : '',
+          values: system.of(coord).map((value) => value.toFixed(system.digits)),
+          active: index === at,
+          canInsert: kind === 'polygon' || (kind === 'line' && !ends),
+          canDelete: feature.geometry.type !== 'Point',
+        };
+      }),
+      message,
+    };
+  }
+  /** Eine geänderte Geometrie aus der Liste übernehmen; der Stützpunkt bleibt gewählt. */
+  function commitVertex(feature, geometry, path) {
+    if (!accept(geometry)) return;
+    commit(replaceIn(features(), new Map([[feature.id, [{ ...feature, geometry }]]])));
+    activeVertex = path;
+  }
+  const vertexAt = (index) => {
+    const feature = session && editTarget();
+    const vertex = feature && verticesOf(feature.geometry)[index];
+    return vertex ? { feature, ...vertex } : null;
+  };
+  function setVertexCoordinate(index, axis, text) {
+    const vertex = vertexAt(index);
+    if (!vertex) return;
+    const id = vertexSystem(verticesOf(vertex.feature.geometry));
+    const system = VERTEX_SYSTEMS[id];
+    const exact = system.of(vertex.coord);
+    // Unverändert (nur gerundet gezeigt): die Lage nicht auf die Anzeige runden.
+    if (String(text).trim() === exact[axis].toFixed(system.digits)) return;
+    const values = Object.fromEntries(system.axes.map(([name], i) => [name, i === axis ? text : exact[i].toFixed(10)]));
+    const parsed = parseCoordinates(id, values);
+    vertexRevision += 1;
+    if (!parsed.ok) say('warn', t(parsed.message, parsed.params));
+    else commitVertex(vertex.feature, moveVertex(vertex.feature.geometry, vertex.path, [parsed.lon, parsed.lat]), vertex.path);
+    present();
+  }
+  function activateVertex(index) {
+    const vertex = vertexAt(index);
+    if (!vertex) return;
+    if (tool !== 'vertices') setTool('vertices');
+    activeVertex = vertex.path;
+    present();
+  }
+  function insertVertexAfter(index) {
+    const vertex = vertexAt(index);
+    if (!vertex) return;
+    const path = [...vertex.path.slice(0, -1), vertex.path.at(-1) + 1];
+    const middle = midpointsOf(vertex.feature.geometry).find((entry) => samePath(entry.path, path));
+    if (!middle) return;
+    commitVertex(vertex.feature, insertVertex(vertex.feature.geometry, path, middle.coord), path);
+    present();
+  }
+  function openVertexEditor() {
+    if (!session) return;
+    if (!chosen().length && features().length === 1) hub.select([[session.layerId, features()[0].id]]);
+    if (tool !== 'vertices') setTool('vertices');
   }
 
   function hint() {
@@ -266,7 +412,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (tool === 'reshape') return t('Draw a line that crosses the edge of the feature twice; double-click finishes. The larger part remains.');
     if (tool === 'hole') return t('Draw the hole inside the polygon; double-click finishes.');
     if (tool === 'split') return t('Draw a line across the feature; double-click finishes.');
-    return session ? t('Create a feature or select one and choose a tool in the ribbon.') : '';
+    return session ? t('The layer is editable: add features with "Draw", or select one and choose a tool in "Edit Features".') : '';
   }
 
   function present() {
@@ -290,15 +436,18 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
         polygons: features().some((feature) => kindOf(feature.geometry) === 'polygon'),
         count: features().length,
       },
+      // Layer mit Stift im Contents Pane (RowSublayers.vue).
+      editable: hub.layers().map((layer) => layer.id),
       selected: hub.selectionCount(),
       selectable: selectableLayers().length > 0,
-      panes: { 'start-edit': editPane(), 'select-location': locationPane(), 'select-attributes': attributePane() },
+      vertexEditor: vertexEditor(),
+      panes: { 'create-feature': createPane(), 'start-edit': editPane(), 'select-location': locationPane(), 'select-attributes': attributePane() },
     });
     overlay.refresh();
   }
 
   // ── Editieren: Beginn, Ende, Verlauf ──
-  function startEdit(id) {
+  function startEdit(id, { fresh = false } = {}) {
     if (!id) {
       if (session) finishEdit(true);
       return false;
@@ -306,13 +455,9 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (session?.layerId === id) return true;
     if (session) finishEdit(true);
     say(null);
-    let layer = id === '@new' ? null : hub.get(id);
+    let layer = hub.get(id);
     let sourceId = null;
-    let fresh = false;
-    if (id === '@new') {
-      layer = hub.createLayer();
-      fresh = true;
-    } else if (layer?.kind === 'result') {
+    if (layer?.kind === 'result') {
       const list = hub.featuresOf(layer);
       const points = list.reduce((sum, feature) => sum + allPoints(feature.geometry).length, 0);
       if (list.length > MAX_COPY_FEATURES || points > MAX_COPY_POINTS) {
@@ -328,7 +473,8 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     }
     if (!layer?.editable) return false;
     ensureVisible(layer);
-    session = { layerId: layer.id, before: hub.featuresOf(layer).slice(), wasAdopted: layer.adopted, undo: [], redo: [], fresh, sourceId };
+    session = { layerId: layer.id, before: hub.snapshot(layer.id), wasAdopted: layer.adopted, undo: [], redo: [], fresh, sourceId };
+    fitShape();
     present();
     return true;
   }
@@ -344,7 +490,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
         hub.removeLayer(layerId);
         if (sourceId) hub.setResultVisible(sourceId, true);
       } else if (undo.length) {
-        hub.replaceFeatures(layerId, before);
+        hub.restore(layerId, before);
         if (!wasAdopted) hub.release(layerId);
       }
       toast(t('Changes discarded.'));
@@ -353,17 +499,17 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   }
 
   /** Eine Änderung ausführen und im Verlauf merken. */
-  function commit(next, select = null) {
+  function commit(next, select = null, change = {}) {
     const layerId = session.layerId;
-    session.undo.push({ features: hub.featuresOf(layerId).slice(), selected: hub.selectedIds(layerId) });
+    session.undo.push({ before: hub.snapshot(layerId), selected: hub.selectedIds(layerId) });
     if (session.undo.length > HISTORY) session.undo.shift();
     session.redo = [];
-    applyList(next, select);
+    applyList(() => hub.replaceFeatures(layerId, next, change), select);
   }
-  function applyList(next, select) {
+  function applyList(write, select) {
     const layerId = session.layerId;
     hub.together(() => {
-      hub.replaceFeatures(layerId, next);
+      write();
       if (select) hub.select(select.map((id) => [layerId, id]));
     });
     activeVertex = null;
@@ -373,9 +519,10 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (!session?.[from].length) return;
     cancelSketch();
     const entry = session[from].pop();
-    session[to].push({ features: hub.featuresOf(session.layerId).slice(), selected: hub.selectedIds(session.layerId) });
+    const { layerId } = session;
+    session[to].push({ before: hub.snapshot(layerId), selected: hub.selectedIds(layerId) });
     say(null);
-    applyList(entry.features, entry.selected);
+    applyList(() => hub.restore(layerId, entry.before), entry.selected);
   }
 
   const replaceIn = (list, changes) => list.flatMap((feature) => (changes.has(feature.id) ? changes.get(feature.id) : [feature]));
@@ -883,6 +1030,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (tool !== next) say(null);
     if (next && next !== tool) {
       tool = next;
+      if (tool === 'create') fitShape();
       toast(hint());
     }
     tool = next;
@@ -951,18 +1099,15 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (changes.size) commit(replaceIn(features(), changes), [...changes.values()].flat().map((feature) => feature.id));
   }
 
-  /** Attributwert aus dem Textfeld: Zahl, wenn das Feld sonst Zahlen hat. */
-  function parseValue(key, text) {
-    if (text === '') return null;
-    const others = features().map((feature) => feature.properties?.[key]).filter((value) => value !== undefined && value !== null && value !== '');
-    const number = Number(text.replace(/['’\s]/g, '').replace(',', '.'));
-    return Number.isFinite(number) && others.every((value) => typeof value === 'number') ? number : text;
-  }
   function setAttribute(key, text) {
     const list = chosen();
     if (!list.length) return;
     const ids = new Set(list.map((feature) => feature.id));
-    const value = key === '@name' ? String(text).trim().slice(0, 120) : parseValue(key, String(text).trim());
+    const def = hub.fieldDefs(session.layerId).find((field) => field.name === key);
+    const parsed = key === '@name' ? { ok: true, value: String(text).trim().slice(0, 120) } : typed(def, text, features().map((feature) => feature.properties?.[key]));
+    if (!parsed.ok) return say('warn', `${key}: ${parsed.error}`);
+    const { value } = parsed;
+    say(null);
     commit(
       features().map((feature) => {
         if (!ids.has(feature.id)) return feature;
@@ -1002,31 +1147,30 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
       else form[field] = value;
       if (field === 'layer' || field === 'field') form.value = '';
       form.message = null;
+    } else if (pane === 'create-feature') {
+      if (field === 'geometry' && value in FEATURE_CLASSES) forms.create.geometry = value;
+      else if (field === 'name') forms.create.name = String(value).slice(0, 120);
     } else if (field === 'layer') {
       startEdit(value);
       return;
     } else if (field === 'layerName') hub.renameLayer(session?.layerId, value);
     else if (field === 'shape') chooseShape(value);
     else if (field === 'snapping') snapping = Boolean(value);
-    else if (field === 'newField') forms.newField = String(value).slice(0, 60);
     else if (field.startsWith('attr:')) setAttribute(field.slice(5), value);
     present();
   }
   function runAction(pane, action) {
     if (pane === 'select-location' && action === 'run') runLocation();
     else if (pane === 'select-attributes' && action === 'run') runAttributes();
-    else if (action === 'save') finishEdit(true);
+    else if (pane === 'create-feature') {
+      if (action === 'create') createFeatureLayer();
+    } else if (action === 'save') finishEdit(true);
     else if (action === 'discard') finishEdit(false);
     else if (action === 'explode') explodeSelected();
-    else if (action === 'addField') {
-      const name = forms.newField.trim();
-      if (session && name && !name.startsWith('@')) hub.addField(session.layerId, name);
-      forms.newField = '';
-    }
     present();
   }
   function chooseShape(next) {
-    if (!(next in CREATE_SHAPES)) return;
+    if (!allowedShapes().includes(next)) return;
     shape = next;
     cancelSketch();
     present();
@@ -1185,7 +1329,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
 
   const needsSession = (run) => (...args) => (session ? run(...args) : undefined);
   const disconnect = connect({
-    startFeatureEdit: startEdit,
+    startFeatureEdit: (id) => startEdit(id),
     stopFeatureEdit: (keep = true) => finishEdit(keep),
     setFeatureTool(next) {
       if (next === tool) return setTool(null);
@@ -1212,6 +1356,22 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     deleteFeatures: needsSession(removeSelected),
     duplicateFeatures: needsSession(duplicateSelected),
     mergeFeatures: needsSession(mergeSelected),
+    openVertexEditor,
+    activateVertex,
+    setVertexCoordinate,
+    insertVertexAfter,
+    deleteVertexAt: (index) => {
+      const vertex = vertexAt(index);
+      if (vertex) deleteVertex(vertex.feature, vertex.path);
+    },
+    setVertexSystem: (id) => {
+      if (id in VERTEX_SYSTEMS) forms.vertex.system = id;
+      present();
+    },
+    setVertexPage: (page) => {
+      forms.vertex.page = Math.max(0, Number(page) || 0);
+      present();
+    },
     undoFeatureEdit: () => step('undo', 'redo'),
     redoFeatureEdit: () => step('redo', 'undo'),
     featurePaneField: setField,
@@ -1220,6 +1380,14 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   present();
 
   return {
+    /** Änderung der Attributtabelle am Layer in Bearbeitung: in dessen Verlauf aufnehmen. */
+    commitTo(layerId, next, change) {
+      if (session?.layerId !== layerId) return false;
+      commit(next, null, change);
+      return true;
+    },
+    undo: () => step('undo', 'redo'),
+    redo: () => step('redo', 'undo'),
     get tool() {
       return tool;
     },

@@ -7,6 +7,7 @@ import * as Cesium from 'cesium';
 import { t } from '../i18n/index.js';
 import { NO_IMAGERY_HOST, resolveImageryHost } from '../maps/imageryHost.js';
 import { worldClock } from '../time/worldClock.js';
+import { createYearLookup } from './swisstopoYears.js';
 import {
   SWISS_IMAGERY_RANK,
   addRankedImageryLayer,
@@ -61,6 +62,7 @@ const yearRange = (from, to) =>
  * @property {number} maximumLevel Höchste Zoomstufe der Zeitreihe.
  * @property {ReadonlyArray<number>} years Verfügbare Jahresstände.
  * @property {(year: number) => string} stamp Wert der WMTS-Dimension `Time`.
+ * @property {string} sheets Blatteinteilung mit den wirklichen Aufnahmejahren (swisstopoYears.js).
  * @property {(year: number) => number} at Zeitpunkt des Stands (ms, UTC).
  */
 
@@ -79,6 +81,7 @@ export const SWISSTOPO_OVERLAYS = Object.freeze([
     opacity: 1,
     timeSeries: Object.freeze({
       wmtsLayer: 'ch.swisstopo.swissimage-product',
+      sheets: 'ch.swisstopo.swissimage-product.metadata',
       format: 'jpeg',
       maximumLevel: 20,
       years: Object.freeze([1926, 1927, ...yearRange(1929, 2025)]),
@@ -98,6 +101,7 @@ export const SWISSTOPO_OVERLAYS = Object.freeze([
     opacity: 1,
     timeSeries: Object.freeze({
       wmtsLayer: 'ch.swisstopo.zeitreihen',
+      sheets: 'ch.swisstopo.zeitreihen',
       format: 'png',
       maximumLevel: 18,
       years: Object.freeze(yearRange(1844, 2021)),
@@ -280,18 +284,25 @@ export function createSwisstopoOverlayLayer(
     sync();
   }
 
+  const lookup = series ? createYearLookup({ layer: series.sheets, fetchImpl, onChange: () => enabled && clock.coverageChanged?.() }) : null;
+
   // Einmal registriert; ausgeschaltet hat die Ebene keine Zeit zu zeigen.
   const unregisterCoverage = series
     ? clock.register({
         id: overlay.id,
+        name: overlay.name,
         coverage: () =>
           enabled
             ? {
                 start: series.at(series.years[0]),
                 end: clock.wallNow(),
-                marks: series.years.map(series.at),
               }
             : null,
+        // Nur Jahre, in denen hier wirklich neu aufgenommen wurde.
+        assetsIn: (box) =>
+          [...lookup.statesIn(box)]
+            .filter(([, state]) => series.years.includes(state))
+            .map(([made, state]) => ({ id: String(made), time: series.at(state), year: true, label: String(made) })),
       })
     : null;
 

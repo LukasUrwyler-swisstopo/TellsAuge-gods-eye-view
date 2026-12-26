@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { formatDate, t } from '../../../i18n/index.js';
+import { localizeLayerName } from '../../layerNames.js';
 import { useWorldTimeStore } from '../../stores/worldTime.js';
 import UiButton from '../../kit/UiButton.vue';
 import UiIcon from '../../kit/UiIcon.vue';
@@ -17,7 +18,7 @@ import UiSelect from '../../kit/UiSelect.js';
 // or one a host follows) is on with time to show; with only live feeds such
 // as flights on, the bar stays hidden.
 const store = useWorldTimeStore();
-const { time, speed } = storeToRefs(store);
+const { time, speed, assets } = storeToRefs(store);
 const speeds = computed(() => [
   { value: 'real', label: '1×' },
   { value: 'minute', label: t('1 min/s') },
@@ -347,6 +348,63 @@ const ticks = computed(() => {
     .map((mark) => `${place(mark)}%`);
 });
 
+// Assets im Kartenausschnitt: gelbe Markierungen, ein Klick stellt die Zeit
+// auf ihr Datum. Liegen mehrere näher beisammen, als die Maus trifft, teilen
+// sie sich eine Markierung mit Anzahl; jeder Klick geht zur nächsten weiter.
+const ASSET_GAP_PX = 11;
+const SWISS_DATE = Object.freeze({ day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+const MAX_TIP_LINES = 12;
+const isShown = (mark) =>
+  !time.value.live &&
+  (mark.year
+    ? new Date(mark.time).getUTCFullYear() === year.value
+    : Math.floor(mark.time / 86_400_000) === Math.floor(time.value.timeMs / 86_400_000));
+const assetLines = (mark) => {
+  const date = mark.year ? null : formatDate(mark.time, SWISS_DATE);
+  // Gleiche Befliegung in mehreren Layern: einmal, mit allen Layern.
+  const byLabel = new Map();
+  for (const asset of mark.assets) {
+    if (!byLabel.has(asset.label)) byLabel.set(asset.label, new Set());
+    byLabel.get(asset.label).add(localizeLayerName(asset.layer));
+  }
+  return [...byLabel].map(([label, layers]) => (date ? `${date} · ${label} (${[...layers].join(', ')})` : `${label} · ${[...layers].join(', ')}`));
+};
+const assetMarks = computed(() => {
+  if (!view.value) return [];
+  const { start, end } = view.value;
+  const width = trackWidth.value || 600;
+  const clusters = [];
+  for (const mark of assets.value) {
+    if (mark.time < start || mark.time > end) continue;
+    const px = (place(mark.time) / 100) * width;
+    const last = clusters.at(-1);
+    if (last && px - last.from < ASSET_GAP_PX) {
+      last.marks.push(mark);
+      last.to = px;
+    } else clusters.push({ from: px, to: px, marks: [mark] });
+  }
+  return clusters.map(({ from, to, marks }) => {
+    const lines = marks.flatMap(assetLines);
+    const more = lines.length - MAX_TIP_LINES;
+    return {
+      key: marks[0].key,
+      marks,
+      left: `${((from + to) / 2 / width) * 100}%`,
+      shown: marks.some(isShown),
+      tip: [
+        ...lines.slice(0, MAX_TIP_LINES),
+        ...(more > 0 ? [t('… and {n} more', { n: more })] : []),
+        marks.length > 1 ? t('Click: next of these assets; zoom the time axis with the mouse wheel to separate them') : t('Click: show this asset'),
+      ].join('\n'),
+    };
+  });
+});
+const showAssets = ({ marks }) => {
+  const exact = marks.findIndex((mark) => mark.time === time.value.timeMs);
+  const current = exact >= 0 ? exact : marks.findIndex(isShown);
+  store.showAsset(marks[(current + 1) % marks.length]);
+};
+
 // Jahreszahlen dezent unter der Spur, am 1. Januar jedes Jahres. Wie dicht,
 // hängt von der Breite der Spur ab (1, 2, 5, 10 … Jahre), damit sie sich nie
 // berühren; nahe den Enden entfallen sie.
@@ -420,8 +478,20 @@ const onKey = (event) => {
     else zoomBy(1 / ZOOM_STEP);
     return;
   }
-  const { start, end, marks } = span.value;
+  const { start, end } = span.value;
   const now = at.value;
+  // Pfeiltasten springen von Asset zu Asset (und Startmarken anderer Layer).
+  if (event.key.startsWith('Arrow') && assets.value.length) {
+    const back = event.key === 'ArrowLeft' || event.key === 'ArrowDown';
+    const others = assets.value.filter((mark) => !isShown(mark));
+    const next = back ? others.findLast((mark) => mark.time < now) : others.find((mark) => mark.time > now);
+    if (next) {
+      event.preventDefault();
+      store.showAsset(next);
+      return;
+    }
+  }
+  const { marks } = span.value;
   const length = viewLength();
   let to = null;
   if (event.key === 'ArrowLeft' || event.key === 'ArrowDown')
@@ -449,6 +519,8 @@ const onKey = (event) => {
       ><span v-for="(left, index) in ticks" :key="index" class="world-timeline-tick" :style="{ left }" aria-hidden="true"></span
       ><span v-for="mark in yearMarks" :key="`year:${mark.year}`" class="world-timeline-yearmark" :style="{ left: mark.left }" aria-hidden="true">{{ mark.year }}</span
       ><span class="world-timeline-fill" :style="{ width: `${place(shown)}%` }" aria-hidden="true"></span
+      ><button v-for="mark in assetMarks" :key="mark.key" type="button" tabindex="-1" class="world-timeline-asset" :class="{ 'is-shown': mark.shown, 'is-many': mark.marks.length > 1 }" :style="{ left: mark.left }" :title="mark.tip" :aria-label="mark.tip" @pointerdown.stop @dblclick.stop @click.stop="showAssets(mark)"
+        ><span v-if="mark.marks.length > 1" aria-hidden="true">{{ mark.marks.length }}</span></button
       ><input
         class="world-timeline-scrub"
         :class="{ 'is-off-view': handleOff }"

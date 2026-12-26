@@ -10,11 +10,12 @@ import { contourLines, valueRange } from './contours.js';
 import { createZonalAccumulator, mannKendall, senSlope } from './zonal.js';
 import { alignGrid } from '../export/exportDialog.js';
 import { seriesChartSvg, decimalYear } from './seriesChart.js';
-import { areaText, drawnAreas, forEachBlock, loadSourceGrid, nativeResOf, pickResolution, rasterSources, resolutionChoices, toolArea } from './rasterSources.js';
+import { areaText, drawnAreas, forEachBlock, layerRasters, loadSourceGrid, nativeResOf, pickResolution, refreshToolSources, resolutionChoices, toolArea } from './rasterSources.js';
 
 /** Höchstens so viele Stützpunkte aller Höhenlinien (Speicher, Darstellung). */
 const MAX_CONTOUR_VERTICES = 4_000_000;
-import { crsSync } from '../data/crsRegistry.js';
+import { crsSync, inSwissArea } from '../data/crsRegistry.js';
+import { sampleHeights } from './sourceSampler.js';
 import { buildZonalReport, zonalHistogramSvg, zonalReportPdf } from './zonalReport.js';
 import { createDiffCollector, diffImage, gridExtent } from './diffRaster.js';
 import { MAX_DIFF_PIXELS } from '../geoprocessing/dsmDiff.js';
@@ -143,13 +144,7 @@ export function createContoursTool(ctx) {
   }
 
   async function refreshSources() {
-    state.loading = true;
-    present();
-    state.sources = await rasterSources({ index: ctx.index, area: ctx.area(), dataManager: ctx.dataManager, imports: ctx.imports, fetchImpl: ctx.fetchImpl });
-    state.loading = false;
-    if (!state.sources.some((entry) => entry.id === state.sourceId)) state.sourceId = state.sources[0]?.id ?? null;
-    present();
-    void updateNative();
+    if (await refreshToolSources(ctx, () => state, present)) void updateNative();
   }
 
   /** Zellgrösse des gewählten Eingangs (für die Wahl der Zellgrösse). */
@@ -380,13 +375,8 @@ export function createZonalTool(ctx) {
   }
 
   async function refreshSources() {
-    state.loading = true;
-    present();
     // Nur Layer, deren Ausdehnung im Kartenausschnitt sichtbar oder angeschnitten ist.
-    state.sources = await rasterSources({ index: ctx.index, area: ctx.area(), dataManager: ctx.dataManager, imports: ctx.imports, fetchImpl: ctx.fetchImpl, onlyInView: true });
-    state.loading = false;
-    if (!state.sources.some((entry) => entry.id === state.sourceId)) state.sourceId = state.sources[0]?.id ?? null;
-    present();
+    await refreshToolSources(ctx, () => state, present, { onlyInView: true });
   }
 
   async function compute() {
@@ -571,6 +561,12 @@ export function createPointSeriesTool(ctx) {
   let lease = null;
   let marker = null;
   const runner = createRunner(() => present());
+  /** Importierte und berechnete Höhenraster an einem Punkt (Grad) bzw. alle. */
+  function own(point = null) {
+    const view = point && [point.lon, point.lat, point.lon, point.lat].map((v, i) => v + (i < 2 ? -1e-6 : 1e-6));
+    const { front } = layerRasters({ view, dataManager: ctx.dataManager, imports: ctx.imports });
+    return front.filter((source) => !source.difference);
+  }
 
   function present() {
     if (!state) {
@@ -580,8 +576,10 @@ export function createPointSeriesTool(ctx) {
     ctx.publish('point-series', {
       open: true,
       picking: true,
-      note: t('Click a point on the map: its height in every DSM-Raster of the special flights (all years), with the trend (Sen slope) and its significance (Mann-Kendall).'),
-      fields: [],
+      note: t('Click a point on the map: its height in every DSM-Raster of the special flights (all years) and in your imported elevation rasters, with the trend (Sen slope) and its significance (Mann-Kendall).'),
+      fields: own().length
+        ? [{ id: 'imports', type: 'check', label: t('Also use imported and calculated elevation rasters'), value: state.imports, hint: state.imports ? t('Other cell sizes and height references (e.g. EGM96 instead of LN02) shift the heights and the trend.') : '' }]
+        : [],
       busy: runner.busy,
       progress: state.progress,
       message: state.message,
@@ -643,7 +641,19 @@ export function createPointSeriesTool(ctx) {
         await ctx.index.ensure?.();
         const assets = await assetsCovering(ctx.index.entries(), area, ['dsmRaster'], { fetchImpl: ctx.fetchImpl });
         const series = [];
-        let done = 0;
+        const undated = [];
+        const mine = state.imports ? own({ lon, lat }) : [];
+        const total = assets.length + mine.length;
+        await Promise.all(
+          mine.map(async (source) => {
+            const [height] = await sampleHeights(ctx, source, [{ lon, lat }], { signal });
+            if (!Number.isFinite(height)) return;
+            const start = source.dataDate?.start;
+            (start ? series : undated).push({ date: start ? start.slice(0, 10) : t('undated'), height, label: source.label });
+          }),
+        );
+        if (!state) return;
+        let done = mine.length;
         await Promise.all(
           assets.map(async (asset) => {
             try {
@@ -657,17 +667,19 @@ export function createPointSeriesTool(ctx) {
               if (error?.name === 'AbortError') throw error;
             } finally {
               done += 1;
-              state.progress = done / Math.max(1, assets.length);
+              state.progress = done / Math.max(1, total);
               present();
             }
           }),
         );
         series.sort((a, b) => a.date.localeCompare(b.date));
-        state.series = series;
+        // Raster ohne Datum stehen in der Liste, aber nicht im Trend.
+        state.series = [...series, ...undated];
         if (!series.length) {
-          state.message = { kind: 'warn', text: t('No DSM-Raster has data at this point.') };
+          state.message = undated.length ? { kind: 'info', text: t('The rasters at this point name no date: no trend.') } : { kind: 'warn', text: t('No DSM-Raster has data at this point.') };
           return;
         }
+        const swiss = inSwissArea([lon, lat, lon, lat]);
         const pairs = series.map((entry) => [decimalYear(entry.date), entry.height]);
         const slope = series.length >= 2 ? senSlope(pairs) : null;
         const test = mannKendall(series.map((entry) => entry.height));
@@ -675,7 +687,7 @@ export function createPointSeriesTool(ctx) {
         const first = series[0];
         const last = series.at(-1);
         state.rows = [
-          { label: t('Point'), value: `E ${formatNumber(east, { maximumFractionDigits: 1 })} · N ${formatNumber(north, { maximumFractionDigits: 1 })}` },
+          { label: t('Point'), value: swiss ? `E ${formatNumber(east, { maximumFractionDigits: 1 })} · N ${formatNumber(north, { maximumFractionDigits: 1 })}` : `${lat.toFixed(5)}° / ${lon.toFixed(5)}°` },
           { label: t('Flights'), value: `${formatNumber(series.length)} · ${first.date} – ${last.date}` },
           { label: t('Height range'), value: `${metres(Math.min(...pairs.map((p) => p[1])))} – ${metres(Math.max(...pairs.map((p) => p[1])))}` },
           { label: t('Change first → last'), value: signed(last.height - first.height) },
@@ -688,7 +700,7 @@ export function createPointSeriesTool(ctx) {
                 },
               ]
             : []),
-          { label: t('Heights'), value: 'LN02 (EPSG:5728)' },
+          { label: t('Heights'), value: mine.length ? t('as in the input rasters') : 'LN02 (EPSG:5728)' },
         ];
         state.message = null;
       } catch (error) {
@@ -720,7 +732,7 @@ export function createPointSeriesTool(ctx) {
   return {
     id: 'point-series',
     open() {
-      state ||= { progress: null, message: null, rows: null, svg: null, series: null };
+      state ||= { imports: true, progress: null, message: null, rows: null, svg: null, series: null };
       bindGlobe();
       present();
     },
@@ -734,11 +746,16 @@ export function createPointSeriesTool(ctx) {
     get isOpen() {
       return Boolean(state);
     },
-    field() {},
+    field(id, value) {
+      if (!state || id !== 'imports') return;
+      state.imports = Boolean(value);
+      present();
+    },
+    refresh: () => present(),
     action(id) {
       if (id === 'close') this.close();
       else if (id === 'copy' && state?.series?.length) {
-        const csv = ['datum;hoehe_ln02;befliegung', ...state.series.map((entry) => `${entry.date};${entry.height.toFixed(3)};"${entry.label}"`)].join('\n');
+        const csv = ['datum;hoehe_m;quelle', ...state.series.map((entry) => `${entry.date};${entry.height.toFixed(3)};"${entry.label}"`)].join('\n');
         void globalThis.navigator?.clipboard?.writeText?.(csv).then(
           () => ctx.toast(t('Copied')),
           () => ctx.toast(t('Could not copy')),

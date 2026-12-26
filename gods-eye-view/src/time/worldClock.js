@@ -361,7 +361,12 @@ export function createWorldClock({
     /**
      * A layer's span of time it can show, for a host's timeline; null while
      * it has none (off, or nothing loaded). Returns the unregister.
-     * @param {{id: string, coverage: () => ({start: number, end: number, marks?: number[]} | null)}} source
+     * A source with `assetsIn(box)` names its assets in the map view
+     * ([west, south, east, north]); the timeline marks those instead of
+     * `marks`. `showAsset(id)` brings one of them to the front.
+     * @param {{id: string, coverage: () => ({start: number, end: number, marks?: number[]} | null),
+     *   assetsIn?: (box: number[]) => Array<{id: string, time: number, label: string, year?: boolean}>,
+     *   showAsset?: (id: string) => void}} source
      */
     register(source) {
       // Each registration is its own, even under a shared id.
@@ -386,10 +391,28 @@ export function createWorldClock({
         if (!span) continue;
         start = Math.min(start, span.start);
         end = Math.max(end, span.end);
-        for (const mark of span.marks ?? []) marks.add(mark);
+        if (!source.assetsIn) for (const mark of span.marks ?? []) marks.add(mark);
       }
       if (start > end) return null;
       return { start, end, marks: [...marks].sort((a, b) => a - b) };
+    },
+    /** The assets of the layers on in `box`, each with its `source` id and `layer` name. */
+    assetsIn(box) {
+      const list = [];
+      for (const { source } of sources) {
+        if (!source.assetsIn || !spanOf(source)) continue;
+        try {
+          for (const asset of source.assetsIn(box)) list.push({ ...asset, source: source.id, layer: source.name ?? source.id });
+        } catch (error) {
+          console.error(`World time assets failed: ${source.id}`, error);
+        }
+      }
+      return list;
+    },
+    /** Bring asset `id` of source `sourceId` to the front, where it can. */
+    showAsset(sourceId, id) {
+      for (const { source } of sources)
+        if (source.id === sourceId) source.showAsset?.(id);
     },
 
     getState,

@@ -453,10 +453,13 @@ export async function readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl =
             : (at) => view.getUint8(at);
   for (let i = 0; i < pixels; i += 1) values[i] = read(i * bytesPerSample);
   if (level.predictor === 2) {
-    // Waagrechte Differenzen (Ganzzahlen): je Zeile aufsummieren.
+    // Waagrechte Differenzen (Ganzzahlen): je Zeile aufsummieren, bei 8 und
+    // 16 Bit mit Überlauf im Zahlentyp (−1 steht in UInt16 als 65535).
+    const signed = level.sampleFormat === 2;
+    const wrap = level.bits === 16 ? (signed ? (v) => (v << 16) >> 16 : (v) => v & 0xffff) : level.bits === 8 ? (signed ? (v) => (v << 24) >> 24 : (v) => v & 0xff) : (v) => v;
     for (let y = 0; y < level.tileHeight; y += 1)
       for (let x = 1; x < level.tileWidth; x += 1)
-        values[y * level.tileWidth + x] += values[y * level.tileWidth + x - 1];
+        values[y * level.tileWidth + x] = wrap(values[y * level.tileWidth + x] + values[y * level.tileWidth + x - 1]);
   }
   const noData = cog.noData;
   // Float32-NoData (−3.4e38) relativ vergleichen; Ganzzahlen exakt.

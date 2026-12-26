@@ -639,7 +639,13 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     updateResult,
     /** Für die Werkzeuge: Ergebnisse mit Raster (Zonenstatistik), ohne Rohdaten zu kopieren. */
     getResults: () =>
-      results.map((entry) => ({ id: entry.id, name: entry.name, kind: entry.kind, grid: entry.grid, unit: entry.unit, info: entry.info })),
+      results.map((entry) => ({ id: entry.id, name: entry.name, kind: entry.kind, grid: entry.grid, ramp: entry.ramp, dataDate: entry.dataDate, visible: entry.visible, unit: entry.unit, info: entry.info })),
+    /** Ein eigener Bildlayer eines Raster-Ergebnisses (Swipe); der Aufrufer hängt ihn ein und ab. */
+    imageryFor(id) {
+      const entry = byId(id);
+      if (!entry || entry.kind === 'lines') return null;
+      return new Cesium.ImageryLayer(entry.kind === 'function' ? functionProvider(entry) : gridProvider(entry));
+    },
     /** Linien-Ergebnisse (Höhenlinien) für Selektion und Editieren (features/featureHub.js). */
     lineResults: () =>
       results

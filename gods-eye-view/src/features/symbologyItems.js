@@ -33,11 +33,12 @@ export function vectorItems(hub, scopes, ramps) {
   for (const layer of hub?.layers() || []) {
     if (!layer.visible || layer.kind === 'result') continue;
     const features = hub.featuresOf(layer).filter((feature) => !feature.hidden);
-    if (!features.length) continue;
+    // Ein neuer leerer Layer lässt sich schon vor dem Zeichnen gestalten.
+    if (!features.length && !layer.geometry) continue;
     const selected = new Set(hub.selectedIds(layer.id));
     const onlySelected = selected.size > 0 && scopes.get(layer.id) === 'selection';
     const shown = onlySelected ? features.filter((feature) => selected.has(feature.id)) : features;
-    const kinds = new Set(shown.map((feature) => kindOf(feature.geometry)));
+    const kinds = new Set(shown.length ? shown.map((feature) => kindOf(feature.geometry)) : [layer.geometry]);
     const first = (kind) => shown.find((feature) => kindOf(feature.geometry) === kind);
     const classes = hub.classes(layer.id);
     const style = { ...DEFAULT_STYLE, ...layer.style };

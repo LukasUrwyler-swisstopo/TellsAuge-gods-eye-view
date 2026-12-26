@@ -49,16 +49,16 @@ const anyLine = computed(() => Boolean(view.value?.draft) || profiles.value.some
       </p>
       <fieldset v-if="view.stage === 'ready' || view.stage === 'computing'">
         <legend>{{ t('Sources') }}</legend>
-        <label class="geo-tool-check">
+        <label v-if="view.swiss" class="geo-tool-check">
           <input type="checkbox" :checked="view.terrain" :disabled="busy" @change="act('setProfileTool', { terrain: $event.target.checked })" />
           {{ t('Terrain swissALTI3D (swisstopo profile service, LN02)') }}
         </label>
         <label v-for="choice in view.choices" :key="choice.id" class="geo-tool-check">
           <input type="checkbox" :checked="choice.checked" :disabled="busy" @change="act('setProfileTool', { toggle: choice.id })" />
-          <span translate="no">DSM · {{ choice.label }}</span>
+          <span translate="no">{{ choice.label }}</span>
           <small v-if="choice.partial !== null" class="geo-tool-partial" :title="t('Covers only part of the line: its curve starts and ends where the raster has data.')">{{ choice.partial ? t('part of the line (≈ {percent} %)', { percent: choice.partial }) : t('part of the line') }}</small>
         </label>
-        <p v-if="!view.choices.length" class="draw-export-note">{{ t('No DSM-Raster of the special flights along this line.') }}</p>
+        <p v-if="!view.choices.length" class="draw-export-note">{{ t('No imported elevation raster and no DSM-Raster of the special flights along this line.') }}</p>
       </fieldset>
       <div v-if="busy" class="geo-tool-progress" role="progressbar" :aria-valuenow="Math.round(view.progress * 100)" aria-valuemin="0" aria-valuemax="100">
         <span :style="{ width: `${Math.round(view.progress * 100)}%` }"></span>

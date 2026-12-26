@@ -184,8 +184,9 @@ export class PanelChrome {
       openDelayMs: 140,
       closeDelayMs: 420,
     });
+    // "Ort suchen" geht nur per Klick auf, nicht beim Überfahren der Werkzeuge.
     this._initAutoHoverPanel('location-bar', {
-      openDelayMs: 140,
+      openOnHover: false,
       closeDelayMs: 420,
     });
     this._initCommandDockTrayMetrics();

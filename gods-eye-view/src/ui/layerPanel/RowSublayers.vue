@@ -1,4 +1,6 @@
 <script setup>
+import { t } from '../../i18n/index.js';
+import { useDisplayStore } from '../stores/display.js';
 import RowSlider from './RowSlider.vue';
 
 // Unterzeilen eines Layers mit mehreren Ergebnissen (z.B. DSM-DIFF): je
@@ -6,6 +8,13 @@ import RowSlider from './RowSlider.vue';
 // Transparenz-Regler, Kennzahlen und Papierkorb;
 // mit `color` (Zeichnungen) eine Farbmarke vor dem Namen.
 // Klicks gehen mit der Id an LayerPanel, das den aktuellen Stand nachliest.
+// Vektor-Layer haben einen Stift ("Start Editing", features/editController.js).
+const display = useDisplayStore();
+const layerId = (sub) => String(sub.id).replace(/^file:/, '');
+const isEditable = (sub) => Boolean(display.features?.editable?.includes(layerId(sub)));
+const isEdited = (sub) => display.features?.session?.layerId === layerId(sub);
+const editLabel = (sub) => (isEdited(sub) ? t('Finish editing') : t('Start editing {name}', { name: sub.name }));
+const toggleEdit = (sub) => (isEdited(sub) ? display.act('stopFeatureEdit', true) : display.act('startFeatureEdit', layerId(sub)));
 defineProps({
   sublayers: { type: Array, required: true },
   onAction: { type: Function, default: () => {} },
@@ -46,6 +55,15 @@ defineProps({
           aria-hidden="true"
         ></span
         ><span class="data-row-sublayer-name" :title="sub.title">{{ sub.name }}</span
+        ><button
+          v-if="isEditable(sub)"
+          type="button"
+          class="data-row-sublayer-edit"
+          :aria-pressed="String(isEdited(sub))"
+          :aria-label="editLabel(sub)"
+          :title="editLabel(sub)"
+          @click="toggleEdit(sub)"
+          ><span class="material-symbols-outlined" aria-hidden="true">edit_note</span></button
         ><button
           v-if="sub.exportable"
           type="button"

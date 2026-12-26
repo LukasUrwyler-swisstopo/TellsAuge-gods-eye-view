@@ -207,7 +207,7 @@ speichern» erzeugt das PDF.
 Die App läuft ganz im Browser (JavaScript). GDAL und PDAL werden weder mitgeliefert noch
 online aufgerufen. Stattdessen:
 
-- **COG:** ein eigener, schlanker Leser (`gods-eye-view/src/data/cogReader.js`) für das
+- **COG:** ein eigener, schlanker Leser (`tells-eye-view/src/data/cogReader.js`) für das
   Profil, das swisstopo ausliefert: gekachelt, LZW/Deflate/JPEG, Übersichtsstufen,
   Georeferenz. Alles andere lehnt er mit klarer Meldung ab.
 - **COPC/LAZ:** die Bibliotheken [`copc`](https://github.com/connormanning/copc.js) (MIT) und
@@ -300,7 +300,7 @@ kombinieren, z. B. `bat\TellsAuge.bat --update --fresh`.
 
 ### Was beim Start passiert
 
-1. **App prüfen:** Fehlt `gods-eye-view/`, bricht der Launcher mit dem Hinweis zum Klonen ab.
+1. **App prüfen:** Fehlt `tells-eye-view/`, bricht der Launcher mit dem Hinweis zum Klonen ab.
    Mit `--update` holt er vorher den neusten Stand.
 2. **Node.js prüfen:** Fehlt das portable Node.js 24 LTS in `runtime/`, wird es von
    [nodejs.org](https://nodejs.org/dist/) geladen und vor dem Entpacken anhand von
@@ -340,7 +340,7 @@ TellsAuge/
 ├─ main/main.py              Launcher (Konfiguration oben in der Datei)
 ├─ stac/stac_bridge.py       lokale Brücke zum STAC-Monitor
 ├─ stac-monitor/             STAC-Monitor (eigenes Tool, auch als Tkinter-GUI nutzbar)
-├─ gods-eye-view/            die App: Mod von God's Eye View (Vue 3, CesiumJS, Vite)
+├─ tells-eye-view/           die App: Mod von God's Eye View (Vue 3, CesiumJS, Vite)
 │  ├─ src/geoprocessing/     Höhenprofil, DSM-Differenz, Swipe, Messen, Export
 │  ├─ src/layers/swissSpecialFlights/   Layer der Spezialbefliegungen (STAC, COG, COPC)
 │  ├─ src/data/              COG-Leser, LV95/LN02-Transformationen
@@ -357,7 +357,7 @@ TellsAuge/
 
 ### Upstream-Änderungen übernehmen
 
-`gods-eye-view/` ist ein normaler Ordner im Repo, kein eigenes Git-Repo. Die Historie des
+`tells-eye-view/` ist ein normaler Ordner im Repo, kein eigenes Git-Repo. Die Historie des
 Originals liegt nur lokal in `gods-eye-view-upstream.git/` (von Git ignoriert). Sie enthält
 keine eigene Arbeit und lässt sich jederzeit neu holen:
 
@@ -415,10 +415,10 @@ Originals werden mit Keys freigeschaltet:
 | **OpenSky** | Mehr Flug-Abfragen | gratis | [opensky-network.org](https://opensky-network.org) |
 
 **Eintragen:** unten rechts **POWER UP** → Key einfügen → **SAVE KEYS** (oder
-`http://127.0.0.1:4173/?setup=1`). Die Keys landen im Klartext in `gods-eye-view/.env`, die
+`http://127.0.0.1:4173/?setup=1`). Die Keys landen im Klartext in `tells-eye-view/.env`, die
 Git ignoriert. Die Keys für Google Maps und Cesium ion sieht der Browser: beim Anbieter auf
 `http://127.0.0.1:4173` einschränken und für Google ein Budget-Limit setzen
-([`SECURITY.md`](gods-eye-view/SECURITY.md)). `--doctor` zeigt, welche Keys erkannt werden.
+([`SECURITY.md`](tells-eye-view/SECURITY.md)). `--doctor` zeigt, welche Keys erkannt werden.
 
 ---
 
@@ -434,7 +434,7 @@ zusätzlich `--fresh`.
 4. Den alten Ordner `runtime/node-v<alt>-win-x64` von Hand löschen.
 
 Die App verlangt Node **24.x (≥ 24.14) oder 26.x** (`engines` in
-`gods-eye-view/package.json`). Ab 24.22.1 sind die Sicherheitsfixes vom 21.10.2026 enthalten.
+`tells-eye-view/package.json`). Ab 24.22.1 sind die Sicherheitsfixes vom 21.10.2026 enthalten.
 
 ---
 
@@ -443,7 +443,7 @@ Die App verlangt Node **24.x (≥ 24.14) oder 26.x** (`engines` in
 | Problem | Lösung |
 |---|---|
 | Fenster schliesst sofort / «Python nicht gefunden» | Python ≥ 3.10 installieren. Die Batch-Datei versucht zuerst `py -3`, dann `python` |
-| «Die App fehlt in …\gods-eye-view» | Das Projekt ist unvollständig: neu klonen (siehe [Installation](#installation)) |
+| «Die App fehlt in …\tells-eye-view» | Das Projekt ist unvollständig: neu klonen (siehe [Installation](#installation)) |
 | Register STAC - Item/Asset: «Die STAC-Brücke läuft nicht» | Über `Tell's Auge` bzw. `bat\TellsAuge.bat` starten (nicht `npm run dev`). Fehlt `requests`, zeigt das Register den Installationsbefehl |
 | Layer der Spezialbefliegungen bleiben leer | Zeitleiste prüfen: nicht jedes Gebiet wird jedes Jahr beflogen. **Data-Info** zeigt, welche Befliegung an einem Punkt liegt |
 | «Port 4173 belegt – versuche nächsten» | Kein Fehler; der Launcher nimmt 4174 usw. Einstellungen im Browser gelten pro Port |
@@ -452,7 +452,7 @@ Die App verlangt Node **24.x (≥ 24.14) oder 26.x** (`engines` in
 | «Zugriff verweigert» beim ersten Start | Der Virenscanner sperrt die frisch entpackte `node.exe` kurz; der Launcher versucht es erneut, sonst nochmals starten |
 | `npm ci` schlägt fehl | Internetverbindung prüfen, dann `--reinstall`. Hinter einem Firmen-Proxy vorher `HTTPS_PROXY` setzen |
 | «Server antwortet nach 180 s noch nicht» | Ausgabe im Konsolenfenster prüfen; Meldungen stehen in `logs/launcher.log` |
-| Alles zurücksetzen | `runtime/` und `gods-eye-view/node_modules/` löschen; der nächste Start installiert alles neu (die Keys in `.env` bleiben) |
+| Alles zurücksetzen | `runtime/` und `tells-eye-view/node_modules/` löschen; der nächste Start installiert alles neu (die Keys in `.env` bleiben) |
 
 ---
 
@@ -460,13 +460,13 @@ Die App verlangt Node **24.x (≥ 24.14) oder 26.x** (`engines` in
 
 - **Netzwerk:** Der Server ist nur auf diesem Rechner erreichbar (`127.0.0.1`). Das ist
   gewollt, denn er leitet Anfragen mit deinen API-Keys an die Anbieter weiter. Vor einer
-  Freigabe im LAN unbedingt [`SECURITY.md`](gods-eye-view/SECURITY.md) lesen.
+  Freigabe im LAN unbedingt [`SECURITY.md`](tells-eye-view/SECURITY.md) lesen.
 - **Datenqualität:** Die App zeigt öffentliche Daten und Daten von Drittanbietern; sie können
   verzögert, unvollständig oder falsch sein. Nicht für Navigation, Notfälle oder andere
   sicherheitskritische Zwecke.
 - **Lizenz:** Der Code steht wie das Original unter der MIT-Lizenz
-  ([`LICENSE`](gods-eye-view/LICENSE)). Für die Daten gelten die Bedingungen der Anbieter
-  ([`DATA_SOURCES.md`](gods-eye-view/DATA_SOURCES.md)); die Geodaten von swisstopo sind frei
+  ([`LICENSE`](tells-eye-view/LICENSE)). Für die Daten gelten die Bedingungen der Anbieter
+  ([`DATA_SOURCES.md`](tells-eye-view/DATA_SOURCES.md)); die Geodaten von swisstopo sind frei
   nutzbar mit Quellenangabe «© swisstopo».
 - **Deinstallation:** den Ordner `TellsAuge/` löschen. Ausserhalb wird nichts installiert
   und nichts in der Registry verändert; im Browser bleiben höchstens Website-Daten für
@@ -487,7 +487,7 @@ Die App verlangt Node **24.x (≥ 24.14) oder 26.x** (`engines` in
 ### Weiterführend
 
 - STAC-Monitor: [`stac-monitor/README.md`](stac-monitor/README.md)
-- Original-README mit allen Funktionen des Originals: [`gods-eye-view/README.md`](gods-eye-view/README.md)
-- Technischer Stand der App: [`gods-eye-view/docs/CURRENT-STATE.md`](gods-eye-view/docs/CURRENT-STATE.md)
+- Original-README mit allen Funktionen des Originals: [`tells-eye-view/README.md`](tells-eye-view/README.md)
+- Technischer Stand der App: [`tells-eye-view/docs/CURRENT-STATE.md`](tells-eye-view/docs/CURRENT-STATE.md)
 - Original-Projekt: <https://github.com/bilawalsidhu/gods-eye-view>
 - Daten: [STAC-Browser der Collection](https://data.geo.admin.ch/browser/index.html#/collections/ch.swisstopo.spezialbefliegungen)

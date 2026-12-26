@@ -68,6 +68,7 @@ test('jedes Ribbon-Werkzeug ist erfasst', () => {
       'map-layout',
       'measure',
       'pc-dsm',
+      'pc-section',
       'pc-stats',
       'point-series',
       'profile',

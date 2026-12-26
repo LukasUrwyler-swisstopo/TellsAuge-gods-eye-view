@@ -1,7 +1,7 @@
 r"""
 Tell's Auge – Launcher für Windows (Mod der Open-Source-App God's Eye View).
 
-Startet die Web-App in gods-eye-view/ (für Tell's Auge umgebaute Fassung von
+Startet die Web-App in tells-eye-view/ (für Tell's Auge umgebaute Fassung von
 https://github.com/bilawalsidhu/gods-eye-view) isoliert:
 
 * Portables Node.js (Version fix, SHA-256-geprüft) unter ./runtime – keine
@@ -45,7 +45,7 @@ from pathlib import Path
 # die das README des Repos verlangt.
 NODE_VERSION = "24.22.2"
 NODE_DIST_URL = f"https://nodejs.org/dist/v{NODE_VERSION}"
-# Repo des ganzen Projekts (gods-eye-view/ ist darin ein normaler Ordner,
+# Repo des ganzen Projekts (tells-eye-view/ ist darin ein normaler Ordner,
 # kein eigenes Git-Repo mehr; das Original zu klonen gäbe die App ohne Mod).
 PROJECT_URL = "https://github.com/LukasUrwyler-swisstopo/TellsAuge-gods-eye-view.git"
 DEFAULT_PORT = 4173
@@ -54,7 +54,8 @@ READY_TIMEOUT_S = 180
 
 # Projektordner TellsAuge/ (diese Datei liegt in TellsAuge/main/).
 BASE_DIR = Path(__file__).resolve().parent.parent
-REPO_DIR = BASE_DIR / "gods-eye-view"
+REPO_DIR = BASE_DIR / "tells-eye-view"
+OLD_REPO_DIR = BASE_DIR / "gods-eye-view"  # früherer Name des App-Ordners
 RUNTIME_DIR = BASE_DIR / "runtime"
 LOG_DIR = BASE_DIR / "logs"
 INSTALL_STAMP = RUNTIME_DIR / "install.stamp"
@@ -153,6 +154,26 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> None:
 
 
 # --- Schritte --------------------------------------------------------------
+def rename_app_folder() -> None:
+    """App-Ordner vom früheren Namen gods-eye-view/ auf tells-eye-view/ umbenennen.
+
+    Einmalig und in einem Schritt (ganz oder gar nicht). Ist der Ordner gesperrt
+    (die App läuft noch, ein Terminal steht darin), startet die App vom alten Ort.
+    """
+    global REPO_DIR
+    if REPO_DIR.exists() or not (OLD_REPO_DIR / "package.json").is_file():
+        return
+    try:
+        OLD_REPO_DIR.rename(REPO_DIR)
+        log.info("App-Ordner umbenannt: %s -> %s", OLD_REPO_DIR.name, REPO_DIR.name)
+    except OSError as exc:
+        log.warning(
+            "App-Ordner %s ist gesperrt (%s) und behält vorerst seinen Namen. Tell's Auge und "
+            "Terminals in diesem Ordner schliessen, dann neu starten.", OLD_REPO_DIR.name, exc,
+        )
+        REPO_DIR = OLD_REPO_DIR
+
+
 def ensure_repo(update: bool) -> None:
     if not (REPO_DIR / "package.json").is_file():
         raise LauncherError(
@@ -367,6 +388,7 @@ def main() -> int:
         log.error("Dieser Launcher ist für Windows gebaut.")
         return 1
     try:
+        rename_app_folder()
         ensure_repo(args.update)
         ensure_node()
         ensure_dependencies(force=args.reinstall)

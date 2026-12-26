@@ -14,6 +14,7 @@ const MODEL = {
   'pointcloud-ribbon': { tools: 3, widths: [330, 170, 130, 78] },
   'selection-ribbon': { tools: 7, widths: [500, 330, 100, 60] },
   'edit-ribbon': { tools: 12, widths: [860, 420, 140, 84] },
+  'attributes-ribbon': { tools: 6, widths: [420, 240, 100, 60] },
   'create-ribbon': { tools: 2, widths: [187, 120, 60, 36] },
   'share-ribbon': { tools: 1, widths: [114, 105, 45, 27] },
 };
@@ -90,7 +91,7 @@ test('Schrittfolge: von rechts klein, dann von rechts nur Symbole', () => {
 test('Ribbon: mehr als drei Werkzeuge immer klein, der Rest passt sich an', () => {
   const dock = fakeDock();
   const many = Object.keys(MODEL).filter((id) => MODEL[id].tools > 3);
-  assert.deepEqual(many, ['view-ribbon', 'location-bar', 'analysis-ribbon', 'heights-ribbon', 'selection-ribbon', 'edit-ribbon']);
+  assert.deepEqual(many, ['view-ribbon', 'location-bar', 'analysis-ribbon', 'heights-ribbon', 'selection-ribbon', 'edit-ribbon', 'attributes-ribbon']);
   const expect = (large) => {
     for (const [id, size] of Object.entries(sizes(dock))) assert.equal(size, many.includes(id) ? 'icons' : large, id);
   };

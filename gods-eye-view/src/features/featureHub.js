@@ -2,6 +2,7 @@ import { t } from '../i18n/index.js';
 import { DRAW_COLOR_CSS, drawMarkFallbackName, drawMarkGeometry } from '../annotations/drawMarks.js';
 import { bboxOf, explodeGeometry, kindOf } from './geometry.js';
 import { classesOf, cleanStyle, resolveStyle } from './style.js';
+import { cleanField, inferField } from './attributes.js';
 
 /**
  * @file Alle Vektor-Layer der Karte an einer Stelle: die Zeichnungen
@@ -46,6 +47,9 @@ export function markFeature(mark) {
 }
 
 const markKey = (mark) => [mark.name, mark.label, mark.color, mark.hidden].join('|');
+
+const layerName = (geometry, count) =>
+  geometry === 'polygon' ? t('Polygon layer {count}', { count }) : geometry === 'line' ? t('Line layer {count}', { count }) : geometry === 'point' ? t('Point layer {count}', { count }) : t('Feature layer {count}', { count });
 
 export function createFeatureHub() {
   const layers = new Map();
@@ -171,6 +175,14 @@ export function createFeatureHub() {
     syncBoard();
   }
 
+  /** Klassierung oder Beschriftung nach einem gelöschten Feld zurücksetzen. */
+  function dropMissingFields(layer) {
+    const names = new Set(hub.fieldsOf(layer.id));
+    const gone = (field) => Boolean(field) && !field.startsWith('@') && !names.has(field);
+    if (gone(layer.style.field)) layer.style = { ...layer.style, mode: 'single', field: '' };
+    if (gone(layer.style.labelField)) layer.style = { ...layer.style, labelField: '@name' };
+  }
+
   const newFeatureId = () => `feature-${(featureCounter += 1)}`;
 
   /** Der Hub übernimmt das Zeichnen einer lokalen Datei. */
@@ -219,12 +231,57 @@ export function createFeatureHub() {
       const layer = layers.get(id);
       return layer ? classes(layer) : [];
     },
-    /** Attributfelder eines Layers, in der Reihenfolge ihres Auftretens. */
+    /** Feature-Klasse eines Layers: festgelegt, sonst die einzige vorhandene; null = gemischt. */
+    geometryOf(id) {
+      const layer = layers.get(id);
+      if (!layer || layer === drawings) return null;
+      if (layer.geometry) return layer.geometry;
+      const list = featuresOf(layer);
+      const kind = list.length ? kindOf(list[0].geometry) : null;
+      return kind && list.every((feature) => kindOf(feature.geometry) === kind) ? kind : null;
+    },
+    /** Attributfelder eines Layers: festgelegte zuerst, dann in der Reihenfolge ihres Auftretens. */
     fieldsOf(id) {
-      const names = new Set();
+      const names = new Set((layers.get(id)?.fields || []).map((field) => field.name));
       for (const feature of hub.featuresOf(id)) for (const key of Object.keys(feature.properties || {})) names.add(key);
-      for (const key of layers.get(id)?.fields || []) names.add(key);
       return [...names];
+    },
+    /**
+     * Felder mit Typ: `{name, type, length?, precision?, scale?, typed}`;
+     * `typed` false = aus den Werten erkannt (Dateien), nicht festgelegt.
+     */
+    fieldDefs(id) {
+      const layer = layers.get(id);
+      if (!layer) return [];
+      const features = featuresOf(layer);
+      if (layer.defFeatures !== features || layer.defFields !== layer.fields) {
+        const fixed = new Map((layer.fields || []).filter((field) => field.type).map((field) => [field.name, field]));
+        layer.defs = hub.fieldsOf(id).map((name) =>
+          fixed.has(name) ? { name, ...cleanField(fixed.get(name)), typed: true } : { name, ...inferField(features.map((feature) => feature.properties?.[name])), typed: false },
+        );
+        layer.defFeatures = features;
+        layer.defFields = layer.fields;
+      }
+      return layer.defs;
+    },
+    /** Stand der Attribute und Geometrien für Rückgängig; `restore` stellt ihn wieder her. */
+    snapshot(id) {
+      const layer = layers.get(id);
+      const { mode, field, labelField } = layer?.style || {};
+      return { features: hub.featuresOf(id).slice(), fields: layer?.fields || null, style: { mode, field, labelField } };
+    },
+    restore(id, { features, fields, style }) {
+      const layer = layers.get(id);
+      if (!layer) return;
+      hub.replaceFeatures(id, features, { fields: fields || [] });
+      // Klassierung und Beschriftung zeigen nicht auf ein Feld, das es nicht mehr gibt.
+      const names = hub.fieldsOf(id);
+      const next = { ...layer.style };
+      if (names.includes(style.field) && !names.includes(next.field)) Object.assign(next, { field: style.field, mode: style.mode });
+      if (names.includes(style.labelField) && !names.includes(next.labelField)) next.labelField = style.labelField;
+      layer.style = next;
+      dropMissingFields(layer);
+      changed('style', id);
     },
     bbox(id) {
       const boxes = hub.featuresOf(id).map((feature) => bboxOf(feature.geometry)).filter(Boolean);
@@ -233,14 +290,16 @@ export function createFeatureHub() {
     },
 
     // ── Ändern ──
-    createLayer({ name = '', features = [], style = {}, sourceId = null, fields = [] } = {}) {
+    /** `geometry`: Feature-Klasse ('polygon', 'line', 'point'); der Layer nimmt nur diese auf. */
+    createLayer({ name = '', geometry = null, features = [], style = {}, sourceId = null, fields = [] } = {}) {
       counter += 1;
       const palette = Object.values(DRAW_COLOR_CSS);
       const color = palette[counter % palette.length];
       const layer = add({
         id: `features-${counter}`,
         kind: 'feature',
-        name: String(name).slice(0, 120) || t('Feature layer {count}', { count: counter }),
+        geometry,
+        name: String(name).slice(0, 120) || layerName(geometry, counter),
         style: { fillColor: color, strokeColor: color, pointColor: color, ...cleanStyle(style) },
         features: features.slice(),
         fields: fields.slice(),
@@ -289,16 +348,30 @@ export function createFeatureHub() {
       prune();
       changed('data', DRAWINGS_ID);
     },
-    /** Die Features eines Layers ersetzen (Editieren, Rückgängig). */
-    replaceFeatures(id, next) {
+    /**
+     * Die Features eines Layers ersetzen (Editieren, Rückgängig). `fields`:
+     * dazu die ganze Feldliste; `renamed`: [alter, neuer] Feldname, damit die
+     * Symbologie dem Feld folgt.
+     */
+    replaceFeatures(id, next, { fields = null, renamed = null } = {}) {
       const layer = layers.get(id);
       if (!layer?.editable) return false;
+      if (fields) layer.fields = fields.slice();
+      if (renamed) {
+        const [from, to] = renamed;
+        for (const key of ['field', 'labelField']) if (layer.style[key] === from) layer.style = { ...layer.style, [key]: to };
+      }
       if (layer === drawings) {
-        writeBoard(next);
+        together(() => {
+          writeBoard(next);
+          if (fields) dropMissingFields(layer);
+          if (fields) changed('data', id);
+        });
         return true;
       }
       adopt(layer);
       layer.features = next.slice();
+      if (fields) dropMissingFields(layer);
       prune();
       changed('data', id);
       return true;
@@ -313,12 +386,6 @@ export function createFeatureHub() {
         layer.adopted = false;
         layer.onAdopt?.(false);
       }
-      changed('data', id);
-    },
-    addField(id, name) {
-      const layer = layers.get(id);
-      if (!layer?.editable) return;
-      layer.fields = [...new Set([...(layer.fields || []), name])];
       changed('data', id);
     },
     /**
@@ -483,6 +550,23 @@ export function createFeatureHub() {
           if (out.length >= limit || feature.hidden || kindOf(feature.geometry) !== 'polygon') return;
           const { type, coordinates } = feature.geometry;
           out.push({ id: `${layer.id}|${feature.id}`, manual: true, type: 'area', polygons: type === 'Polygon' ? [coordinates] : coordinates, name: `${hub.nameOf(layer)} · ${feature.name || i + 1}` });
+        });
+      }
+      return out;
+    },
+
+    /** Sichtbare Linien der Zeichnungen, Feature-Layer und Dateien (Querprofil), WGS 84; Gezeichnetes zuletzt. */
+    lineMarks(limit = 200) {
+      const out = [];
+      for (const layer of [...layers.values()].filter((entry) => entry !== drawings).concat(drawings)) {
+        if (!layer.visible || layer.kind === 'result') continue;
+        featuresOf(layer).forEach((feature, i) => {
+          if (feature.hidden || kindOf(feature.geometry) !== 'line') return;
+          const parts = feature.geometry.type === 'LineString' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+          parts.forEach((coordinates, part) => {
+            if (out.length < limit && coordinates.length > 1)
+              out.push({ id: `${layer.id}|${feature.id}|${part}`, name: `${hub.nameOf(layer)} · ${feature.name || `${t('Line')} ${i + 1}`}${part ? ` (${part + 1})` : ''}`, coordinates });
+          });
         });
       }
       return out;

@@ -1,6 +1,6 @@
 import { formatNumber, t } from '../i18n/index.js';
 import { A4_LANDSCAPE, createPdfDocument, deflateBytes } from '../export/pdfWriter.js';
-import { PRINT_LINE_WIDTHS, profileSubtitle, profileSvg, profileTableRows, tableHeads } from './profile.js';
+import { PRINT_LINE_WIDTHS, profileCrs, profileSubtitle, profileSvg, profileTableRows, tableHeads } from './profile.js';
 
 /**
  * @file Höhenprofil als PDF (A4 quer), direkt im Browser erzeugt – ohne
@@ -315,13 +315,15 @@ const RULE = [210, 210, 210];
 export async function createProfilePdf(
   profile,
   {
-    includeMap = true,
+    includeMap: wantsMap = true,
     fetchImpl = (...a) => globalThis.fetch(...a),
     measure = canvasMeasure(),
     rasterize = rasterizeChart,
     renderMap = renderProfileMap,
   } = {},
 ) {
+  // Die Landeskarte gibt es nur in LV95.
+  const includeMap = wantsMap && (!profile.epsg || profile.epsg === 2056);
   const title = `${t('Elevation profile')} – ${profile.name}`;
   const pdf = createPdfDocument({ title, subject: profile.sourceNote, measure });
   const page = pdf.addPage(A4_LANDSCAPE);
@@ -331,7 +333,7 @@ export async function createProfilePdf(
   const innerW = W - 2 * M;
 
   page.text(title, M, M + 13, { size: 15, bold: true, color: INK });
-  page.text(`${profileSubtitle(profile)} · CH1903+ / LV95 (EPSG:2056)`, M, M + 28, { size: 8.5, color: DIM });
+  page.text(`${profileSubtitle(profile)} · ${profileCrs(profile.epsg)}`, M, M + 28, { size: 8.5, color: DIM });
 
   // Unten: Übersichtskarte links, Kennzahlen rechts daneben (bzw. über die
   // ganze Breite ohne Karte), darunter die Quellen. Die Grafik nimmt über

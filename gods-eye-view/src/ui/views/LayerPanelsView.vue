@@ -45,7 +45,8 @@ async function importChosen(event) {
     <div id="data-toggles" class="data-toggle-list ui-scroll"></div>
   </RailPanel>
 
-  <!-- Werkzeuge: alle Werkzeuge des Ribbons nach Gruppe (ToolCatalog.vue).
+  <!-- Werkzeuge: alle Werkzeuge des Ribbons nach Gruppe (ToolCatalog.vue); kommt
+       beim Start in die rechte Leiste, nach "Symbology" (panelLayoutController.js).
        Route und OSM-Orte stehen ohne #utilities-toggles im Inhaltsverzeichnis. -->
   <RailPanel id="utilities-panel" start-collapsed :title="t('UTILITIES')" :hint="t('All tools of the ribbon, by group')" scroll>
     <div class="utilities-tools"><ToolCatalog /></div>

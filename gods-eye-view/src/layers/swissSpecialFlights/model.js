@@ -459,6 +459,16 @@ export function paddedFlightBbox(flight) {
   ];
 }
 
+/**
+ * Die Befliegungen im Kartenausschnitt für die Zeitachse (gelbe
+ * Markierungen): mit Footprint genau, sonst über die erweiterte bbox.
+ */
+export function flightAssetsIn(flights, box) {
+  return flights
+    .filter((flight) => (flight.footprint?.length ? footprintIntersects(flight.footprint, box) : bboxIntersects(paddedFlightBbox(flight), box)))
+    .map((flight) => ({ id: flight.id, time: flight.time, label: flight.area || flight.id }));
+}
+
 /** Ob sich zwei Rechtecke [West, Süd, Ost, Nord] schneiden. */
 export function bboxIntersects(a, b) {
   return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];

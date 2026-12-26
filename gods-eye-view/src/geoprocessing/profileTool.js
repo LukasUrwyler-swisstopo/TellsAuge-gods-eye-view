@@ -8,7 +8,12 @@ import { applicationPinia } from '../ui/vueRuntime.js';
 import { createFileSaver } from '../export/fileSaver.js';
 import { pointerOwner } from '../data/inputOwnership.js';
 import { pointerOwnerName } from '../data/pointerOwnerNames.js';
-import { assetsAlongLine, flightDate } from './assets.js';
+import { formatDataDate } from '../data/dataDate.js';
+import { crsSync, workCrsFor } from '../data/crsRegistry.js';
+import { gridBboxWgs84, layerRasters } from '../gisTools/rasterSources.js';
+import { sampleHeights } from '../gisTools/sourceSampler.js';
+import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
+import { assetsAlongLine, flightDate, lineArea, lineSamples } from './assets.js';
 import { createRasterSampler } from './dsmDiff.js';
 import { editLine, showResultLine, startSketch } from './sketch.js';
 import {
@@ -17,6 +22,7 @@ import {
   fetchTerrainProfile,
   fetchTerrainYears,
   lineLength,
+  profileCrs,
   profileCsv,
   profileSvg,
   profileTableRows,
@@ -34,7 +40,9 @@ import { createProfilePdf, overviewMap } from './profilePdf.js';
  *
  * Bereich "Werkzeuge" (ProfilePanel.vue): Name, Linie in der Karte zeichnen
  * und bearbeiten (Stützpunkte ziehen), Quellen wählen (Gelände swissALTI3D
- * und die DSM-Raster aller Jahre entlang der Linie). Das Werkzeug bleibt nach
+ * und die DSM-Raster aller Jahre entlang der Linie, dazu importierte und
+ * berechnete Höhenraster; mit diesen auch ausserhalb der Schweiz, dann in
+ * UTM und ohne Landeskarte). Das Werkzeug bleibt nach
  * dem Erstellen offen, für das nächste Profil; "Höhenlinie löschen" nimmt
  * die Linien aus der Karte, die Liste darunter zeigt die Profile. Das
  * fertige Profil öffnet ein eigenes Register "Höhenprofil - NAME" neben
@@ -51,8 +59,22 @@ const MAX_DSM = 12;
 const DRAFT_COLOR = '#4fc3f7';
 const safeName = (name) => (name || 'Profil').replace(/[^\w.-]+/g, '_');
 
+/** Stützpunkte im Rechensystem: LV95, ausserhalb der Schweiz UTM. */
+function placeLine(points) {
+  const work = workCrsFor(lineArea(points).wgs84);
+  if (work.epsg === 2056) return { points, epsg: 2056 };
+  return {
+    epsg: work.epsg,
+    points: points.map((point) => {
+      const [east, north] = work.forward(point.lon, point.lat);
+      return { ...point, east, north };
+    }),
+  };
+}
+
 export function initProfileTool({
   viewer,
+  dataManager = null,
   publish,
   connect,
   toast = () => {},
@@ -61,6 +83,21 @@ export function initProfileTool({
   saver = createFileSaver({ id: 'gev-profile' }),
   workspace = useWorkspaceStore(applicationPinia()),
 }) {
+  const imports = () => dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module ?? null;
+  /** Importierte und berechnete Höhenraster, die die Linie schneiden, mit ihrem Anteil. */
+  function layerChoices(points) {
+    const samples = lineSamples(points);
+    const { front, unnamed } = layerRasters({ view: lineArea(points).wgs84, dataManager, imports: imports() });
+    return [...front, ...unnamed]
+      .filter((source) => !source.difference)
+      .map((source) => {
+        const box = source.kind === 'grid' ? gridBboxWgs84(source.grid) : source.source.bbox;
+        const inside = samples.filter(({ lon, lat }) => lon >= box[0] && lon <= box[2] && lat >= box[1] && lat <= box[3]).length;
+        const time = source.dataDate?.start ? Date.parse(source.dataDate.start) : null;
+        return { id: source.id, source, label: source.label, name: source.name, coverage: inside / samples.length, time, date: formatDataDate(source.dataDate) || source.name };
+      })
+      .filter((choice) => choice.coverage > 0);
+  }
   let destroyed = false;
   let state = null;
   let sketch = null;
@@ -79,7 +116,8 @@ export function initProfileTool({
       svg: profileSvg(profile, { dark: true, width: 1200, height: 520 }),
       heads: tableHeads(profile),
       rows: profileTableRows(profile),
-      overview: overviewMap(profile.points),
+      overview: profile.epsg === 2056 ? overviewMap(profile.points) : null,
+      crs: profileCrs(profile.epsg),
     };
     return {
       id: profile.id,
@@ -106,6 +144,7 @@ export function initProfileTool({
             stage: state.stage,
             name: state.name,
             terrain: state.terrain,
+            swiss: state.swiss,
             length: state.points ? lineLength(state.points) : null,
             vertices: state.points?.length ?? 0,
             editing: state.stage === 'editing',
@@ -114,7 +153,7 @@ export function initProfileTool({
             draft: Boolean(state.points && state.fresh),
             choices: state.choices.map((choice) => ({
               id: choice.id,
-              label: `${choice.date} · ${choice.groupLabel} · ${infos.get(choice.flightId)?.Area || choice.flightId}`,
+              label: choice.label ?? `DSM · ${choice.date} · ${choice.groupLabel} · ${infos.get(choice.flightId)?.Area || choice.flightId}`,
               // Deckt die Linie nur teilweise ab: Anteil (gerundet) oder null.
               partial: choice.coverage === 1 ? null : Math.round((choice.coverage ?? 0) * 100),
               checked: state.selected.has(choice.id),
@@ -123,7 +162,7 @@ export function initProfileTool({
             messageKind: state.messageKind,
             progress: state.progress,
             canCompute:
-              state.stage === 'ready' && (state.terrain || state.selected.size > 0),
+              state.stage === 'ready' && ((state.terrain && state.swiss) || state.selected.size > 0),
           }
         : null,
       profiles: [...profiles.values()].map(presentProfile),
@@ -168,6 +207,9 @@ export function initProfileTool({
       name: `${t('Profile')} ${counter + 1}`,
       fresh: false,
       terrain: true,
+      // Linie in der Schweiz: Gelände, Befliegungen, Landeskarte; sonst nur eigene Raster.
+      swiss: true,
+      epsg: 2056,
       points: null,
       choices: [],
       selected: new Set(),
@@ -190,13 +232,16 @@ export function initProfileTool({
     present();
   }
 
-  async function lineDrawn(points, { keepSelection = false } = {}) {
+  async function lineDrawn(drawn, { keepSelection = false } = {}) {
     sketch = null;
     edit = null;
     if (!state) return;
-    if (points.some((point) => !point.swiss)) {
+    const { points, epsg } = placeLine(drawn);
+    state.swiss = drawn.every((point) => point.swiss);
+    state.epsg = epsg;
+    if (!state.swiss && !layerChoices(points).length) {
       state.stage = 'options';
-      setMessage(t('The line must lie in Switzerland (LV95 / LN02).'), 'error');
+      setMessage(t('Outside Switzerland the profile needs an imported elevation raster under the line.'), 'error');
       present();
       return;
     }
@@ -221,18 +266,22 @@ export function initProfileTool({
     const lineText = state.message;
     setMessage(t('Looking for the DSM-Rasters along the line …'));
     present();
-    const { full, partial } = await assetsAlongLine(index.entries(), points, ['dsmRaster'], { fetchImpl });
+    const { full, partial } = epsg === 2056 ? await assetsAlongLine(index.entries(), points, ['dsmRaster'], { fetchImpl }) : { full: [], partial: [] };
     if (!state || state.points !== points) return;
+    const own = layerChoices(points);
     state.choices = [...full, ...partial].sort(
       (left, right) => right.time - left.time || left.id.localeCompare(right.id),
     );
+    const flights = state.choices;
+    state.choices = [...own, ...flights];
     setMessage(lineText);
-    // Vorauswahl: die drei jüngsten; nach dem Bearbeiten die bisherige Wahl,
+    // Vorauswahl: die eigenen Höhenraster (höchstens drei) und die drei jüngsten
+    // Befliegungen; nach dem Bearbeiten die bisherige Wahl,
     // soweit diese DSM die Linie noch schneiden.
     const kept = keepSelection ? state.choices.filter((choice) => state.selected.has(choice.id)) : [];
-    state.selected = new Set((kept.length ? kept : state.choices.slice(0, 3)).map((choice) => choice.id));
+    state.selected = new Set((kept.length ? kept : [...own.slice(0, 3), ...flights.slice(0, 3)]).map((choice) => choice.id));
     for (const choice of state.choices) {
-      if (infos.has(choice.flightId)) continue;
+      if (choice.source || infos.has(choice.flightId)) continue;
       infos.set(choice.flightId, null);
       void fetchAssetInfo(choice.flightId, choice.href, { fetchImpl }).then((info) => {
         infos.set(choice.flightId, info);
@@ -276,7 +325,8 @@ export function initProfileTool({
 
   async function compute() {
     if (!state || state.stage !== 'ready') return;
-    const points = state.points;
+    const { points, epsg } = state;
+    const useTerrain = state.terrain && state.swiss;
     const name = state.name.trim() || `${t('Profile')} ${counter + 1}`;
     state.stage = 'computing';
     state.progress = 0;
@@ -290,11 +340,11 @@ export function initProfileTool({
       let samples = null;
       const series = [];
       // Stand von swissALTI3D entlang der Linie (STAC), parallel zum Profil.
-      const yearsPending = state.terrain
+      const yearsPending = useTerrain
         ? fetchTerrainYears(points, { fetchImpl, signal }).catch(() => null)
         : Promise.resolve(null);
       let terrainYears = null;
-      if (state.terrain) {
+      if (useTerrain) {
         try {
           const terrain = await fetchTerrainProfile(points, count, { fetchImpl, signal });
           samples = terrain.samples;
@@ -322,14 +372,26 @@ export function initProfileTool({
       // Jüngste zuerst: Farben und Strichart folgen dieser Reihenfolge.
       const chosen = state.choices
         .filter((choice) => state.selected.has(choice.id))
-        .sort((a, b) => b.time - a.time);
+        .sort((a, b) => (b.time ?? -Infinity) - (a.time ?? -Infinity) || 0);
+      const crs = crsSync(epsg);
       for (const [i, choice] of chosen.entries()) {
+        const onProgress = (share) => {
+          state.progress = (i + share) / chosen.length;
+          present();
+        };
+        if (choice.source) {
+          const places = samples.map(({ east, north }) => {
+            const [lon, lat] = crs.inverse(east, north);
+            return { lon, lat };
+          });
+          const values = await sampleHeights({ fetchImpl }, choice.source, places, { signal, onProgress });
+          const when = formatDataDate(choice.source.dataDate);
+          series.push({ id: choice.id, kind: 'dsm', own: true, label: `${choice.name}${when ? ` · ${when}` : ''}`, ...seriesStyle(i), values, time: choice.time, date: choice.date });
+          continue;
+        }
         const cog = await openCog(choice.href, { fetchImpl, signal });
         const sampler = createRasterSampler(cog, 0, { fetchImpl, signal });
-        await sampler.prefetchAt(samples, (done, total) => {
-          state.progress = (i + done / Math.max(1, total)) / chosen.length;
-          present();
-        });
+        await sampler.prefetchAt(samples, (done, total) => onProgress(done / Math.max(1, total)));
         const area = infos.get(choice.flightId)?.Area;
         series.push({
           id: choice.id,
@@ -345,14 +407,16 @@ export function initProfileTool({
       for (const entry of series) entry.stats = seriesStatistics(samples, entry.values);
       if (!series.some((entry) => entry.stats))
         throw new Error(t('No heights along this line.'));
-      const newest = chosen[0];
+      const newest = chosen.find((choice) => Number.isFinite(choice.time));
+      const own = chosen.filter((choice) => choice.source);
       const id = `profile-${Date.now().toString(36)}`;
-      const flights = chosen.map((choice) => `${choice.flightId} (${flightDate(choice.time)})`);
+      const flights = chosen.filter((choice) => !choice.source).map((choice) => `${choice.flightId} (${flightDate(choice.time)})`);
       const profile = {
         id,
         name,
         created: Date.now(),
         points,
+        epsg,
         samples,
         series: sortSeries(series),
         length: samples.at(-1)?.d ?? length,
@@ -369,10 +433,15 @@ export function initProfileTool({
           flights.length
             ? t('Surfaces: DSM-Raster of the swisstopo special flights {flights}.', { flights: flights.join(', ') })
             : '',
+          own.length
+            ? t('Own elevation rasters: {names}; heights in the reference of the file (not converted to LN02).', { names: own.map((choice) => choice.name).join(', ') })
+            : '',
           newest
             ? t('Difference: height of the source minus the height of the newest DSM ({date}), at the samples both cover; positive = the source lies higher than on {date}.', { date: newest.date })
             : '',
-          t('Position CH1903+ / LV95 (EPSG:2056), heights LN02 (EPSG:5728); distance horizontal along the line.'),
+          epsg === 2056
+            ? t('Position CH1903+ / LV95 (EPSG:2056), heights LN02 (EPSG:5728); distance horizontal along the line.')
+            : t('Position {crs}; distance horizontal along the line.', { crs: profileCrs(epsg) }),
         ]
           .filter(Boolean)
           .join(' '),
@@ -430,7 +499,7 @@ export function initProfileTool({
       color: DRAFT_COLOR,
       onChange: (points) => {
         if (!state) return;
-        state.points = points;
+        state.points = placeLine(points).points;
         present();
       },
       onDone: (points) => {

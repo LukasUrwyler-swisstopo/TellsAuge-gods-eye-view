@@ -18,8 +18,9 @@ body[data-feature-tool='move'] #cesiumContainer :is(canvas, .map2d, .ol-viewport
   cursor: move !important;
 }
 
-/* Rechte Leiste: wie das Register "Kontext" (layers.css). */
-#right-context-rail > #symbology-panel {
+/* Rechte Leiste: wie das Register "Kontext" (layers.css); "Werkzeuge" kommt
+   beim Start dazu (panelLayoutController.js). */
+#right-context-rail > :is(#symbology-panel, #utilities-panel) {
   position: relative;
   inset: auto;
   flex: 0 0 auto;
@@ -29,27 +30,28 @@ body[data-feature-tool='move'] #cesiumContainer :is(canvas, .map2d, .ol-viewport
   max-height: 100%;
   pointer-events: auto;
 }
-#right-context-rail > #symbology-panel.collapsed {
+#right-context-rail > :is(#symbology-panel, #utilities-panel).collapsed {
   width: var(--right-context-collapsed-width);
   margin-inline-start: auto;
 }
 #symbology-panel.collapsed .cyber-panel-body {
   display: none;
 }
-#symbology-panel:not(.collapsed) .symbology-panel-inner {
+#symbology-panel:not(.collapsed) .symbology-panel-inner,
+#right-context-rail > #utilities-panel:not(.collapsed) .utilities-panel-inner {
   max-height: 100%;
   overflow-y: auto;
 }
-#right-context-rail.layout-focus > #symbology-panel:not(.collapsed) {
+#right-context-rail.layout-focus > :is(#symbology-panel, #utilities-panel):not(.collapsed) {
   flex: 0 1 var(--right-panel-allocated-height);
   height: var(--right-panel-allocated-height);
   max-height: var(--right-panel-allocated-height);
 }
-#right-context-rail.layout-focus > #symbology-panel:not(.collapsed) .symbology-panel-inner {
+#right-context-rail.layout-focus > :is(#symbology-panel, #utilities-panel):not(.collapsed) :is(.symbology-panel-inner, .utilities-panel-inner) {
   height: 100%;
   box-sizing: border-box;
 }
-#right-context-rail[data-rail-measuring] > [data-panel-id]:not(.collapsed) > .symbology-panel-inner {
+#right-context-rail[data-rail-measuring] > [data-panel-id]:not(.collapsed) > :is(.symbology-panel-inner, .utilities-panel-inner) {
   height: auto !important;
   max-height: none !important;
 }
@@ -57,6 +59,73 @@ body[data-feature-tool='move'] #cesiumContainer :is(canvas, .map2d, .ol-viewport
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
+}
+
+/* Edit Features ▸ Vertex Editor (VertexEditorPanel.vue). */
+.vertex-editor table {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.vertex-editor th {
+  padding: 2px 3px;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-weight: 400;
+  text-align: start;
+}
+.vertex-editor .vertex-editor-part th {
+  padding-top: 8px;
+  color: var(--agp-text, #e2e2e2);
+  font-weight: 600;
+}
+.vertex-editor td {
+  padding: 1px 2px;
+}
+.vertex-editor tr.is-active td {
+  background: var(--agp-blue-fill, #1f4e79);
+}
+.vertex-editor input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--agp-line, #4a4a4a);
+  border-radius: 2px;
+  background: var(--agp-field, #1e1e1e);
+  color: var(--agp-text, #e2e2e2);
+  font: inherit;
+}
+.vertex-editor td button {
+  min-width: 22px;
+  height: 24px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--agp-text, #e2e2e2);
+  font: inherit;
+  cursor: pointer;
+}
+.vertex-editor td button:hover:not(:disabled) {
+  background: var(--agp-hover, #3d3d3d);
+}
+.vertex-editor td button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.vertex-editor td .material-symbols-outlined {
+  font-size: 16px;
+  vertical-align: middle;
+}
+.vertex-editor-actions {
+  width: 50px;
+  white-space: nowrap;
+}
+.vertex-editor-pages {
+  align-items: center;
 }
 
 .symbology-pane {

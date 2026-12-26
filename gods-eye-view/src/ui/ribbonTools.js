@@ -39,11 +39,20 @@ export const PANE_TOOLS = Object.freeze(
     'point-series',
     'pc-dsm',
     'pc-stats',
+    'pc-section',
     'vpc',
     // Selection und Edit Features (features/editController.js).
+    'create-feature',
     'start-edit',
+    'vertex-editor',
     'select-location',
     'select-attributes',
+    // Attributtabelle (features/attributeController.js).
+    'attribute-table',
+    'add-field',
+    'edit-field',
+    'calculate-field',
+    'field-statistics',
   ]),
 );
 
@@ -60,12 +69,12 @@ export const STAY_IN_CONTENTS = Object.freeze(new Set(['stac-monitor', 'coordina
 /**
  * Reihenfolge der Gruppen wie im Ribbon: Ansicht (vor "Viewer"), Daten,
  * Suche, Selection, Create Features, Edit Features (Vorgabe von Lukas,
- * 2026-12-26: rechts neben Suche), Analyse, dann nach Datenart (Vorgabe von Lukas): Raster-DSM/DTM Functions
+ * 2026-12-26: rechts neben Suche), Attributtabelle, Analyse, dann nach Datenart (Vorgabe von Lukas): Raster-DSM/DTM Functions
  * (Höhenraster), DSM/DTM-PointCloud Functions (Punktwolken); Erstellen,
  * Teilen. Raster-DOP Functions (Radiometrie, Spektralindex) sind wieder
  * entfernt (Vorgabe von Lukas, 2026-12-25).
  */
-export const TOOL_GROUPS = Object.freeze(['view', 'data', 'search', 'selection', 'createFeatures', 'edit', 'analysis', 'heights', 'pointcloud', 'create', 'share']);
+export const TOOL_GROUPS = Object.freeze(['view', 'data', 'search', 'selection', 'createFeatures', 'edit', 'attributes', 'analysis', 'heights', 'pointcloud', 'create', 'share']);
 
 /**
  * Die Werkzeuge je Ribbon-Gruppe, als Vue-`computed` (Beschriftung in der
@@ -199,10 +208,11 @@ export function useRibbonTools() {
     gisTool('zonal-stats', 'query_stats', t('Zonal statistics'), t('Heights, area and volume of a raster inside a drawn area')),
   ]);
 
-  // DSM/DTM-PointCloud Functions: rastern, Statistik, virtuelle Punktwolke (VPC).
+  // DSM/DTM-PointCloud Functions: rastern, Statistik, Querprofil, virtuelle Punktwolke (VPC).
   const pointcloud = computed(() => [
     gisTool('pc-dsm', 'blur_on', t('Rasterize point cloud'), t('DSM, lowest/mean point or point density per cell from a COPC point cloud')),
     gisTool('pc-stats', 'scatter_plot', t('Point cloud statistics'), t('Points, density, heights and classes of a point cloud inside a drawn area')),
+    gisTool('pc-section', 'ssid_chart', t('Cross-section'), t('Section through a point cloud along a line: terrain, vegetation and buildings from the side, coloured by class or height')),
     gisTool('vpc', 'stacks', t('Virtual point cloud'), t('All point clouds of the map view as one virtual point cloud (VPC) for QGIS and PDAL')),
   ]);
 
@@ -240,12 +250,25 @@ export function useRibbonTools() {
     ];
   });
 
-  // Create Features: neben dem freien Zeichnen (CreateRibbon.vue) ein Feature
-  // im editierten Layer; ohne "Start Edit" zuerst die Wahl des Layers.
+  // Create Features (Vorgabe von Lukas): neben "KML-draw" (CreateRibbon.vue)
+  // ein neuer Layer mit gewählter Feature-Klasse und "Start Editing" für einen
+  // vorhandenen Layer. Gezeichnet wird erst mit "Draw" (Edit Features).
   const createFeatures = computed(() => {
-    const title = t('Draw a new polygon, rectangle, circle, line or point in the layer being edited');
-    const tool = mapTool('create-feature', 'create', 'add', t('Create new Feature'), title, { pane: 'start-edit' });
-    return [features.value?.session ? tool : { ...tool, run: () => revealToolPane('start-edit') }];
+    const session = features.value?.session ?? null;
+    return [
+      {
+        ...paneTool('create-feature', 'add', t('Create new Feature'), t('Create a new layer: choose its feature class (polygon, line or point); it is editable right away')),
+        run: () => activateTool('create-feature', () => revealToolPane('create-feature'), context),
+      },
+      {
+        id: 'start-edit',
+        icon: 'edit_note',
+        label: t('Start Editing'),
+        title: session ? t('Editing "{name}": click to finish', { name: session.name }) : t('Make an existing layer of the Contents pane editable'),
+        pressed: Boolean(session),
+        run: () => (session ? display.act('stopFeatureEdit', true) : activateTool('start-edit', () => revealToolPane('start-edit'), context)),
+      },
+    ];
   });
 
   const view = computed(() => [
@@ -258,17 +281,22 @@ export function useRibbonTools() {
   const edit = computed(() => {
     const session = features.value?.session ?? null;
     const none = !session?.selected;
-    const first = (title) => (session ? title : t('First choose the layer with "Start Edit"'));
+    const first = (title) => (session ? title : t('First create a layer with "Create new Feature" or choose one with "Start Editing"'));
     return [
-      {
-        id: 'start-edit',
-        icon: 'edit',
-        label: t('Start Edit'),
-        title: session ? t('Editing "{name}": click to finish', { name: session.name }) : t('Choose the layer to edit: drawings, own files, calculated contour lines or a new layer'),
-        pressed: Boolean(session),
-        run: () => (session ? display.act('stopFeatureEdit', true) : revealToolPane('start-edit')),
-      },
+      mapTool('draw-feature', 'create', 'edit', t('Draw'), first(t('Draw new features in the layer being edited')), { disabled: !session, pane: 'start-edit' }),
       mapTool('edit-vertices', 'vertices', 'polyline', t('Edit Feature'), first(t('Show the vertices of the selected feature; move, add or remove them')), { disabled: !session?.count }),
+      {
+        id: 'vertex-editor',
+        icon: 'format_list_numbered',
+        label: t('Vertex Editor'),
+        title: first(t('List of the vertex coordinates of the selected feature; type new values for single vertices')),
+        disabled: !session?.count,
+        pressed: false,
+        run: () => {
+          activateTool('feature-tool', () => display.act('openVertexEditor'), context);
+          revealToolPane('vertex-editor');
+        },
+      },
       mapTool('move-features', 'move', 'open_with', t('Move'), first(t('Drag the selected features to another position')), { disabled: !session?.count }),
       mapTool('reshape-feature', 'reshape', 'gesture', t('Reshape'), first(t('Draw a line over the edge: it replaces that part of the outline or line')), { disabled: !session?.shapeable }),
       mapTool('cut-hole', 'hole', 'donut_large', t('Cut Hole'), first(t('Draw a hole into a polygon')), { disabled: !session?.polygons }),
@@ -280,6 +308,16 @@ export function useRibbonTools() {
       command('redo-edit', 'redoFeatureEdit', 'redo', t('Redo'), first(t('Redo the change (Ctrl+Y)')), !session?.canRedo),
     ];
   });
+
+  // Attributtabelle: Tabelle öffnen, dann die Felder in der Reihenfolge der Arbeit.
+  const attributes = computed(() => [
+    paneTool('attribute-table', 'table_view', t('Open Attribute Table'), t('Choose a layer: its table opens as a tab next to the map viewer')),
+    paneTool('add-field', 'playlist_add', t('Add Field'), t('Add a column: text, short / long integer, float, double, numeric, date or yes / no')),
+    paneTool('edit-field', 'edit_attributes', t('Edit Field'), t('Rename a field, change its type or delete it')),
+    paneTool('calculate-field', 'calculate', t('Calculate Field'), t('Fill a field with a calculation, e.g. area, length, coordinates or from other fields')),
+    paneTool('field-statistics', 'bar_chart', t('Statistics'), t('Sum, mean, minimum, maximum and distribution of a field, also by groups')),
+    command('visualize-statistics', 'openAttributeChart', 'insert_chart', t('Visualize Statistics'), t('Chart of the chosen fields: histogram, bars, box plot or scatter plot'), false),
+  ]);
 
   // Erstellen: Zeichnen bringt eigene Bedienelemente mit (CreateRibbon.vue,
   // DrawControls.vue); hier die übrigen Werkzeuge der Gruppe.
@@ -328,5 +366,5 @@ export function useRibbonTools() {
     },
   ]);
 
-  return { view, search, analysis, heights, pointcloud, selection, createFeatures, edit, create, data, share };
+  return { view, search, analysis, heights, pointcloud, selection, createFeatures, edit, attributes, create, data, share };
 }

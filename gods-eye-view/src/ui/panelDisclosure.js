@@ -83,6 +83,8 @@ export function createHoverDisclosure({
   onEscape,
   focusTarget = null,
   isActive = () => true,
+  /** false: nur ein Klick (oder die Tastatur) öffnet, nicht der Mauszeiger. */
+  openOnHover = true,
   openDelayMs = 850,
   closeDelayMs = 1000,
   documentRef = panelEl?.ownerDocument,
@@ -185,6 +187,8 @@ export function createHoverDisclosure({
 
   listen(panelEl, 'click', (event) => {
     if (event.target.closest('.panel-collapse-btn, .dock-tray-toggle')) return;
+    // Nachbar-Werkzeuge in derselben Leiste (Ribbon "Suche") öffnen sie nicht.
+    if (!openOnHover && !event.target.closest('.dock-popover-content')) return;
     clearOpen();
     clearClose();
     if (panelEl.classList.contains('collapsed')) {
@@ -196,7 +200,7 @@ export function createHoverDisclosure({
     const pointerType = event.pointerType || 'mouse';
     if (pointerType !== 'mouse' && pointerType !== 'pen') return;
     clearClose();
-    if (panelEl.classList.contains('collapsed')) {
+    if (openOnHover && panelEl.classList.contains('collapsed')) {
       scheduleOpen();
     }
   });

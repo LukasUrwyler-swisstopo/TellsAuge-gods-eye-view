@@ -5,7 +5,8 @@ import { t } from '../../../i18n/index.js';
 import UiButton from '../../kit/UiButton.vue';
 import { TOOL_GROUPS, useRibbonTools } from '../../ribbonTools.js';
 import { useDisplayStore } from '../../stores/display.js';
-import { useToolPaneStore } from '../../stores/toolPane.js';
+import { showToolOnTop } from '../../toolPaneScroll.js';
+import { revealToolPane, useToolPaneStore } from '../../stores/toolPane.js';
 import CoordinateEntryDialog from './CoordinateEntryDialog.vue';
 import DrawControls from './DrawControls.vue';
 import DsmDiffPanel from './DsmDiffPanel.vue';
@@ -16,6 +17,7 @@ import ProfilePanel from './ProfilePanel.vue';
 import StacMonitorPanel from './StacMonitorPanel.vue';
 import SwipePanel from './SwipePanel.vue';
 import ToolFormPanel from './ToolFormPanel.vue';
+import VertexEditorPanel from './VertexEditorPanel.vue';
 
 // Bereich "Werkzeuge": alle Werkzeuge des Ribbons, nach seinen Gruppen
 // geordnet. Jedes Werkzeug mit Einstellungen klappt hier auf, sobald es
@@ -38,6 +40,7 @@ const LABELS = {
   selection: () => t('Selection', { context: 'tool group' }),
   createFeatures: () => t('Create Features'),
   edit: () => t('Edit Features'),
+  attributes: () => t('Attribute table'),
   create: () => t('Create', { context: 'tool group' }),
   data: () => t('Data', { context: 'tool group' }),
   share: () => t('Share', { context: 'tool group' }),
@@ -54,14 +57,35 @@ const PANELS = {
   'map-layout': { component: MapLayoutDialog, persistent: true },
   // Nach RustGIS (gisTools/): ein Formular-Panel für alle, je mit seiner Id.
   ...Object.fromEntries(
-    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'vpc'].map((id) => [
+    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'vpc'].map((id) => [
       id,
       { component: { name: `ToolForm-${id}`, render: () => h(ToolFormPanel, { toolId: id, embedded: true }) }, persistent: true },
     ]),
   ),
+  // Attributtabelle (features/attributeController.js).
+  ...Object.fromEntries(
+    ['attribute-table', 'add-field', 'edit-field', 'calculate-field', 'field-statistics'].map((id) => [
+      id,
+      {
+        component: {
+          name: `AttributeForm-${id}`,
+          render: () =>
+            h(ToolFormPanel, {
+              toolId: id,
+              embedded: true,
+              source: display.attributes?.panes?.[id] ?? { open: true, fields: [] },
+              onField: (field, value) => display.act('attributePaneField', id, field, value),
+              onAction: (action, payload) => display.act('attributePaneAction', id, action, payload),
+            }),
+        },
+        persistent: true,
+      },
+    ]),
+  ),
+  'vertex-editor': { component: VertexEditorPanel, persistent: true },
   // Selection und Edit Features (features/editController.js).
   ...Object.fromEntries(
-    ['select-location', 'select-attributes', 'start-edit'].map((id) => [
+    ['select-location', 'select-attributes', 'create-feature', 'start-edit'].map((id) => [
       id,
       {
         component: {
@@ -72,7 +96,11 @@ const PANELS = {
               embedded: true,
               source: display.features?.panes?.[id] ?? { open: true, fields: [] },
               onField: (field, value) => display.act('featurePaneField', id, field, value),
-              onAction: (action) => display.act('featurePaneAction', id, action),
+              onAction: (action) => {
+                display.act('featurePaneAction', id, action);
+                // Der neue Layer ist in Bearbeitung: weiter zu seinen Angaben.
+                if (id === 'create-feature' && display.features?.session) revealToolPane('start-edit');
+              },
             }),
         },
         persistent: true,
@@ -97,13 +125,13 @@ const isOpen = (tool) => {
   return tool.pressed || (panel.persistent && Boolean(expanded.value[tool.id]));
 };
 
-// Im Ribbon gewählt: das Werkzeug ins Bild rücken.
+// Gewählt: das Werkzeug mit seinem Namen zuoberst im Pane zeigen.
 watch(focus, async (next) => {
   if (!next) return;
   await nextTick();
-  document
-    .querySelector(`#tool-catalog [data-tool-item="${CSS.escape(next.id)}"]`)
-    ?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  const catalog = document.getElementById('tool-catalog');
+  const item = catalog?.querySelector(`[data-tool-item="${CSS.escape(next.id)}"]`);
+  if (item) showToolOnTop(item, catalog);
 });
 </script>
 
@@ -111,6 +139,9 @@ watch(focus, async (next) => {
   <div id="tool-catalog" class="tool-catalog">
     <section v-for="group in groups" :key="group.key" class="tool-catalog-group" :data-group="group.key">
       <h3 class="tool-catalog-heading">{{ group.label }}</h3>
+      <div v-if="group.key === 'createFeatures'" class="tool-catalog-item" data-tool-item="draw">
+        <DrawControls />
+      </div>
       <div v-if="group.buttons.length" class="pp-toggle-group">
         <div
           v-for="tool in group.buttons"
@@ -149,9 +180,6 @@ watch(focus, async (next) => {
             <component :is="panelOf(tool).component" embedded />
           </div>
         </div>
-      </div>
-      <div v-if="group.key === 'createFeatures'" class="tool-catalog-item" data-tool-item="draw">
-        <DrawControls />
       </div>
       <GeoImport v-if="group.key === 'data'" />
     </section>

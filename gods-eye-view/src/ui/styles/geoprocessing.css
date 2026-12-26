@@ -439,7 +439,7 @@
   margin: 24px;
   color: var(--agp-text-dim, #a8a8a8);
 }
-:is(.gev-profile-actions, .stac-monitor) button {
+:is(.gev-profile-actions, .stac-monitor, .zonal-report .tool-pane-actions) button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -453,18 +453,18 @@
   white-space: nowrap;
   cursor: pointer;
 }
-:is(.gev-profile-actions, .stac-monitor) button:hover:not(:disabled) {
+:is(.gev-profile-actions, .stac-monitor, .zonal-report .tool-pane-actions) button:hover:not(:disabled) {
   border-color: #6e6e6e;
 }
-:is(.gev-profile-actions, .stac-monitor) button.is-primary {
+:is(.gev-profile-actions, .stac-monitor, .zonal-report .tool-pane-actions) button.is-primary {
   border-color: var(--agp-blue, #2f96e0);
   background: var(--agp-blue-fill, #1d4f7b);
 }
-:is(.gev-profile-actions, .stac-monitor) button:disabled {
+:is(.gev-profile-actions, .stac-monitor, .zonal-report .tool-pane-actions) button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-:is(.gev-profile-actions, .stac-monitor) button .material-symbols-outlined {
+:is(.gev-profile-actions, .stac-monitor, .zonal-report .tool-pane-actions) button .material-symbols-outlined {
   font-size: 16px;
 }
 
@@ -1138,6 +1138,13 @@
   align-items: stretch;
   gap: 4px;
 }
+/* Der Name des offenen Werkzeugs bleibt beim Scrollen seiner Einstellungen oben stehen. */
+.tool-catalog-item.is-open > .tool-catalog-row {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--agp-pane, #2b2b2b);
+}
 .tool-catalog-row > .pp-toggle-btn {
   flex: 1 1 auto;
   min-width: 0;
@@ -1479,7 +1486,7 @@
 .data-row-sublayer .data-toggle-controls-info {
   overflow-wrap: anywhere;
 }
-:is(.data-row-sublayer-eye, .data-row-sublayer-remove, .data-row-sublayer-export, .data-row-sublayer-zoom) {
+:is(.data-row-sublayer-eye, .data-row-sublayer-remove, .data-row-sublayer-export, .data-row-sublayer-zoom, .data-row-sublayer-edit) {
   flex: 0 0 24px;
   display: grid;
   place-items: center;
@@ -1492,12 +1499,17 @@
   color: var(--agp-text-dim, #a8a8a8);
   cursor: pointer;
 }
-:is(.data-row-sublayer-eye, .data-row-sublayer-remove, .data-row-sublayer-export, .data-row-sublayer-zoom) .material-symbols-outlined {
+:is(.data-row-sublayer-eye, .data-row-sublayer-remove, .data-row-sublayer-export, .data-row-sublayer-zoom, .data-row-sublayer-edit) .material-symbols-outlined {
   font-size: 17px;
 }
 /* Exportieren (Pop-up "Export-Eigenschaften"): blau wie die Werkzeuge. */
 .data-row-sublayer-export .material-symbols-outlined {
   color: var(--agp-blue, #4fb3ff);
+}
+/* Stift: der Layer ist in Bearbeitung ("Start Editing"). */
+.data-row-sublayer-edit[aria-pressed='true'] {
+  background: var(--agp-blue, #4fb3ff);
+  color: #10202c;
 }
 /* Zoom auf das Ergebnis: schmal und dezent neben dem Auge. */
 .data-row-sublayer-zoom {
@@ -1507,7 +1519,7 @@
 .data-row-sublayer-zoom .material-symbols-outlined {
   font-size: 14px !important;
 }
-:is(.data-row-sublayer-eye, .data-row-sublayer-remove, .data-row-sublayer-export, .data-row-sublayer-zoom):hover {
+:is(.data-row-sublayer-eye, .data-row-sublayer-remove, .data-row-sublayer-export, .data-row-sublayer-zoom, .data-row-sublayer-edit):hover {
   background: var(--agp-hover, #3d3d3d);
   color: var(--agp-text, #e2e2e2);
 }
@@ -1620,6 +1632,42 @@
   .zonal-report.has-map .zonal-report-columns {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+/* Pop-up "Querprofil" der Punktwolke (PointSectionDialog.vue). */
+.zonal-report.point-section {
+  width: min(1240px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+}
+.point-section-bar,
+.point-section-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 12px;
+  list-style: none;
+}
+.point-section-bar > span {
+  margin-left: auto;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.point-section-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+}
+.point-section-legend {
+  margin-top: 8px;
+}
+.point-section-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
 }
 .zonal-report-meta {
   margin: 0 0 8px;
@@ -1841,4 +1889,283 @@
 }
 .gev-asset-picking :is(.cesium-widget canvas, #map2d, #map2d .ol-viewport) {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24'%3E%3Cpath d='M5 2.5v17l4.6-4.3 2.9 6.3 2.9-1.3-2.9-6.2h6.3z' fill='%238fe3ff' stroke='%230b2a3a' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E") 6 3, crosshair !important;
+}
+
+/* ── Register "Attributtabelle" (AttributeTableDocument.vue) ── */
+.attribute-table {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.attribute-table-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--agp-line, #474747);
+}
+.attribute-table-bar button.is-icon {
+  padding: 0 5px;
+}
+.attribute-table-gap {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--agp-line, #474747);
+}
+.attribute-table-search {
+  margin-inline-start: auto;
+}
+.attribute-table :is(input[type='text'], input[type='search'], select) {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: #1b1b1b;
+  color: inherit;
+  font: inherit;
+}
+.attribute-table-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: 8px;
+}
+.attribute-table-check input {
+  width: 11px;
+  height: 11px;
+  margin: 0;
+}
+.attribute-table-message {
+  margin: 0;
+  padding: 5px 10px;
+  background: #4a3a12;
+  color: #ffd98a;
+}
+.attribute-table-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.attribute-table-scroll:focus-visible {
+  outline: 1px solid var(--agp-blue, #2f96e0);
+  outline-offset: -1px;
+}
+.attribute-table-body {
+  position: relative;
+}
+.attribute-table-row {
+  display: grid;
+  width: max-content;
+  min-width: 100%;
+  height: 24px;
+}
+.attribute-table-body > .attribute-table-row {
+  position: absolute;
+  inset: 0 auto auto 0;
+  cursor: default;
+}
+.attribute-table-row > :is(span, button) {
+  overflow: hidden;
+  padding: 0 8px;
+  border: 0;
+  border-inline-end: 1px solid #333;
+  border-bottom: 1px solid #333;
+  font: inherit;
+  line-height: 23px;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+.attribute-table-row > [role='rowheader'] {
+  background: #292929;
+  color: var(--agp-text-dim, #a8a8a8);
+  text-align: end;
+}
+.attribute-table-row > .is-number {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.attribute-table-row > .is-computed {
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.attribute-table-body > .attribute-table-row:hover {
+  background: #2c2c2c;
+}
+/* Wie in der Karte: Eisblau heisst selektiert. */
+.attribute-table-body > .attribute-table-row.is-selected {
+  background: #0d4a57;
+}
+.attribute-table-row.is-head {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  background: #333;
+}
+.attribute-table-row.is-head > button {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: #333;
+  color: var(--agp-text, #e2e2e2);
+  font-weight: 600;
+  cursor: pointer;
+}
+.attribute-table-row.is-head > button:hover {
+  background: #3f3f3f;
+}
+.attribute-table-row.is-head > button.is-active {
+  background: var(--agp-blue-fill, #1d4f7b);
+}
+.attribute-table-row.is-head .material-symbols-outlined {
+  font-size: 14px;
+}
+.attribute-table-row > .attribute-table-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border-color: var(--agp-blue, #2f96e0);
+}
+.attribute-table-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--agp-line, #474747);
+  color: var(--agp-text-dim, #a8a8a8);
+}
+
+/* Datumsfeld (ToolFormPanel.vue): Text und Knopf für den Kalender; das native
+   Feld ist unsichtbar und liefert nur den Kalender. */
+.tool-pane-date {
+  position: relative;
+  display: flex;
+  gap: 4px;
+}
+.tool-pane-date input[type='date'] {
+  position: absolute;
+  inset: auto 0 0 auto;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── Register "Grafik" (AttributeChartDocument.vue) ── */
+.attribute-chart {
+  flex-direction: row;
+}
+.attribute-chart-side {
+  flex: 0 0 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  padding: 12px;
+  overflow: auto;
+  border-inline-end: 1px solid var(--agp-line, #474747);
+}
+.attribute-chart-side > label:not(.attribute-table-check) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.attribute-chart-side fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.attribute-chart-side legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+.attribute-chart-side .attribute-table-check {
+  margin: 0;
+  padding: 2px 0;
+}
+.attribute-chart-side .attribute-table-check > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attribute-chart-side .attribute-table-check .material-symbols-outlined {
+  margin-inline-start: auto;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 13px;
+}
+.attribute-chart-actions {
+  display: flex;
+  gap: 6px;
+}
+.attribute-chart-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px 12px 20px;
+}
+.attribute-chart-plot {
+  position: relative;
+  max-width: 1400px;
+}
+.attribute-chart-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.attribute-chart-plot [data-mark] {
+  cursor: pointer;
+  outline: none;
+}
+.attribute-chart-plot [data-mark]:is(:hover, :focus-visible) > :not(rect:last-child) {
+  filter: brightness(1.25);
+}
+.attribute-chart-tip {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  max-width: 260px;
+  padding: 6px 10px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 3px;
+  background: #111;
+  color: var(--agp-text-dim, #b8b8b8);
+  transform: translate(14px, 14px);
+  pointer-events: none;
+}
+.attribute-chart-tip.is-flipped {
+  transform: translate(calc(-100% - 14px), 14px);
+}
+.attribute-chart-tip strong {
+  color: #fff;
+  font-size: 13px;
+}
+.attribute-chart-note {
+  margin: 6px 0 0 !important;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.attribute-chart-values {
+  margin-top: 12px;
+  border-collapse: collapse;
+}
+.attribute-chart-values caption {
+  padding: 4px 0;
+  font-weight: 600;
+  text-align: start;
+}
+.attribute-chart-values :is(th, td) {
+  padding: 3px 10px;
+  border: 1px solid #333;
+  text-align: start;
+}
+.attribute-chart-values .is-number {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }

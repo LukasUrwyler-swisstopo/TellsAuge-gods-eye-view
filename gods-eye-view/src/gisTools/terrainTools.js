@@ -2,7 +2,7 @@ import { formatNumber, msg, t } from '../i18n/index.js';
 import { crsSync } from '../data/crsRegistry.js';
 import { terrainDerivative } from './terrain.js';
 import { createTerrainFunction } from './rasterFunction.js';
-import { drawnAreas, gridBboxWgs84, loadSourceGrid, rasterSources, toolArea } from './rasterSources.js';
+import { drawnAreas, gridBboxWgs84, loadSourceGrid, refreshToolSources, toolArea } from './rasterSources.js';
 import { crsText } from './rasterTools.js';
 
 /**
@@ -95,12 +95,7 @@ export function createTerrainTool(ctx, id) {
   }
 
   async function refresh() {
-    state.loading = true;
-    present();
-    state.sources = await rasterSources({ index: ctx.index, area: ctx.area(), dataManager: ctx.dataManager, imports: ctx.imports, fetchImpl: ctx.fetchImpl });
-    state.loading = false;
-    if (!state.sources.some((entry) => entry.id === state.sourceId)) state.sourceId = state.sources[0]?.id ?? null;
-    present();
+    await refreshToolSources(ctx, () => state, present);
   }
 
   /** Neigung & Exposition bzw. Hillshade als dynamische Raster-Funktion (COG-Eingang). */

@@ -119,3 +119,14 @@ test('Ansichts-Verlauf: zurück, vorwärts, ein neuer Halt kappt den Rest', () =
   history.push(view(6));
   assert.equal(history.canForward, false);
 });
+
+test('Neuer Layer mit Feature-Klasse: Name, Klasse, sofort gestaltbar', () => {
+  const hub = createFeatureHub();
+  const layer = hub.createLayer({ geometry: 'line' });
+  assert.equal(layer.name, 'Line layer 1');
+  assert.equal(hub.geometryOf(layer.id), 'line');
+  const params = vectorItems(hub, new Map(), [])[0].controls.map((control) => control.param);
+  assert.ok(params.includes('strokeColor') && !params.includes('fillColor') && !params.includes('pointColor'));
+  const mixed = hub.createLayer({ features: [feature('a', square(7, 46)), feature('b', point(7, 46))] });
+  assert.equal(hub.geometryOf(mixed.id), null);
+});

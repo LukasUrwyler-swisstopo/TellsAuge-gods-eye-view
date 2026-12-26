@@ -49,7 +49,7 @@ export const EXCLUSIVE_TOOLS = Object.freeze([
   { id: 'map-layout', active: (d) => Boolean(d.mapLayout?.dialog?.open), close: (d) => d.act('closeMapLayout') },
   { id: 'export', active: (d) => Boolean(d.assetExport?.open), close: (d) => d.act('closeAssetExport') },
   // Raster- und Punktwolken-Funktionen, STAC-Suche (gisTools/).
-  ...['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'vpc'].map((id) => ({
+  ...['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'vpc'].map((id) => ({
     id,
     active: (d) => Boolean(d.gisTools?.[id]?.open),
     close: (d) => d.act('closeGisTool', id),

@@ -227,6 +227,58 @@ body.cockpit-mode #world-timeline {
   pointer-events: none;
 }
 
+/* Assets der eingeschalteten Layer im Kartenausschnitt: gelb und anklickbar.
+   Die Trefferfläche ist breiter als der Strich; mehrere tragen ihre Anzahl. */
+#world-timeline .world-timeline-asset {
+  position: absolute;
+  top: 0;
+  width: 12px;
+  height: 24px;
+  margin: 0 0 0 -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+#world-timeline .world-timeline-asset::before {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 4px;
+  height: 16px;
+  border-radius: 2px;
+  background: #ffd23f;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65);
+  content: '';
+}
+#world-timeline .world-timeline-asset.is-many::before {
+  left: 3px;
+  width: 6px;
+}
+#world-timeline .world-timeline-asset:hover {
+  z-index: 1;
+}
+#world-timeline .world-timeline-asset:hover::before,
+#world-timeline .world-timeline-asset.is-shown::before {
+  top: 1px;
+  height: 22px;
+  background: #ffe88a;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.65),
+    0 0 8px rgba(255, 210, 63, 0.9);
+}
+#world-timeline .world-timeline-asset > span {
+  position: absolute;
+  bottom: calc(100% - 5px);
+  left: 50%;
+  color: #ffd23f;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  text-shadow: 0 0 2px #000;
+  transform: translateX(-50%);
+}
+
 /* Jahreszahlen dezent unter der Linie, mit einem feinen Strich am 1. Januar. */
 #world-timeline .world-timeline-yearmark {
   position: absolute;

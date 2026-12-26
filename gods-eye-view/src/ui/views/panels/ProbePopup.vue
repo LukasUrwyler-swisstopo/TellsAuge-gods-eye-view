@@ -178,6 +178,12 @@ async function copy(section, index) {
               <span class="material-symbols-outlined" aria-hidden="true">flip_to_front</span>{{ section.action.active ? section.action.activeLabel || section.action.label : section.action.label }}
             </button>
             <p v-if="section.subtitle" class="probe-item" translate="no">{{ section.subtitle }}</p>
+            <!-- Wichtige Links zuoberst (STAC-Assets: STAC Browser, Datei). -->
+            <ul v-if="section.linksFirst && section.links?.length" class="probe-links probe-links--first">
+              <li v-for="link in section.links" :key="link.href">
+                <a :href="link.href" target="_blank" rel="noopener noreferrer">{{ link.label }}<span class="material-symbols-outlined" aria-hidden="true">open_in_new</span></a>
+              </li>
+            </ul>
             <dl v-if="section.rows?.length">
               <template v-for="row in section.rows" :key="row.label">
                 <dt>{{ row.label }}<small v-if="row.hint">{{ row.hint }}</small></dt>
@@ -188,7 +194,7 @@ async function copy(section, index) {
             <ul v-if="section.list?.length" class="probe-list">
               <li v-for="entry in section.list" :key="entry">{{ entry }}</li>
             </ul>
-            <ul v-if="section.links?.length" class="probe-links">
+            <ul v-if="!section.linksFirst && section.links?.length" class="probe-links">
               <li v-for="link in section.links" :key="link.href">
                 <a :href="link.href" target="_blank" rel="noopener noreferrer">{{ link.label }}<span class="material-symbols-outlined" aria-hidden="true">open_in_new</span></a>
               </li>

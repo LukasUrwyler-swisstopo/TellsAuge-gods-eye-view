@@ -8,8 +8,8 @@ import { toolTip, useRibbonTools } from '../../ribbonTools.js';
 import { revealToolPane } from '../../stores/toolPane.js';
 
 // Ribbon-Gruppe "Create Features" (Layout ArcGIS Pro), rechts neben
-// "Selection": Zeichnen und "Create new Feature" (Edit Features).
-// Zeichnen ist dasselbe Werkzeug wie im Bereich "Werkzeuge", der für die
+// "Selection": KML-draw, "Create new Feature" und "Start Editing".
+// KML-draw (schnell Formen zeichnen und als KML speichern) ist dasselbe Werkzeug wie im Bereich "Werkzeuge", der für die
 // Optionen (Form, Farbe) mit aufgeht. "Karte erstellen" steht in "Create".
 const display = useDisplayStore();
 const { createFeatures: tools } = useRibbonTools();
@@ -41,11 +41,11 @@ function toggleDraw() {
       :class="{ active: draw?.active }"
       data-tool="draw"
       :aria-pressed="String(Boolean(draw?.active))"
-      :title="toolTip({ label: t('Draw'), title: t('Draw on the world — click vertices, double-click or Enter to finish, Esc to cancel') })"
+      :title="toolTip({ label: t('KML-draw'), title: t('Quickly draw polygons, lines and pins and save them as KML') })"
       @click="toggleDraw"
     >
       <span class="material-symbols-outlined" aria-hidden="true">draw</span>
-      <span class="analysis-tool-label">{{ t('Draw') }}</span>
+      <span class="analysis-tool-label">{{ t('KML-draw') }}</span>
     </button>
     <button
       v-for="tool in tools"

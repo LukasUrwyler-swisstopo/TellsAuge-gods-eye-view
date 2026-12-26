@@ -17,6 +17,7 @@ export const RIBBON_FIT_GROUPS = Object.freeze([
   'selection-ribbon',
   'create-features-ribbon',
   'edit-ribbon',
+  'attributes-ribbon',
   'create-ribbon',
   'share-ribbon',
 ]);

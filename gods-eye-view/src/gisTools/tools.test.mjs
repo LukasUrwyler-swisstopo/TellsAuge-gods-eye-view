@@ -3,7 +3,7 @@
 import '../testSupport/registerDom.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assetKind, fetchCollections, itemSummary, layerAsset, searchItems } from './stacSearchTool.js';
+import { assetKind, fetchCollections, itemSummary, layerAsset, searchItems } from './stacApi.js';
 import { CLASS_FILTERS, coveredArea, createPointGridder } from './pointCloudTools.js';
 import { copcDepthLimit } from '../layers/swissSpecialFlights/pointCloudLayer.js';
 import { autoInterval } from './rasterTools.js';

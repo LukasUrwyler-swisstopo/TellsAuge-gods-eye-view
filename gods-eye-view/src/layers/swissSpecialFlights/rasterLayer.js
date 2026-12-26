@@ -32,6 +32,7 @@ import {
   flightsInYear,
   flightsOf,
   jumpToDefaultFlightYear,
+  flightAssetsIn,
   paddedFlightBbox,
   selectFlightYear,
 } from './model.js';
@@ -971,14 +972,21 @@ export function createSpecialFlightRasterLayer(
   // Einmal registriert; ausgeschaltet hat die Ebene keine Zeit zu zeigen.
   const unregisterCoverage = clock.register({
     id: descriptor.id,
+    name: descriptor.name,
     coverage: () =>
       enabled && flights.length
         ? {
             start: flights[0].time,
             end: clock.wallNow(),
-            marks: flights.map((flight) => flight.time),
           }
         : null,
+    assetsIn: (box) => flightAssetsIn(flights, box),
+    // Mehrere im selben Jahr: die gewählte Befliegung liegt oben.
+    showAsset: (id) => {
+      if (!enabled || frontId === id || !yearFlights.some((flight) => flight.id === id)) return;
+      frontId = id;
+      sync();
+    },
   });
 
   return {

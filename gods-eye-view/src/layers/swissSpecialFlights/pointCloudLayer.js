@@ -23,6 +23,7 @@ import {
   flightsInYear,
   flightsOf,
   jumpToDefaultFlightYear,
+  flightAssetsIn,
   paddedFlightBbox,
   selectFlightYear,
 } from './model.js';
@@ -195,6 +196,7 @@ export async function readCopcHeader(url, fetchImpl = (...args) => globalThis.fe
  * @param {string} url
  * @param {number[]} bbox [Emin, Nmin, Emax, Nmax] im Bezugssystem der Datei.
  * @param {{spacing?: number, maxPoints?: number, thin?: boolean, onPoints: Function, onProgress?: Function, signal?: AbortSignal, fetchImpl?: Function}} options
+ *   `touches(x0, y0, x1, y1)` überspringt Knoten im Rechteck, die nicht gebraucht werden.
  * @returns {Promise<{points: number, nodes: number, depth: number, thinned: boolean, spacing: number}>}
  *   `points` = gelesene Punkte im Rechteck, `spacing` = Punktabstand der tiefsten gelesenen Stufe (m).
  * @throws {Error} mit `code: 'too-many-points'`, wenn das Gebiet zu gross ist.
@@ -202,7 +204,7 @@ export async function readCopcHeader(url, fetchImpl = (...args) => globalThis.fe
 export async function readCopcBox(
   url,
   bbox,
-  { spacing = 0, maxPoints = 30_000_000, thin = false, onPoints, onProgress = () => {}, signal, fetchImpl = (...args) => globalThis.fetch(...args) },
+  { spacing = 0, maxPoints = 30_000_000, thin = false, touches = null, onPoints, onProgress = () => {}, signal, fetchImpl = (...args) => globalThis.fetch(...args) },
 ) {
   const { Copc, lazPerf } = await loadToolkit();
   const getter = rangeGetter(url, fetchImpl);
@@ -232,6 +234,8 @@ export async function readCopcBox(
     const nx = cx0 + x * size;
     const ny = cy0 + y * size;
     if (nx > bbox[2] || nx + size < bbox[0] || ny > bbox[3] || ny + size < bbox[1]) continue;
+    // Schmales Gebiet (Querprofil): nur Knoten, die es berühren.
+    if (touches && !touches(nx, ny, nx + size, ny + size)) continue;
     if (nodes[key].pointCount > 0) {
       // Anteil des Knotens im Rechteck (Grundriss): Randknoten zählen nur teilweise.
       const ix = Math.max(0, Math.min(nx + size, bbox[2]) - Math.max(nx, bbox[0]));
@@ -582,7 +586,7 @@ async function nearestPointOnRay(cloud, ray, { maxDistance, pixelAngle }) {
  * Einen Knoten laden und als Punkt-Primitive aufbauen.
  * @param {{u_hue: number}} shading Uniforms der Ebene (gemeinsam, live gelesen).
  */
-async function buildNodePrimitive(cloud, key, shading) {
+async function buildNodePrimitive(cloud, key, shading, layerId) {
   const node = cloud.nodes[key];
   const view = await cloud.Copc.loadPointDataView(cloud.getter, cloud.copc, node, {
     lazPerf: cloud.lazPerf,
@@ -631,6 +635,23 @@ async function buildNodePrimitive(cloud, key, shading) {
     }
     colors[o + 3] = 255;
   }
+  return { primitive: createPointPrimitive(positions, colors, shading, () => vectorsAbove(layerId)), points: count };
+}
+
+/** Ob im Contents Pane ein Vektor-Layer über einer Punktwolke liegt (app/tools.js). */
+let vectorsAbove = () => true;
+export function setVectorsAbove(test) {
+  vectorsAbove = typeof test === 'function' ? test : () => true;
+}
+
+/**
+ * Punkte (ECEF) als Primitive. Cesium legt Polygone und Linien ("clamp to
+ * ground") nur auf Gelände und 3D-Kacheln; gewöhnliche Primitives malt es
+ * danach darüber. Solange `draped()` gilt, laufen die Punkte deshalb im
+ * Durchgang der 3D-Kacheln, mit deren Stencil-Bit: Zeichnungen, KML und
+ * Feature-Layer liegen dann auf den Punkten statt dahinter.
+ */
+export function createPointPrimitive(positions, colors, shading, draped = () => true) {
   const geometry = new Cesium.Geometry({
     attributes: {
       position: new Cesium.GeometryAttribute({
@@ -651,7 +672,12 @@ async function buildNodePrimitive(cloud, key, shading) {
   const appearance = new Cesium.Appearance({
     translucent: false,
     closed: false,
-    renderState: { depthTest: { enabled: true }, depthMask: true },
+    renderState: {
+      depthTest: { enabled: true },
+      depthMask: true,
+      stencilTest: Cesium.StencilConstants.setCesium3DTileBit(),
+      stencilMask: Cesium.StencilConstants.CESIUM_3D_TILE_MASK,
+    },
     vertexShaderSource: VERTEX_SHADER,
     fragmentShaderSource: FRAGMENT_SHADER,
   });
@@ -667,7 +693,15 @@ async function buildNodePrimitive(cloud, key, shading) {
     allowPicking: true,
     compressVertices: false,
   });
-  return { primitive, points: count };
+  const update = primitive.update;
+  primitive.update = function updateInPass(frameState) {
+    const first = frameState.commandList.length;
+    update.call(this, frameState);
+    const pass = draped() ? Cesium.Pass.CESIUM_3D_TILE : Cesium.Pass.OPAQUE;
+    // Die Befehle bleiben über die Bilder bestehen: nur bei einem Wechsel setzen.
+    for (let i = first; i < frameState.commandList.length; i += 1) if (frameState.commandList[i].pass !== pass) frameState.commandList[i].pass = pass;
+  };
+  return primitive;
 }
 
 /** Eine Punktwolken-Ebene (Auftrag) der Spezialbefliegungen. */
@@ -924,7 +958,7 @@ export function createSpecialFlightPointCloudLayer(
         // Sanduhr (flightMarks.js), bis die ersten Punkte des Assets stehen.
         const flight = item.cloud.flight;
         flightMarks.loading(descriptor.id, flight, 1);
-        buildNodePrimitive(item.cloud, item.key, shading)
+        buildNodePrimitive(item.cloud, item.key, shading, descriptor.id)
           .then((entry) => {
             // Inzwischen ausgeschaltet oder anderes Jahr: verwerfen.
             if (!enabled || builtFor !== year || loaded.has(item.id)) {
@@ -953,14 +987,15 @@ export function createSpecialFlightPointCloudLayer(
   // Einmal registriert; ausgeschaltet hat die Ebene keine Zeit zu zeigen.
   const unregisterCoverage = clock.register({
     id: descriptor.id,
+    name: descriptor.name,
     coverage: () =>
       enabled && flights.length
         ? {
             start: flights[0].time,
             end: clock.wallNow(),
-            marks: flights.map((flight) => flight.time),
           }
         : null,
+    assetsIn: (box) => flightAssetsIn(flights, box),
   });
 
   return {

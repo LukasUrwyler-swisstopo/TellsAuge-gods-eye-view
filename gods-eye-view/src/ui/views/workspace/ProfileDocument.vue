@@ -36,11 +36,11 @@ const coord = (point) =>
       <div>
         <h2>{{ t('Elevation profile') }} – {{ profile.name }}</h2>
         <p translate="no">
-          {{ t('Length') }} {{ formatNumber(Math.round(profile.length)) }} m · A: {{ coord(profile.a) }} · B: {{ coord(profile.b) }} · CH1903+ / LV95 (EPSG:2056)
+          {{ t('Length') }} {{ formatNumber(Math.round(profile.length)) }} m · A: {{ coord(profile.a) }} · B: {{ coord(profile.b) }} · {{ profile.crs }}
         </p>
       </div>
       <div class="gev-profile-actions">
-        <label class="gev-profile-option" :title="t('Adds an overview map (national map, LV95) with the profile line next to the table.')">
+        <label v-if="overview" class="gev-profile-option" :title="t('Adds an overview map (national map, LV95) with the profile line next to the table.')">
           <input v-model="withMap" type="checkbox" :disabled="profile.busy" />{{ t('Map with profile line') }}
         </label>
         <button type="button" class="is-primary" :disabled="profile.busy" :title="t('Creates the PDF (A4 landscape) directly, without the print dialog')" @click="display.act('exportProfilePdf', profile.id, { map: withMap })">

@@ -115,8 +115,21 @@ export const useWorldTimeStore = defineStore('gev-world-time', () => {
     ticker = null;
   });
 
+  /** Assets der eingeschalteten Layer im Kartenausschnitt (time/assetsInView.js). */
+  const assets = shallowRef([]);
+
   return {
     time,
+    assets,
+    setAssets(marks) {
+      assets.value = marks;
+    },
+    /** Auf das Datum eines Assets springen und es nach vorne holen. */
+    showAsset(mark) {
+      worldClock.pause();
+      worldClock.seek(mark.time);
+      for (const asset of mark.assets) worldClock.showAsset(asset.source, asset.id);
+    },
     /**
      * Play runs the track at the speed chosen, from the start when it is at
      * its end (at live, say), as a video plays again from the top. It runs

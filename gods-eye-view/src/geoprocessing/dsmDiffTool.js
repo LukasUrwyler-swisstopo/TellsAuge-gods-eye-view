@@ -17,6 +17,9 @@ import {
   computeDsmDiff,
   intersectBbox,
 } from './dsmDiff.js';
+import { computeMixedDiff, diffArea, lv95Cog } from './mixedDiff.js';
+import { layerRasters, onImportsChange, resolutionChoices as steps } from '../gisTools/rasterSources.js';
+import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { DEFAULT_DIFF_OPACITY, DSM_DIFF_LAYER_ID, dsmDiffTiff, formatVolume } from './dsmDiffLayer.js';
 
 /**
@@ -24,7 +27,8 @@ import { DEFAULT_DIFF_OPACITY, DSM_DIFF_LAYER_ID, dsmDiffTiff, formatVolume } fr
  *
  * Im Bereich "Werkzeuge" (DsmDiffPanel.vue): DSM-1 und DSM-2 aus allen
  * DSM-Rastern der Spezialbefliegungen (alle Jahre, GLAMOS und Rapid Mapping)
- * mit Daten im Kartenausschnitt – unabhängig davon, welche Layer im Contents
+ * mit Daten im Kartenausschnitt, dazu importierte und berechnete Höhenraster
+ * in jedem Koordinatensystem (mixedDiff.js) – unabhängig davon, welche Layer im Contents
  * Pane an sind –, Zellgrösse, Name des Ergebnisses und Transparenz wählen,
  * DSM-1 minus DSM-2 rechnen (geoprocessing/dsmDiff.js). Jedes Ergebnis wird
  * ein temporärer Layer unter "DSM-DIFF" (mehrere nebeneinander), aufgelistet
@@ -44,10 +48,14 @@ export function initDsmDiffTool({
   publish,
   connect,
   index = sharedSpecialFlightIndex(),
-  fetchImpl = (...args) => globalThis.fetch(...args),
+  fetchImpl: baseFetch = (...args) => globalThis.fetch(...args),
   saver = createFileSaver({ id: 'gev-dsm-diff' }),
 }) {
+  const imports = () => dataManager.layers.get(IMPORTED_LAYERS_ID)?.module ?? null;
+  // Lesen wie die Importe: lokale Dateien und signierte Adressen.
+  const fetchImpl = (url, init) => (imports()?.fetch ? imports().fetch(url, init) : baseFetch(url, init));
   let destroyed = false;
+  let offImports = null;
   let state = null;
   let controller = null;
   let offMove = null;
@@ -98,9 +106,29 @@ export function initDsmDiffTool({
     return cogs.get(href);
   };
   const assetById = (id) => state?.assets.find((asset) => asset.id === id) ?? null;
-  const labelOf = (asset) => assetYearLabel(asset, infos.get(asset.flightId)?.Area);
+  /** Importierte und berechnete Höhenraster im Ausschnitt, in der Form der Befliegungs-Assets. */
+  const layerAssets = () => {
+    const { front, unnamed } = layerRasters({ view: state?.extent?.wgs84 ?? null, dataManager, imports: imports() });
+    return [...front, ...unnamed]
+      .filter((source) => !source.difference)
+      .map((source) => ({
+        id: source.id,
+        source,
+        label: source.label,
+        flightId: source.name,
+        groupLabel: source.name,
+        area: source.name,
+        date: source.dataDate?.start ? source.dataDate.start.slice(0, source.dataDate.year ? 4 : 10) : source.name.slice(0, 40),
+        time: source.dataDate?.start ? Date.parse(source.dataDate.start) : Number.NaN,
+        href: source.source?.url ?? '',
+      }));
+  };
+  /** Quelle und (bei Befliegungen) gelesener Kopf eines Assets. */
+  const inputOf = (asset) => ({ source: asset.source ?? { kind: 'asset', asset }, cog: asset.source ? null : heads.get(asset.href) });
+  const labelOf = (asset) => asset.label ?? assetYearLabel(asset, infos.get(asset.flightId)?.Area);
   /** Asset-Beschreibung (Gebiet, Bezugssystem), einmal je Befliegung. */
   const infoOf = (asset) => {
+    if (asset.source) return Promise.resolve(null);
     if (!infos.has(asset.flightId))
       infos.set(
         asset.flightId,
@@ -116,7 +144,7 @@ export function initDsmDiffTool({
   /** Die Köpfe beider gewählten DSM lesen (im Hintergrund), dann neu zeigen. */
   function loadHeads() {
     for (const asset of [assetById(state?.aId), assetById(state?.bId)]) {
-      if (!asset || heads.has(asset.href)) continue;
+      if (!asset || asset.source || heads.has(asset.href)) continue;
       void getCog(asset.href).then(
         (cog) => {
           heads.set(asset.href, cog);
@@ -135,6 +163,9 @@ export function initDsmDiffTool({
   function area() {
     const a = assetById(state.aId);
     const b = assetById(state.bId);
+    const ready = (asset) => asset && (asset.source || heads.has(asset.href));
+    if ((a?.source || b?.source) && ready(a) && ready(b))
+      return { ...diffArea(inputOf(a), inputOf(b), state.clip ? state.extent?.wgs84 ?? null : null), known: true };
     const cogA = a && heads.get(a.href);
     const cogB = b && heads.get(b.href);
     const view = state.clip ? state.extent?.lv95 ?? null : null;
@@ -146,9 +177,20 @@ export function initDsmDiffTool({
     return { bbox: view, native: null, known: false };
   }
 
+  /** Feinste Zellgrösse, die ins Limit passt; bei groben Importen ab deren Auflösung. */
+  const finestOf = (bbox, native) =>
+    native > DIFF_RESOLUTIONS.at(-1)
+      ? (steps(native).find((res) => {
+          const grid = alignedGrid(bbox, res);
+          return grid.width * grid.height <= MAX_DIFF_PIXELS;
+        }) ?? null)
+      : autoResolution(bbox, native ?? DIFF_RESOLUTIONS[0]);
+
   /** Zellgrössen mit Rastergrösse; zu gross bzw. feiner als die Daten gesperrt. */
   function resolutionChoices(info) {
-    const choices = DIFF_RESOLUTIONS.map((res) => {
+    // Gröbere Importe (z.B. 30 m): Stufen ab ihrer Zellgrösse.
+    const sizes = info.native > DIFF_RESOLUTIONS.at(-1) ? steps(info.native) : DIFF_RESOLUTIONS;
+    const choices = sizes.map((res) => {
       const choice = { id: String(res), res, label: `${formatNumber(res)} m`, disabled: false, reason: null };
       if (!info.bbox) return choice;
       const grid = alignedGrid(info.bbox, res);
@@ -165,7 +207,7 @@ export function initDsmDiffTool({
       }
       return choice;
     });
-    const finest = info.bbox ? autoResolution(info.bbox, info.native ?? DIFF_RESOLUTIONS[0]) : null;
+    const finest = info.bbox ? finestOf(info.bbox, info.native) : null;
     return [
       {
         id: 'auto',
@@ -274,7 +316,7 @@ export function initDsmDiffTool({
     state.loading = true;
     present();
     // Das Verzeichnis wird erst eingelesen: die Liste kommt mit ihm.
-    if (!entries.length && index.status?.().loading) return;
+    if (!entries.length && index.status?.().loading && layerAssets().length < 2) return;
     let assets = [];
     try {
       assets = await assetsCovering(entries, state.extent, ['dsmRaster'], { fetchImpl });
@@ -282,19 +324,23 @@ export function initDsmDiffTool({
       console.warn('[DSM-DIFF] asset list failed:', error);
     }
     if (!state || token !== assetsToken || state.stage === 'busy') return;
+    // Vorgabe: zwei Befliegungen, sonst mit den Importen; diese stehen zuoberst.
+    const own = layerAssets();
+    const preferred = assets.length >= 2 ? [...assets, ...own] : [...own, ...assets];
+    assets = [...own, ...assets];
     state.assets = assets;
     state.loading = false;
     const has = (id) => assets.some((asset) => asset.id === id);
-    if (!has(state.aId)) state.aId = assets[0]?.id ?? null;
+    if (!has(state.aId)) state.aId = preferred[0]?.id ?? null;
     if (!has(state.bId) || state.bId === state.aId)
-      state.bId = assets.find((asset) => asset.id !== state.aId)?.id ?? null;
+      state.bId = preferred.find((asset) => asset.id !== state.aId)?.id ?? null;
     if (state.stage !== 'result')
       setMessage(
         assets.length >= 2
           ? ''
           : assets.length
-            ? t('Only one DSM-Raster in this view. Zoom out or move the map to compare two flights.')
-            : t('No DSM-Raster in this view. Move the map to a special flight (Switzerland › swisstopo).'),
+            ? t('Only one elevation raster in this view. Zoom out, move the map or import a second one.')
+            : t('No elevation raster in this view. Move the map to a special flight (Switzerland › swisstopo) or import one.'),
         'warn',
       );
     loadInfos();
@@ -309,7 +355,7 @@ export function initDsmDiffTool({
    */
   function loadInfos() {
     for (const asset of state.assets)
-      if (!asset.area || asset.id === state.aId || asset.id === state.bId) void infoOf(asset);
+      if (!asset.source && (!asset.area || asset.id === state.aId || asset.id === state.bId)) void infoOf(asset);
   }
 
   async function open() {
@@ -357,6 +403,10 @@ export function initDsmDiffTool({
         if (!state || state.stage === 'busy' || index.entries() === listedFrom) return;
         void refreshAssets();
       }) ?? null;
+    offImports?.();
+    offImports = onImportsChange(imports(), () => {
+      if (state && state.stage !== 'busy') void refreshAssets();
+    });
     try {
       await index.ensure();
     } catch {
@@ -401,16 +451,26 @@ export function initDsmDiffTool({
     present();
     controller = new AbortController();
     try {
-      const [cogA, cogB, infoA, infoB] = await Promise.all([getCog(a.href), getCog(b.href), infoOf(a), infoOf(b)]);
-      heads.set(a.href, cogA);
-      heads.set(b.href, cogB);
-      let bbox = intersectBbox(cogExtent(cogA), cogExtent(cogB));
-      if (bbox && state.clip && state.extent) bbox = intersectBbox(bbox, state.extent.lv95);
+      const [headA, headB, infoA, infoB] = await Promise.all([a.source ? null : getCog(a.href), b.source ? null : getCog(b.href), infoOf(a), infoOf(b)]);
+      if (headA) heads.set(a.href, headA);
+      if (headB) heads.set(b.href, headB);
+      // Mit einem Import oder Ergebnis: eigene Lage und Zellgrösse je Raster.
+      const mixed = Boolean(a.source || b.source);
+      const cogA = lv95Cog(inputOf(a).source, headA);
+      const cogB = lv95Cog(inputOf(b).source, headB);
+      let bbox;
+      let native;
+      let work = null;
+      if (mixed) ({ bbox, native, work } = diffArea(inputOf(a), inputOf(b), state.clip ? state.extent?.wgs84 ?? null : null));
+      else {
+        bbox = intersectBbox(cogExtent(cogA), cogExtent(cogB));
+        if (bbox && state.clip && state.extent) bbox = intersectBbox(bbox, state.extent.lv95);
+        native = Math.max(cogA.pixelSize, cogB.pixelSize);
+      }
       if (!bbox) throw new Error(t('The two DSMs do not overlap here'));
-      const native = Math.max(cogA.pixelSize, cogB.pixelSize);
       const res =
         state.resolution === 'auto'
-          ? autoResolution(bbox, native)
+          ? finestOf(bbox, native)
           : Number(state.resolution);
       if (!res) throw new Error(t('The area is too large. Zoom in or choose a larger cell size.'));
       const grid = alignedGrid(bbox, res);
@@ -425,14 +485,12 @@ export function initDsmDiffTool({
       }
       const srsA = infoA?.SourceReferenceSystem;
       const srsB = infoB?.SourceReferenceSystem;
-      const result = await computeDsmDiff({
-        cogA,
-        cogB,
+      const run = {
         bbox,
         res,
-        fetchImpl,
         signal: controller.signal,
         onProgress: (share, phase) => {
+          if (!state) return;
           state.progress = share;
           setMessage(
             phase === 'load'
@@ -441,8 +499,13 @@ export function initDsmDiffTool({
           );
           present();
         },
-      });
-      const describe = (asset, info) => ({
+      };
+      const result =
+        cogA && cogB && (work?.epsg ?? 2056) === 2056
+          ? await computeDsmDiff({ ...run, cogA, cogB, fetchImpl })
+          : await computeMixedDiff({ getCog, fetchImpl }, { ...run, a: inputOf(a), b: inputOf(b), work });
+      if (!state) return;
+      const describe = ({ source: _source, ...asset }, info) => ({
         ...asset,
         area: info?.Area || '',
         srs: info?.SourceReferenceSystem || '',
@@ -457,8 +520,10 @@ export function initDsmDiffTool({
               width: result.width,
               height: result.height,
               res: result.res,
+              epsg: result.epsg ?? 2056,
               values: result.values,
             },
+            mixed,
             stats: result.stats,
             a: describe(a, infoA),
             b: describe(b, infoB),
@@ -491,6 +556,8 @@ export function initDsmDiffTool({
           ? t('Note: the two DSMs name different reference systems ({a} / {b}).', { a: srsA, b: srsB })
           : coarser
           ? t('Calculated with {res} m cells, coarser than the DSMs ({native} m). For volumes in full resolution choose a smaller extent, or use the zonal statistics with a reference layer.', { res: formatNumber(res), native: formatNumber(native) })
+          : mixed
+          ? t('"{name}" is listed below. Imported heights keep their own height reference (e.g. EGM96 or ellipsoid): a constant offset to LN02 is possible.', { name: outputName })
           : t('"{name}" is listed below and under Temporary layers in Data Layers.', { name: outputName }),
         (srsA && srsB && srsA !== srsB) || coarser ? 'warn' : 'ok',
       );
@@ -589,6 +656,8 @@ export function initDsmDiffTool({
     offMove = null;
     offIndex?.();
     offIndex = null;
+    offImports?.();
+    offImports = null;
     listedFrom = null;
     state = null;
     present();
@@ -623,6 +692,8 @@ export function initDsmDiffTool({
       offMove = null;
       offIndex?.();
       offIndex = null;
+      offImports?.();
+      offImports = null;
       offResults?.();
       offResults = null;
       disconnect?.();
