@@ -70,7 +70,7 @@ const ORDERS = Object.freeze({
 const PRODUCTS = Object.freeze({
   hillshade: {
     about: msg('Hillshade of the surface model (DSM) of the special flights.'),
-    facts: [fact('type', msg('COG, greyscale image (hillshade)')), FLIGHT_RESOLUTION, LV95],
+    facts: [fact('type', msg('COG, greyscale image (hillshade)')), FLIGHT_RESOLUTION, LV95, fact('heights', 'LN02', true)],
     tools: ['data-info', 'profile', 'stac-monitor', 'export'],
   },
   dsmRaster: {
@@ -80,12 +80,12 @@ const PRODUCTS = Object.freeze({
   },
   dsmDiff: {
     about: msg('Height change between two flights (DSM new − old): red = loss, green = gain; below ±1 m transparent.'),
-    facts: [fact('type', msg('COG Float32, Δh in metres')), FLIGHT_RESOLUTION, LV95],
+    facts: [fact('type', msg('COG Float32, Δh in metres')), FLIGHT_RESOLUTION, LV95, fact('heights', 'LN02', true)],
     tools: ['data-info', 'profile', 'stac-monitor', 'export'],
   },
   pointcloud: {
     about: msg('Point cloud of the surface model (DSM) of the special flights.'),
-    facts: [fact('type', msg('COPC (cloud-optimised LAZ), loaded by detail')), LV95],
+    facts: [fact('type', msg('COPC (cloud-optimised LAZ), loaded by detail')), LV95, fact('heights', 'LN02', true)],
     tools: ['data-info', 'measure', 'stac-monitor', 'export'],
   },
   dop: {
@@ -203,7 +203,7 @@ const LAYER_FACTS = {
     tools: ['measure', 'map-layout'],
   },
   'feature-layers': {
-    about: msg('Your own vector layers from "Edit Features": new layers and edited copies of calculated lines. Exist only in this session; save them with Export.'),
+    about: msg('Your own vector layers from "Create/Edit Features": new layers and edited copies of calculated lines. Exist only in this session; save them with Export.'),
     facts: [
       fact('type', msg('Vector: polygons, lines, points with attributes')),
       fact('crs', 'WGS 84 (EPSG:4326)', true),

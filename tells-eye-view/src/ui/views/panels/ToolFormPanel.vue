@@ -1,7 +1,8 @@
 <script setup>
 import { storeToRefs } from 'pinia';
-import { computed } from 'vue';
+import { computed, inject, ref } from 'vue';
 import { t } from '../../../i18n/index.js';
+import CheckChoice from '../../kit/CheckChoice.vue';
 import { useDisplayStore } from '../../stores/display.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import { activateTool } from '../../toolExclusivity.js';
@@ -28,6 +29,19 @@ const open = computed(() => Boolean(view.value?.open));
 const act = (action, payload) => (props.onAction ? props.onAction(action, payload) : display.act('gisToolAction', props.toolId, action, payload));
 const setField = (field, value) => (props.onField ? props.onField(field, value) : display.act('gisToolField', props.toolId, field, value));
 const start = () => activateTool(props.toolId, () => display.act('openGisTool', props.toolId), { display, workspace });
+// Im Pop-up (ToolWindow.vue) alle Felder, in den Registern "Parameter" und
+// "Umgebungen"; im Pane nur die häufigen, mit Hinweis auf geänderte übrige.
+const inWindow = inject('toolWindow', false);
+const openWindow = inject('openToolWindow', null);
+const tab = ref('parameter');
+const allFields = computed(() => view.value?.fields ?? []);
+const hasEnvironment = computed(() => inWindow && allFields.value.some((field) => field.section === 'environment'));
+const fields = computed(() => {
+  if (!inWindow) return allFields.value.filter((field) => !field.advanced);
+  if (!hasEnvironment.value) return allFields.value;
+  return allFields.value.filter((field) => (field.section === 'environment') === (tab.value === 'environment'));
+});
+const hiddenChanges = computed(() => (inWindow ? 0 : allFields.value.filter((field) => field.advanced && field.changed).length));
 const numberOf = (event) => Number(event.target.value);
 /** Optionen in Blöcke gleicher Gruppe (Reihenfolge bleibt). */
 function optionBlocks(options = []) {
@@ -46,7 +60,12 @@ function optionBlocks(options = []) {
   <div class="tool-pane" :data-tool-pane="toolId">
     <template v-if="open">
       <p v-if="view.note" class="tool-pane-note">{{ view.note }}</p>
-      <template v-for="field in view.fields || []" :key="field.id">
+      <div v-if="hasEnvironment" class="gis-tool-segmented tool-window-tabs" role="tablist">
+        <button type="button" role="tab" :aria-selected="String(tab === 'parameter')" :class="{ active: tab === 'parameter' }" @click="tab = 'parameter'">{{ t('Parameters') }}</button>
+        <button type="button" role="tab" :aria-selected="String(tab === 'environment')" :class="{ active: tab === 'environment' }" @click="tab = 'environment'">{{ t('Environments') }}</button>
+      </div>
+      <template v-for="(field, i) in fields" :key="field.id">
+        <h4 v-if="inWindow && field.advanced && tab === 'parameter' && !fields[i - 1]?.advanced" class="tool-window-heading">{{ t('Advanced settings') }}</h4>
         <!-- Feld mit `pick`: Asset auch durch Klick in die Karte wählbar. -->
         <AssetPickButton v-if="field.pick" :target="`${toolId}:${field.id}`" :disabled="view.busy" />
         <label v-if="field.type === 'select'" class="draw-export-field">
@@ -55,29 +74,17 @@ function optionBlocks(options = []) {
             <!-- Optionen mit `group`: aufeinanderfolgende als <optgroup> (z.B. STAC-Anbieter). -->
             <template v-for="block in optionBlocks(field.options)" :key="block.key">
               <optgroup v-if="block.group" :label="block.group">
-                <option v-for="option in block.options" :key="option.value" :value="option.value" :disabled="option.disabled" :title="option.hint || undefined" translate="no">{{ option.label }}</option>
+                <option v-for="option in block.options" :key="option.value" :class="{ 'is-strong': option.strong }" :value="option.value" :disabled="option.disabled" :title="option.hint || undefined" translate="no">{{ option.label }}</option>
               </optgroup>
               <template v-else>
-                <option v-for="option in block.options" :key="option.value" :value="option.value" :disabled="option.disabled" :title="option.hint || undefined" translate="no">{{ option.label }}</option>
+                <option v-for="option in block.options" :key="option.value" :class="{ 'is-strong': option.strong }" :value="option.value" :disabled="option.disabled" :title="option.hint || undefined" translate="no">{{ option.label }}</option>
               </template>
             </template>
           </select>
         </label>
         <div v-else-if="field.type === 'segmented'" class="draw-export-field">
           <span>{{ field.label }}</span>
-          <div class="gis-tool-segmented" role="radiogroup" :aria-label="field.label">
-            <button
-              v-for="option in field.options || []"
-              :key="option.value"
-              type="button"
-              role="radio"
-              :aria-checked="String(option.value === field.value)"
-              :class="{ active: option.value === field.value }"
-              :disabled="view.busy || option.disabled"
-              :title="option.title || option.label"
-              @click="setField(field.id, option.value)"
-            >{{ option.label }}</button>
-          </div>
+          <CheckChoice :options="field.options || []" :model-value="field.value" :label="field.label" :disabled="Boolean(view.busy || field.disabled)" @update:model-value="setField(field.id, $event)" />
         </div>
         <label v-else-if="field.type === 'number'" class="draw-export-field">
           <span>{{ field.label }}</span>
@@ -117,7 +124,7 @@ function optionBlocks(options = []) {
           </datalist>
         </label>
         <label v-else-if="field.type === 'check'" class="geo-tool-check">
-          <input type="checkbox" :checked="Boolean(field.value)" :disabled="view.busy" @change="setField(field.id, $event.target.checked)" />
+          <input type="checkbox" :checked="Boolean(field.value)" :disabled="view.busy || field.disabled" @change="setField(field.id, $event.target.checked)" />
           {{ field.label }}
         </label>
         <!-- Knopf zum Feld, direkt darunter (Zonenstatistik: "Fläche zeichnen"). -->
@@ -128,6 +135,10 @@ function optionBlocks(options = []) {
         </div>
         <p v-if="field.hint" class="tool-pane-note">{{ field.hint }}</p>
       </template>
+      <p v-if="hiddenChanges" class="draw-export-status is-warn">
+        {{ t('{n} advanced settings are changed.', { n: hiddenChanges }) }}
+        <button v-if="openWindow" type="button" class="tool-window-link" @click="openWindow(toolId)">{{ t('Show') }}</button>
+      </p>
       <div v-if="view.busy && view.progress != null" class="geo-tool-progress" role="progressbar" :aria-valuenow="Math.round(view.progress * 100)" aria-valuemin="0" aria-valuemax="100">
         <span :style="{ width: `${Math.round(view.progress * 100)}%` }"></span>
       </div>
@@ -159,7 +170,7 @@ function optionBlocks(options = []) {
         <ul v-else>
           <li v-for="item in view.list.items" :key="item.id" class="tool-pane-list-layer">
             <div class="tool-pane-list-row">
-              <button type="button" class="tool-pane-list-name" :title="item.subtitle || item.title" @click="item.click && act(item.click, item.id)">
+              <button type="button" class="tool-pane-list-name" :title="item.subtitle || item.title" @mouseenter="item.hover && act(item.hover, item.id)" @mouseleave="item.hover && act(item.hover, null)" @focus="item.hover && act(item.hover, item.id)" @blur="item.hover && act(item.hover, null)" @click="item.click && act(item.click, item.id)">
                 <span translate="no">{{ item.title }}</span>
                 <small v-if="item.subtitle" translate="no">{{ item.subtitle }}</small>
               </button>

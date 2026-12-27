@@ -1,6 +1,6 @@
 <script setup>
 import { storeToRefs } from 'pinia';
-import { computed, h, nextTick, watch } from 'vue';
+import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, watch } from 'vue';
 import { t } from '../../../i18n/index.js';
 import UiButton from '../../kit/UiButton.vue';
 import { TOOL_GROUPS, useRibbonTools } from '../../ribbonTools.js';
@@ -8,7 +8,6 @@ import { useDisplayStore } from '../../stores/display.js';
 import { showToolOnTop } from '../../toolPaneScroll.js';
 import { revealToolPane, useToolPaneStore } from '../../stores/toolPane.js';
 import CoordinateEntryDialog from './CoordinateEntryDialog.vue';
-import DrawControls from './DrawControls.vue';
 import DsmDiffPanel from './DsmDiffPanel.vue';
 import GeoImport from './GeoImport.vue';
 import MapLayoutDialog from './MapLayoutDialog.vue';
@@ -17,6 +16,7 @@ import ProfilePanel from './ProfilePanel.vue';
 import StacMonitorPanel from './StacMonitorPanel.vue';
 import SwipePanel from './SwipePanel.vue';
 import ToolFormPanel from './ToolFormPanel.vue';
+import ToolWindow from './ToolWindow.vue';
 import VertexEditorPanel from './VertexEditorPanel.vue';
 
 // Bereich "Werkzeuge": alle Werkzeuge des Ribbons, nach seinen Gruppen
@@ -28,22 +28,20 @@ import VertexEditorPanel from './VertexEditorPanel.vue';
 // ihre eigenen Bedienelemente mit.
 const tools = useRibbonTools();
 const pane = useToolPaneStore();
-const { expanded, focus } = storeToRefs(pane);
+const { expanded, focus, openGroups, windowId } = storeToRefs(pane);
 const display = useDisplayStore();
 
 const LABELS = {
+  project: () => t('Project'),
   view: () => t('View'),
-  search: () => t('Search', { context: 'tool group' }),
   analysis: () => t('Analysis', { context: 'tool group' }),
-  heights: () => t('Raster DSM/DTM functions'),
-  pointcloud: () => t('DSM/DTM point cloud functions'),
+  heights: () => t('DSM/DTM raster tools'),
+  pointcloud: () => t('DSM/DTM point cloud tools'),
   selection: () => t('Selection', { context: 'tool group' }),
-  createFeatures: () => t('Create Features'),
-  edit: () => t('Edit Features'),
+  createFeatures: () => t('Create/Edit Features'),
   attributes: () => t('Attribute table'),
-  create: () => t('Create', { context: 'tool group' }),
+  create: () => t('Generate map'),
   data: () => t('Data', { context: 'tool group' }),
-  share: () => t('Share', { context: 'tool group' }),
 };
 
 // Einstellungen je Werkzeug; `persistent`: auch ausgeschaltet mit Inhalt.
@@ -125,9 +123,62 @@ const isOpen = (tool) => {
   return tool.pressed || (panel.persistent && Boolean(expanded.value[tool.id]));
 };
 
-// Gewählt: das Werkzeug mit seinem Namen zuoberst im Pane zeigen.
+// Pop-up eines Werkzeugs: alle Einstellungen (ToolWindow.vue). Es wählt das
+// Werkzeug, falls nötig, und schliesst sich, wenn es abgewählt wird.
+const windowTool = computed(() => (windowId.value ? groups.value.flatMap((group) => group.buttons).find((tool) => tool.id === windowId.value) ?? null : null));
+function openWindow(tool) {
+  if (windowId.value === tool.id) {
+    pane.closeWindow();
+    return;
+  }
+  if (!tool.pressed) tool.run();
+  pane.openWindow(tool.id);
+}
+// Doppelklick auf ein Werkzeug im Ribbon: gleich sein Pop-up (Vorgabe von
+// Lukas). Der zweite Klick gehört zum Doppelklick und wählt nicht wieder ab.
+function ribbonTool(event) {
+  const id = event.target?.closest?.('[data-tool]')?.dataset.tool;
+  const tool = id && groups.value.flatMap((group) => group.buttons).find((entry) => entry.id === id);
+  return tool && panelOf(tool) && !tool.disabled ? tool : null;
+}
+function onRibbonClick(event) {
+  if (event.detail < 2 || !ribbonTool(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+function onRibbonDoubleClick(event) {
+  const tool = ribbonTool(event);
+  if (!tool) return;
+  if (!tool.pressed) tool.run();
+  pane.openWindow(tool.id);
+}
+onMounted(() => {
+  document.addEventListener('click', onRibbonClick, true);
+  document.addEventListener('dblclick', onRibbonDoubleClick);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onRibbonClick, true);
+  document.removeEventListener('dblclick', onRibbonDoubleClick);
+});
+provide('openToolWindow', (id) => pane.openWindow(id));
+watch(
+  () => windowTool.value && { id: windowTool.value.id, pressed: Boolean(windowTool.value.pressed) },
+  (now, before) => {
+    if (before?.pressed && now?.id === before.id && !now.pressed) pane.closeWindow();
+  },
+);
+
+// Zeichnen und Importieren haben ihre eigenen Bedienelemente.
+const OWN_CONTROLS = { draw: 'createFeatures', import: 'data' };
+const groupOf = (id) => groups.value.find((group) => group.buttons.some((tool) => tool.id === id))?.key ?? OWN_CONTROLS[id] ?? null;
+const hasActive = (group) => group.buttons.some((tool) => panelOf(tool) && tool.pressed);
+
+// Gewählt: nur sein Thema aufklappen und das Werkzeug mit seinem Namen
+// zuoberst im Pane zeigen.
 watch(focus, async (next) => {
   if (!next) return;
+  const group = groupOf(next.id);
+  if (group) pane.showGroup(group);
   await nextTick();
   const catalog = document.getElementById('tool-catalog');
   const item = catalog?.querySelector(`[data-tool-item="${CSS.escape(next.id)}"]`);
@@ -138,19 +189,43 @@ watch(focus, async (next) => {
 <template>
   <div id="tool-catalog" class="tool-catalog">
     <section v-for="group in groups" :key="group.key" class="tool-catalog-group" :data-group="group.key">
-      <h3 class="tool-catalog-heading">{{ group.label }}</h3>
-      <div v-if="group.key === 'createFeatures'" class="tool-catalog-item" data-tool-item="draw">
-        <DrawControls />
-      </div>
+      <h3 class="tool-catalog-heading">
+        <button
+          type="button"
+          :class="{ 'has-active': hasActive(group) }"
+          :aria-expanded="String(Boolean(openGroups[group.key]))"
+          :aria-controls="`tool-group-${group.key}`"
+          @click="pane.toggleGroup(group.key)"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+          <span>{{ group.label }}</span>
+        </button>
+      </h3>
+      <!-- Nur versteckt, nicht entfernt: Zeichnen und Import behalten ihren Zustand. -->
+      <div v-show="openGroups[group.key]" :id="`tool-group-${group.key}`" class="tool-catalog-tools">
       <div v-if="group.buttons.length" class="pp-toggle-group">
         <div
           v-for="tool in group.buttons"
           :key="tool.id"
           class="tool-catalog-item"
-          :class="{ 'is-open': isOpen(tool) }"
+          :class="{ 'is-open': isOpen(tool), 'is-active': tool.pressed || windowId === tool.id }"
           :data-tool-item="tool.id"
         >
           <div class="tool-catalog-row">
+            <button
+              v-if="panelOf(tool)"
+              type="button"
+              class="tool-catalog-window"
+              :disabled="tool.disabled || undefined"
+              :aria-pressed="String(windowId === tool.id)"
+              :aria-label="t('Open {name} as a window with all settings', { name: tool.label })"
+              :title="t('Open {name} as a window with all settings', { name: tool.label })"
+              @click="openWindow(tool)"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
+            </button>
+            <!-- Ohne eigene Angaben kein Pop-up: Platzhalter, damit die Namen bündig stehen. -->
+            <span v-else class="tool-catalog-window-gap" aria-hidden="true"></span>
             <UiButton
               class="pp-toggle-btn"
               :data-tool="tool.id"
@@ -177,11 +252,17 @@ watch(focus, async (next) => {
             </button>
           </div>
           <div v-if="isOpen(tool)" class="tool-catalog-panel">
-            <component :is="panelOf(tool).component" embedded />
+            <!-- Im Pop-up offen: die Angaben stehen nur dort. -->
+            <div v-if="windowId === tool.id" class="tool-pane-actions tool-window-note">
+              <button type="button" @click="pane.closeWindow()"><span class="material-symbols-outlined" aria-hidden="true">dock_to_left</span>{{ t('Settings are in the window: show them here') }}</button>
+            </div>
+            <component :is="panelOf(tool).component" v-else embedded />
           </div>
         </div>
       </div>
       <GeoImport v-if="group.key === 'data'" />
+      </div>
     </section>
+    <ToolWindow v-if="windowTool && panelOf(windowTool)" :key="windowTool.id" :tool="windowTool" :component="panelOf(windowTool).component" @close="pane.closeWindow()" />
   </div>
 </template>

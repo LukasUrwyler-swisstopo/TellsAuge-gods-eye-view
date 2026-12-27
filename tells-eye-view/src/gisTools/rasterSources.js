@@ -17,6 +17,7 @@ import { gridFromBand } from '../data/cogBands.js';
 import { gridAnchor } from '../data/rasterGrid.js';
 import { alignGrid, convertRes, resampleGrid } from '../export/exportDialog.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
+import { boxVisible, rankByFocus } from '../geoprocessing/viewFocus.js';
 import { isFourBandDop } from '../layers/swissSpecialFlights/rasterLayer.js';
 import { ANALYSIS_LAYER_ID } from './analysisLayer.js';
 
@@ -75,13 +76,13 @@ const touches = (a, b) => !a || !b || (a[0] < b[2] && a[2] > b[0] && a[1] < b[3]
  * Importierte und berechnete Raster: `front` im Rechteck `view` (Grad),
  * `unnamed` dort Werte ohne Hinweis auf Höhen, `back` ausserhalb. Ohne die Befliegungen, also sofort da.
  */
-export function layerRasters({ view = null, dataManager, imports = null, include = 'heights' }) {
+export function layerRasters({ view = null, area = null, dataManager, imports = null, include = 'heights' }) {
   const front = [];
   const back = [];
   const unnamed = [];
   const place = (entry, bbox, list = front) => {
-    const inside = touches(bbox, view);
-    (inside ? list : back).push(inside ? entry : { ...entry, label: `${entry.label} · ${t('outside the map view')}` });
+    const inside = area ? boxVisible(bbox, area) : touches(bbox, view);
+    (inside ? list : back).push(inside ? { ...entry, bbox } : { ...entry, bbox, label: `${entry.label} · ${t('outside the map view')}` });
   };
   for (const item of imports?.list?.() ?? []) {
     if (item.kind !== 'cog') continue;
@@ -91,7 +92,8 @@ export function layerRasters({ view = null, dataManager, imports = null, include
     // Einbandige Werte ab 16 Bit ohne Hinweis auf Höhen: wählbar, aber benannt und zuletzt.
     const values = !heights && source.bands === 1 && source.cog.bits >= 16;
     if ((include === 'heights' && !heights && !values) || (include === 'images' && heights)) continue;
-    const label = `${t('Import')} · ${item.name}${include === 'heights' && values ? ` · ${t('values used as heights')}` : ''}`;
+    // Name wie im Contents Pane, ohne Zusatz "Import" (Vorgabe von Lukas, 2026-12-27).
+    const label = `${item.name}${include === 'heights' && values ? ` · ${t('values used as heights')}` : ''}`;
     const entry = { id: `import:${item.id}`, name: item.name, label, kind: 'import', source, heights, bands: source.bands, difference: false, dataDate: source.dataDate ?? null };
     place(entry, source.bbox, include === 'heights' && values ? unnamed : front);
   }
@@ -99,19 +101,26 @@ export function layerRasters({ view = null, dataManager, imports = null, include
     const diff = dataManager?.layers?.get(DSM_DIFF_LAYER_ID)?.module;
     for (const entry of diff?.getResults?.() ?? []) {
       const full = diff.getResultById?.(entry.id);
-      if (full?.grid) place({ id: `diff:${entry.id}`, label: `DSM-DIFF · ${entry.name}`, name: entry.name, kind: 'grid', grid: full.grid, origin: full.origin ?? null, heights: false, bands: 1, difference: true }, gridBboxWgs84(full.grid));
+      if (full?.grid) place({ id: `diff:${entry.id}`, label: entry.name, name: entry.name, kind: 'grid', grid: full.grid, origin: full.origin ?? null, heights: false, bands: 1, difference: true }, gridBboxWgs84(full.grid));
     }
     const analysis = dataManager?.layers?.get(ANALYSIS_LAYER_ID)?.module;
     for (const entry of analysis?.getResults?.() ?? [])
       if (entry.kind === 'grid' && entry.grid)
-        place({ id: `analysis:${entry.id}`, label: `${t('Result')} · ${entry.name}`, name: entry.name, kind: 'grid', grid: entry.grid, origin: entry.origin ?? null, dataDate: entry.dataDate ?? null, heights: entry.ramp === 'terrain', bands: 1, difference: false }, gridBboxWgs84(entry.grid));
+        place({ id: `analysis:${entry.id}`, label: entry.name, name: entry.name, kind: 'grid', grid: entry.grid, origin: entry.origin ?? null, dataDate: entry.dataDate ?? null, heights: entry.ramp === 'terrain', bands: 1, difference: false }, gridBboxWgs84(entry.grid));
   }
-  return { front, unnamed, back };
+  // Das Nächste zur Bildmitte zuerst, dort das Neuste; Importe vor den Ergebnissen.
+  const rank = (list) => rankByFocus(list, area, (entry) => ({ box: entry.bbox, time: Date.parse(entry.dataDate?.start ?? '') }));
+  const own = (entry) => entry.kind === 'import';
+  return { front: [...rank(front.filter(own)), ...rank(front.filter((entry) => !own(entry)))], unnamed: rank(unnamed), back };
 }
 
-/** Meldet, wenn Importe dazukommen oder wegfallen (offene Werkzeuge lesen ihre Liste neu). */
+/**
+ * Meldet, wenn Importe oder Ergebnisse dazukommen, wegfallen oder umbenannt
+ * werden (offene Werkzeuge lesen ihre Liste neu).
+ * @param {object} imports Modul mit `list` (Importe) oder `getResults` (Ergebnisse) und `subscribe`
+ */
 export function onImportsChange(imports, listener) {
-  const key = () => (imports?.list?.() ?? []).map((item) => `${item.id}:${item.visible}`).join('|');
+  const key = () => (imports?.list?.() ?? imports?.getResults?.() ?? []).map((item) => `${item.id}:${item.visible}:${item.name}`).join('|');
   let before = key();
   const off = imports?.subscribe?.(() => {
     const now = key();
@@ -125,13 +134,14 @@ export function onImportsChange(imports, listener) {
 /**
  * Die wählbaren Raster: zuerst importierte und temporäre Layer im
  * Kartenausschnitt (Importe vor den Ergebnissen), dann die Spezialbefliegungen
- * im Gebiet, zuletzt Importe und Ergebnisse ausserhalb des Ausschnitts.
+ * im Gebiet, je das Nächste zur Bildmitte und dort das Neuste zuerst; mit
+ * `onlyInView: false` zuletzt eigene Layer ausserhalb des Ausschnitts.
  * Ids: `import:<id>`, `diff:<id>`, `analysis:<id>`, `asset:<id>`.
  * @param {{index: object, area: object, dataManager: object, imports?: object, fetchImpl?: Function, include?: 'heights'|'images'|'all'}} options
  *   `include`: nur Höhenraster (Vorgabe), nur Bilder (mehrere Bänder) oder alles.
  */
 export async function rasterSources({ index, area, dataManager, imports = null, fetchImpl, include = 'heights', onlyInView = false }) {
-  const { front, unnamed, back } = layerRasters({ view: area?.wgs84 ?? null, dataManager, imports, include });
+  const { front, unnamed, back } = layerRasters({ area, dataManager, imports, include });
   const flights = [];
   const sources = flights;
   if (area?.wgs84 && include !== 'images') {
@@ -171,6 +181,19 @@ export async function rasterSources({ index, area, dataManager, imports = null, 
   return [...front, ...flights, ...unnamed, ...(onlyInView ? [] : back)];
 }
 
+/** Die von Hand gewählte Quelle, falls es sie noch gibt; ausserhalb des Bilds kommt sie ans Ende der Liste. */
+function keepPicked(ctx, state, before) {
+  const id = state.picked?.source;
+  if (!id) return null;
+  if (state.sources.some((entry) => entry.id === id)) return id;
+  let kept = before.find((entry) => entry.id === id && entry.kind === 'asset');
+  if (kept && !kept.outside) kept = { ...kept, outside: true, label: `${kept.label} · ${t('outside the map view')}` };
+  kept ??= layerRasters({ area: ctx.area(), dataManager: ctx.dataManager, imports: ctx.imports }).back.find((entry) => entry.id === id);
+  if (!kept) return null;
+  state.sources = [...state.sources, kept];
+  return id;
+}
+
 /**
  * Die Quellenliste eines offenen Werkzeugs erneuern (`sources`, `sourceId`,
  * `loading` in seinem Zustand): eigene Layer sofort, die Befliegungen, sobald
@@ -178,22 +201,23 @@ export async function rasterSources({ index, area, dataManager, imports = null, 
  * @param {() => object|null} getState Zustand, null = Werkzeug zu
  * @returns {Promise<boolean>} ob die Liste gilt
  */
-export async function refreshToolSources(ctx, getState, present, { onlyInView = false } = {}) {
+export async function refreshToolSources(ctx, getState, present) {
   const state = getState();
   if (!state) return false;
   const area = ctx.area();
   const token = (state.sourcesToken = {});
-  const has = () => state.sources.some((entry) => entry.id === state.sourceId);
-  const { front, unnamed } = layerRasters({ view: area?.wgs84 ?? null, dataManager: ctx.dataManager, imports: ctx.imports });
+  const before = state.sources;
+  const { front, unnamed } = layerRasters({ area, dataManager: ctx.dataManager, imports: ctx.imports });
   state.loading = true;
   state.sources = [...front, ...state.sources.filter((entry) => entry.kind === 'asset'), ...unnamed];
-  if (!has()) state.sourceId = front[0]?.id ?? null;
+  if (!state.picked?.source || !state.sources.some((entry) => entry.id === state.sourceId)) state.sourceId = keepPicked(ctx, state, before) ?? state.sources[0]?.id ?? null;
   present();
-  const sources = await rasterSources({ index: ctx.index, area, dataManager: ctx.dataManager, imports: ctx.imports, fetchImpl: ctx.fetchImpl, onlyInView });
+  const sources = await rasterSources({ index: ctx.index, area, dataManager: ctx.dataManager, imports: ctx.imports, fetchImpl: ctx.fetchImpl, onlyInView: true });
   if (getState() !== state || state.sourcesToken !== token) return false;
   state.sources = sources;
   state.loading = false;
-  if (!has()) state.sourceId = sources[0]?.id ?? null;
+  // Von Hand gewählt: bleibt, auch wenn die Karte weiterzieht; sonst der erste Eintrag.
+  state.sourceId = keepPicked(ctx, state, before) ?? sources[0]?.id ?? null;
   present();
   return true;
 }
@@ -203,7 +227,7 @@ export async function refreshToolSources(ctx, getState, present, { onlyInView = 
  * gezeichnete Fläche; LV95 in der Schweiz, sonst UTM (crsRegistry.workCrsFor).
  * @returns {{work: object, bbox: number[], ring: number[][]|null, wgs84: number[], name?: string}|null}
  */
-export function toolArea(ctx, areaId = 'view') {
+export function toolArea(ctx, areaId = 'view', { work: system = null } = {}) {
   const marks = ctx.annotations?.list?.() || [];
   const drawnWgs = areaId && areaId !== 'view' ? drawnAreas(marks, undefined, (lon, lat) => [lon, lat]).find((entry) => entry.id === areaId) : null;
   const view = ctx.area();
@@ -214,7 +238,7 @@ export function toolArea(ctx, areaId = 'view') {
     wgs84 = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
   }
   if (!wgs84) return null;
-  const work = workCrsFor(wgs84);
+  const work = system ?? workCrsFor(wgs84);
   const ring = drawnWgs ? drawnWgs.ring.map(([lon, lat]) => work.forward(lon, lat)) : null;
   let bbox;
   if (ring) {
@@ -275,7 +299,7 @@ async function sourceAnchor(ctx, source, work, res) {
 export async function forEachBlock(ctx, source, area, res, onBlock, { overlap = 0, shareEdge = false, signal, onProgress = () => {} } = {}) {
   // `shareEdge`: Nachbarblöcke teilen die letzte Zeile/Spalte (Höhenlinien ohne Lücke und ohne Doppel).
   const tail = shareEdge ? 1 : overlap;
-  const whole = alignGrid(area.bbox, res, await sourceAnchor(ctx, source, area.work, res));
+  const whole = alignGrid(area.bbox, res, area.anchor ?? (await sourceAnchor(ctx, source, area.work, res)));
   const cols = Math.ceil(whole.width / BLOCK_CELLS);
   const rows = Math.ceil(whole.height / BLOCK_CELLS);
   let done = 0;
@@ -306,31 +330,65 @@ export async function forEachBlock(ctx, source, area, res, onBlock, { overlap = 
  * @param {{work: object, bbox: number[]}} area aus `toolArea`
  * @param {{res?: number, band?: number, signal?: AbortSignal, onProgress?: Function}} [options]
  */
-export async function loadSourceGrid(ctx, source, area, { res = null, band = 0, signal, onProgress = () => {}, grid: fixed = null, edge = 'nearest' } = {}) {
-  const { work, bbox } = area;
+export async function loadSourceGrid(ctx, source, area, options = {}) {
+  return maskGrid(await readSourceGrid(ctx, source, area, options), area);
+}
+
+/** Zellen ausserhalb der Maske (`area.maskRing`) und des gültigen Bereichs (`area.valid`) werden NoData. */
+export function maskGrid(grid, { valid = null, maskRing = null }) {
+  const { values, width, height, originX, originY, res } = grid;
+  if (valid) for (let i = 0; i < values.length; i += 1) if (values[i] < valid[0] || values[i] > valid[1]) values[i] = Number.NaN;
+  if (maskRing)
+    for (let row = 0; row < height; row += 1) {
+      const inside = rowMask(maskRing, originY - (row + 0.5) * res);
+      for (let col = 0; col < width; col += 1) if (!inside(originX + (col + 0.5) * res)) values[row * width + col] = Number.NaN;
+    }
+  return grid;
+}
+
+/** Ob x auf der Zeile y im Ring liegt (Schnittpunkte einmal je Zeile). */
+export function rowMask(ring, y) {
+  const cuts = [];
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > y !== yj > y) cuts.push(((xj - xi) * (y - yi)) / (yj - yi) + xi);
+  }
+  cuts.sort((a, b) => a - b);
+  return (x) => {
+    let n = 0;
+    while (n < cuts.length && cuts[n] <= x) n += 1;
+    return n % 2 === 1;
+  };
+}
+
+async function readSourceGrid(ctx, source, area, { res = null, band = 0, signal, onProgress = () => {}, grid: fixed = null, edge = 'nearest' } = {}) {
+  const { work, bbox, resampling = 'bilinear' } = area;
   if (source.kind === 'grid') {
     const grid = source.grid;
     const epsg = grid.epsg || 2056;
     // Festes Gitter (zwei Quellen Zelle für Zelle, z.B. Spektralindex): umrechnen.
-    if (fixed) return { ...fixed, epsg: work.epsg, values: resampleGrid(grid, crsSync(epsg), fixed, work) };
+    if (fixed) return { ...fixed, epsg: work.epsg, values: resampleGrid(grid, crsSync(epsg), fixed, work, resampling) };
     if (epsg === work.epsg) {
       const cut = cropGrid(grid, bbox);
       if (!cut) throw new Error(t('The raster has no data in this area.'));
       return { ...cut, epsg };
     }
     const target = alignGrid(bbox, res || grid.res);
-    return { ...target, epsg: work.epsg, values: resampleGrid(grid, crsSync(epsg), target, work) };
+    return { ...target, epsg: work.epsg, values: resampleGrid(grid, crsSync(epsg), target, work, resampling) };
   }
   const native = fixed ? fixed.res : await nativeResOf(ctx, source);
   const cell = fixed?.res || res || pickResolution(bbox, native);
   if (!cell) throw new Error(t('The area is too large: zoom in or draw a smaller area.'));
-  if (source.kind === 'asset' && work.epsg === 2056 && !fixed) {
+  if (source.kind === 'asset' && work.epsg === 2056 && !fixed && resampling === 'bilinear') {
     const cog = await ctx.getCog(source.asset.href);
     return { ...(await gridFromCog(cog, bbox, cell, { fetchImpl: ctx.fetchImpl, signal, onProgress })), epsg: 2056 };
   }
   const input = source.kind === 'asset' ? { cog: await ctx.getCog(source.asset.href), crs: crsSync(2056), band } : { cog: source.source.cog, crs: source.source.crs, band };
+  // Höhenraster: nicht deklarierte NoData-Werte (z.B. −3.4e38) zählen nicht als Höhe.
+  const heights = source.kind === 'asset' ? source.asset.product === 'dsmRaster' : Boolean(source.heights);
   try {
-    return await gridFromBand(input, work, bbox, cell, { fetchImpl: source.source?.fetchImpl || ctx.fetchImpl, signal, onProgress, maxCells: MAX_TOOL_CELLS, grid: fixed, edge });
+    return await gridFromBand(input, work, bbox, cell, { fetchImpl: source.source?.fetchImpl || ctx.fetchImpl, signal, onProgress, maxCells: MAX_TOOL_CELLS, grid: fixed, edge, resampling, heights });
   } catch (error) {
     if (error?.code === 'no-data') throw Object.assign(new Error(t('The raster has no data in this area.')), { code: 'no-data' });
     if (error?.code === 'too-large') throw new Error(t('The area is too large: zoom in or draw a smaller area.'));

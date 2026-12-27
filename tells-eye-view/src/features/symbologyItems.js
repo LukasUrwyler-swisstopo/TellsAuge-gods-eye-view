@@ -32,7 +32,7 @@ export function vectorItems(hub, scopes, ramps) {
   const items = [];
   for (const layer of hub?.layers() || []) {
     if (!layer.visible || layer.kind === 'result') continue;
-    const features = hub.featuresOf(layer).filter((feature) => !feature.hidden);
+    const features = hub.shownOf(layer).filter((feature) => !feature.hidden);
     // Ein neuer leerer Layer lässt sich schon vor dem Zeichnen gestalten.
     if (!features.length && !layer.geometry) continue;
     const selected = new Set(hub.selectedIds(layer.id));

@@ -1,6 +1,7 @@
 <script setup>
 import { storeToRefs } from 'pinia';
 import { t } from '../../../i18n/index.js';
+import CheckChoice from '../../kit/CheckChoice.vue';
 import { useDisplayStore } from '../../stores/display.js';
 
 // Geoverarbeitung ▸ Messen (geoprocessing/measureTool.js): Strecke oder
@@ -23,10 +24,7 @@ const act = (name, ...args) => display.act(name, ...args);
         </button>
       </header>
       <div class="draw-export-body ui-scroll">
-        <div class="draw-export-formats" role="radiogroup" :aria-label="t('Measure')">
-          <label><input type="radio" name="measure-mode" value="line" :checked="view.mode === 'line'" @change="act('setMeasureMode', 'line')" /> {{ t('Distance') }}</label>
-          <label><input type="radio" name="measure-mode" value="polygon" :checked="view.mode === 'polygon'" @change="act('setMeasureMode', 'polygon')" /> {{ t('Area') }}</label>
-        </div>
+        <CheckChoice :label="t('Measure')" :options="[{ value: 'line', label: t('Distance') }, { value: 'polygon', label: t('Area') }]" :model-value="view.mode" @update:model-value="act('setMeasureMode', $event)" />
         <dl v-if="view.rows.length" class="geo-tool-summary geo-tool-summary--hints">
           <template v-for="(row, index) in view.rows" :key="index">
             <dt>{{ row.label }}<small v-if="row.hint">{{ row.hint }}</small></dt>

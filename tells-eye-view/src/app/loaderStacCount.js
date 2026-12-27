@@ -68,3 +68,24 @@ export function showLoaderStacCount({
   void poll();
   return stop;
 }
+
+/**
+ * Warten, bis die Brücke alle STAC-Items geladen hat (Ende des Intros), aber
+ * höchstens `maxMs`. Ohne Brücke oder nach einem Fehler geht es gleich weiter.
+ * @returns {Promise<boolean>} true, wenn die Liste geladen ist
+ */
+export async function waitForStacItems({ maxMs = 5000, pollMs = 400, signal = null, fetchImpl = (...args) => globalThis.fetch(...args) } = {}) {
+  const limit = AbortSignal.any([AbortSignal.timeout(maxMs), ...(signal ? [signal] : [])]);
+  while (!limit.aborted) {
+    try {
+      const response = await fetchImpl('/stac-bridge/api/status', { headers: { 'X-GEV-Request': '1' }, cache: 'no-store', signal: limit });
+      const status = response.ok ? await response.json() : null;
+      if (!status?.ok || status.loadError) return false;
+      if (!status.loadJob && status.itemsLoaded > 0) return true;
+    } catch {
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+  return false;
+}

@@ -352,6 +352,17 @@ export async function searchAndFlyTo(viewer, query, options = {}) {
   const duration = finitePositive(options.duration) || 3.0;
   const navigationMode = geocodeNavigationMode(types);
 
+  // 2D-Karte: kein Flug, sie zeigt die Ausdehnung des Orts, sonst seine Umgebung.
+  if (options.fitFlatMap) {
+    if (!mayFly()) return CANCELLED_SEARCH;
+    const box =
+      navigationMode === 'precise-place'
+        ? null
+        : placeFramingViewport(viewport, lat, lng, types);
+    if (options.fitFlatMap({ lat, lon: lng, box, radiusM: requestedRange || defaultRangeForNavigationMode(navigationMode) }))
+      return { label, navigationMode, rangeM: null };
+  }
+
   const explicitOverview = options.viewMode === 'overview';
 
   // Frame the geocode viewport for area-like modes — and for an EXPLICIT overview ask

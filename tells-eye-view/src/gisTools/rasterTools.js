@@ -14,10 +14,14 @@ import { areaText, drawnAreas, forEachBlock, layerRasters, loadSourceGrid, nativ
 
 /** Höchstens so viele Stützpunkte aller Höhenlinien (Speicher, Darstellung). */
 const MAX_CONTOUR_VERTICES = 4_000_000;
+import { clipField, takeClip } from './clipAreas.js';
 import { crsSync, inSwissArea } from '../data/crsRegistry.js';
 import { sampleHeights } from './sourceSampler.js';
+import { advanced, defaultEnvironment, environmentArea, environmentFields, environmentText, numberOrNull, setEnvironment } from './environment.js';
+import { simplifyLine } from './simplify.js';
 import { buildZonalReport, zonalHistogramSvg, zonalReportPdf } from './zonalReport.js';
-import { createDiffCollector, diffImage, gridExtent } from './diffRaster.js';
+import { ZONAL_DIFF_OPACITY, createDiffCollector, diffImage, gridExtent } from './diffRaster.js';
+import { adaptedScheme } from '../geoprocessing/diffClasses.js';
 import { MAX_DIFF_PIXELS } from '../geoprocessing/dsmDiff.js';
 
 /** DSM-DIFF in der Karte des Berichts: höchstens so viele Bildpunkte je Seite. */
@@ -82,14 +86,14 @@ export function createContoursTool(ctx) {
 
   function present() {
     if (!state) {
+      ctx.annotations?.release?.('contours');
       ctx.publish('contours', { open: false, icon: 'waves', startLabel: t('New contour lines') });
       return;
     }
     const source = state.sources.find((entry) => entry.id === state.sourceId);
-    const areas = drawnAreas(ctx.annotations?.list?.() || []);
     ctx.publish('contours', {
       open: true,
-      note: t('Contour lines from a height raster (DSM of the special flights, DSM-DIFF or a result) in the map view or a drawn area. Index contours are drawn thicker and labelled.'),
+      note: t('Contour lines from a height raster (DSM of the special flights, DSM-DIFF or a result) in the map view or clipped to a polygon. Index contours are drawn thicker and labelled.'),
       fields: [
         {
           id: 'source',
@@ -100,13 +104,7 @@ export function createContoursTool(ctx) {
           options: state.sources.map((entry) => ({ value: entry.id, label: entry.label })),
           hint: state.loading ? t('Looking for rasters in the map view …') : !state.sources.length ? t('No height raster in this view. Move the map to a special flight (Switzerland › swisstopo).') : '',
         },
-        {
-          id: 'area',
-          type: 'select',
-          label: t('Polygon / map view'),
-          value: state.areaId,
-          options: [{ value: 'view', label: t('Map view') }, ...areas.map((area) => ({ value: area.id, label: `${t('Drawn area')}: ${area.name}` }))],
-        },
+        clipField(ctx.annotations, { owner: 'contours', value: state.areaId, base: [{ value: 'view', label: t('Map view') }] }),
         {
           id: 'interval',
           type: 'select',
@@ -130,6 +128,17 @@ export function createContoursTool(ctx) {
             ]
           : []),
         { id: 'name', type: 'text', label: t('Output name (temporary layer)'), value: state.name, placeholder: t('Contour lines') },
+        // Erweitert (nur im Pop-up des Werkzeugs).
+        ...[
+          ['customInterval', t('Own contour interval (m; empty = as chosen above)'), '7.5'],
+          ['base', t('Base contour (m)'), '0'],
+          ['indexEvery', t('Every n-th line is an index contour (0 = none)'), '5'],
+          ['levelMin', t('Lowest contour (m; empty = all)'), '–'],
+          ['levelMax', t('Highest contour (m; empty = all)'), '–'],
+          ['minLength', t('Leave out lines shorter than (m)'), '0'],
+          ['tolerance', t('Simplify lines, tolerance (m; Douglas-Peucker)'), '0'],
+        ].map(([id, label, placeholder]) => advanced({ id: `more:${id}`, type: 'text', lazy: true, label, value: state.more[id], placeholder }, '')),
+        ...environmentFields(state.env, { use: ['extent', 'epsg', 'resampling', 'snap', 'validMin', 'validMax'], sources: state.sources }),
       ],
       busy: runner.busy,
       progress: state.progress,
@@ -163,7 +172,19 @@ export function createContoursTool(ctx) {
   async function compute() {
     const source = state.sources.find((entry) => entry.id === state.sourceId);
     if (!source) return;
-    const area = toolArea(ctx, state.areaId);
+    const { more } = state;
+    const base = numberOrNull(more.base) ?? 0;
+    const indexEvery = Math.max(0, Math.round(numberOrNull(more.indexEvery) ?? 5));
+    const [levelMin, levelMax] = [numberOrNull(more.levelMin) ?? -Infinity, numberOrNull(more.levelMax) ?? Infinity];
+    const [minLength, tolerance] = [numberOrNull(more.minLength) ?? 0, numberOrNull(more.tolerance) ?? 0];
+    let area;
+    try {
+      area = await environmentArea(ctx, state.areaId, state.env, { sources: state.sources });
+    } catch (error) {
+      state.message = { kind: 'error', text: error.message };
+      present();
+      return;
+    }
     if (!area?.bbox) {
       state.message = { kind: 'warn', text: t('The map view could not be determined.') };
       present();
@@ -178,8 +199,9 @@ export function createContoursTool(ctx) {
         // Zellgrösse: der Eingang (Vorgabe) oder gröber; nie feiner als der Eingang.
         const native = source.kind === 'grid' ? source.grid.res : await nativeResOf(ctx, source);
         const res = state.resolution === 'auto' ? native : Math.max(native, Number(state.resolution));
-        let interval = Number(state.interval);
-        if (state.interval === 'auto') {
+        const wanted = numberOrNull(more.customInterval);
+        let interval = wanted > 0 ? wanted : Number(state.interval);
+        if (!(wanted > 0) && state.interval === 'auto') {
           // Höhenbereich aus einem groben Vorlauf, dann die "schöne" Äquidistanz.
           const preview = await loadSourceGrid(ctx, source, area, { res: pickResolution(area.bbox, native, 1_000_000), signal });
           const coarse = valueRange(preview.values);
@@ -199,7 +221,13 @@ export function createContoursTool(ctx) {
             const part = valueRange(block.values);
             if (!part) return;
             range = range ? [Math.min(range[0], part[0]), Math.max(range[1], part[1])] : part;
-            for (const line of contourLines(block, interval)) {
+            const box = gridExtent(block);
+            const open = ([x, y]) => Math.min(x - box[0], box[2] - x, y - box[1], box[3] - y) <= res;
+            for (const line of contourLines(block, interval, { base, indexEvery })) {
+              if (line.level < levelMin || line.level > levelMax) continue;
+              // Stücke, die am Blockrand weitergehen, bleiben.
+              if (minLength > 0 && lineLength(line.coords) < minLength && !open(line.coords[0]) && !open(line.coords.at(-1))) continue;
+              if (tolerance > 0) line.coords = simplifyLine(line.coords, tolerance);
               lines.push(line);
               vertices += line.coords.length;
             }
@@ -231,7 +259,8 @@ export function createContoursTool(ctx) {
         });
         state.rows = [
           { label: t('Lines'), value: formatNumber(lines.length) },
-          { label: t('Contour interval'), value: `${formatNumber(interval)} m (${t('index every {n}', { n: 5 })})` },
+          { label: t('Contour interval'), value: `${formatNumber(interval)} m (${t('index every {n}', { n: indexEvery })})` },
+          ...(environmentText(state.env) ? [{ label: t('Environments'), value: environmentText(state.env) }] : []),
           { label: t('Height range'), value: `${metres(range[0], 1)} – ${metres(range[1], 1)}` },
           { label: t('Cell size'), value: `${formatNumber(grid.res)} m · ${formatNumber(grid.width)} × ${formatNumber(grid.height)}` },
           { label: t('Reference system'), value: crsText(grid.epsg) },
@@ -249,7 +278,7 @@ export function createContoursTool(ctx) {
     id: 'contours',
     refresh: () => (state ? refreshSources() : undefined),
     open() {
-      state ||= { sources: [], sourceId: null, areaId: 'view', interval: 'auto', resolution: 'auto', name: '', progress: null, message: null, rows: null, loading: false };
+      state ||= { sources: [], sourceId: null, areaId: 'view', interval: 'auto', resolution: 'auto', name: '', more: { customInterval: '', base: '', indexEvery: '', levelMin: '', levelMax: '', minLength: '', tolerance: '' }, env: defaultEnvironment(), picked: {}, progress: null, message: null, rows: null, loading: false };
       present();
       void refreshSources();
     },
@@ -263,11 +292,14 @@ export function createContoursTool(ctx) {
     },
     field(id, value) {
       if (!state) return;
-      if (id === 'source') {
+      if (id.startsWith('more:')) state.more[id.slice(5)] = String(value).slice(0, 20);
+      else if (setEnvironment(state.env, id, value)) state.message = null;
+      else if (id === 'source') {
         state.sourceId = value;
+        state.picked.source = value;
         state.resolution = 'auto';
         void updateNative();
-      } else if (id === 'area') state.areaId = value;
+      } else if (id === 'area') takeClip(ctx.annotations, 'contours', value, (next) => state && (state.areaId = next), present);
       else if (id === 'interval') state.interval = value;
       else if (id === 'resolution') state.resolution = value;
       else if (id === 'name') state.name = String(value).slice(0, 120);
@@ -281,6 +313,8 @@ export function createContoursTool(ctx) {
     present,
   };
 }
+
+const lineLength = (coords) => coords.reduce((sum, p, i) => (i ? sum + Math.hypot(p[0] - coords[i - 1][0], p[1] - coords[i - 1][1]) : 0), 0);
 
 /** Herkunft eines Rasters für den Layer "DSM-DIFF" (Data-Info, GeoTIFF-Metadaten). */
 function diffRecord(source) {
@@ -297,6 +331,7 @@ export function createZonalTool(ctx) {
 
   function present() {
     if (!state) {
+      ctx.annotations?.release?.('zonal-stats');
       ctx.publish('zonal-stats', { open: false, icon: 'query_stats', startLabel: t('New zonal statistics') });
       return;
     }
@@ -321,15 +356,13 @@ export function createZonalTool(ctx) {
       open: true,
       note: t('Statistics of a raster inside a drawn area: heights, area and volume above a reference height or the height change and volume against a reference layer (input − reference); for a DSM-DIFF the volume gained, lost and the balance.'),
       fields: [
-        {
-          id: 'area',
-          type: 'select',
-          label: t('Drawn area'),
+        clipField(ctx.annotations, {
+          owner: 'zonal-stats',
           value: state.areaId,
-          options: areas.map((area) => ({ value: area.id, label: area.name })),
-          action: { id: 'draw', label: t('Draw area'), icon: 'draw' },
-          hint: !areas.length ? t('No area yet: draw one with "Draw area".') : view && !inView.length ? t('No drawn area in the map view: draw one with "Draw area".') : '',
-        },
+          label: t('Zone (clipping polygon)'),
+          base: areas.length ? [] : [{ value: '', label: t('No polygon yet') }],
+          hint: !areas.length ? t('No area yet: choose "Draw clip perimeter …" or show a polygon layer.') : view && !inView.length ? t('No polygon in the map view: choose "Draw clip perimeter …".') : '',
+        }),
         {
           id: 'source',
           type: 'select',
@@ -347,8 +380,9 @@ export function createZonalTool(ctx) {
                 label: t('Reference'),
                 value: state.referenceMode,
                 options: [
-                  { value: 'height', label: t('Reference height'), title: t('Volume above a height (empty = lowest point)') },
+                  // Bezugslayer zuerst und vorgewählt (Vorgabe von Lukas, 2026-12-27).
                   { value: 'layer', label: t('Reference layer'), title: t('Height change and volume: input layer minus reference layer') },
+                  { value: 'height', label: t('Reference height'), title: t('Volume above a height (empty = lowest point)') },
                 ],
               },
               state.referenceMode === 'layer'
@@ -361,6 +395,11 @@ export function createZonalTool(ctx) {
         ...(swiss && comparing && state.diffMap
           ? [{ id: 'diffLayer', type: 'check', label: t('Also add the DSM-DIFF as a layer'), value: state.diffLayer, hint: state.diffLayer ? t('It is listed in the Contents Pane under Temporary layers › DSM-DIFF, clipped to the area.') : '' }]
           : []),
+        ...(comparing || source?.difference
+          ? [advanced({ id: 'lod', type: 'text', lazy: true, label: t('Level of detection (m): smaller height changes count as 0'), value: state.lod, placeholder: '0', hint: t('E.g. 0.2 m: noise of the two DSMs does not enter the volumes; mean and standard deviation are then calculated with 0, too.') }, '')]
+          : []),
+        advanced({ id: 'cellSize', type: 'text', lazy: true, label: t('Cell size (m; empty = input)'), value: state.cellSize, placeholder: t('input') }, '', 'environment'),
+        ...environmentFields(state.env, { use: ['epsg', 'resampling', 'snap', 'validMin', 'validMax'], sources: state.sources }),
       ],
       busy: runner.busy,
       progress: state.progress,
@@ -378,12 +417,19 @@ export function createZonalTool(ctx) {
 
   async function refreshSources() {
     // Nur Layer, deren Ausdehnung im Kartenausschnitt sichtbar oder angeschnitten ist.
-    await refreshToolSources(ctx, () => state, present, { onlyInView: true });
+    await refreshToolSources(ctx, () => state, present);
   }
 
   async function compute() {
-    const area = state.areaId ? toolArea(ctx, state.areaId) : null;
     const source = state.sources.find((entry) => entry.id === state.sourceId);
+    let area = null;
+    try {
+      area = state.areaId ? await environmentArea(ctx, state.areaId, state.env, { sources: state.sources }) : null;
+    } catch (error) {
+      state.message = { kind: 'error', text: error.message };
+      present();
+      return;
+    }
     if (!area?.ring || !source) return;
     state.message = null;
     state.rows = null;
@@ -391,7 +437,12 @@ export function createZonalTool(ctx) {
     await runner.run(async (signal) => {
       try {
         // Blockweise in der vollen Auflösung des Eingangs, in jeder Grösse.
-        const res = source.kind === 'grid' ? source.grid.res : await nativeResOf(ctx, source);
+        const native = source.kind === 'grid' ? source.grid.res : await nativeResOf(ctx, source);
+        const res = Math.max(native, numberOrNull(state.cellSize) ?? 0);
+        const lod = Math.max(0, numberOrNull(state.lod) ?? 0);
+        const detect = (values) => {
+          if (lod > 0) for (let i = 0; i < values.length; i += 1) if (Math.abs(values[i]) < lod) values[i] = 0;
+        };
         const grid = { res, epsg: area.work.epsg };
         const reference = state.reference.trim() === '' ? null : Number(state.reference.replace(',', '.'));
         // Bezugslayer: je Block Input − Bezug auf demselben Gitter (wie DSM-DIFF).
@@ -404,6 +455,7 @@ export function createZonalTool(ctx) {
         const layerDiff = mapped && referenceLayer && state.diffLayer ? createDiffCollector({ ring: area.ring, res, maxCells: MAX_DIFF_PIXELS }) : null;
         await forEachBlock(ctx, source, area, res, async (block) => {
           if (!referenceLayer) {
+            if (difference) detect(block.values);
             accumulator.add(block, area.ring);
             mapDiff?.add(block);
             return;
@@ -417,6 +469,7 @@ export function createZonalTool(ctx) {
           }
           const values = new Float32Array(block.values.length);
           for (let i = 0; i < values.length; i += 1) values[i] = block.values[i] - base.values[i];
+          detect(values);
           const diff = { ...block, values };
           accumulator.add(diff, area.ring);
           mapDiff?.add(diff);
@@ -451,9 +504,13 @@ export function createZonalTool(ctx) {
             { label: t('Volume above the reference'), value: volumeText(stats.volume) },
           );
         rows.push({ label: t('Cell size'), value: `${formatNumber(grid.res)} m · ${crsText(grid.epsg)}` });
+        if (difference && lod > 0) rows.push({ label: t('Level of detection'), value: `${formatNumber(lod)} m` });
+        if (environmentText(state.env)) rows.push({ label: t('Environments'), value: environmentText(state.env) });
         state.rows = rows;
         const mapGrid = mapDiff?.result() ?? null;
-        const mapImage = mapGrid ? diffImage(mapGrid) : null;
+        // Farbstufen der Karte nach der Verteilung der Werte (nur im Bericht, nicht im Layer).
+        const scheme = mapGrid ? adaptedScheme(mapGrid.values) : null;
+        const mapImage = mapGrid ? diffImage(mapGrid, scheme) : null;
         const layerGrid = layerDiff?.result() ?? null;
         if (layerGrid) {
           const name = `DSM-DIFF ${area.name}`;
@@ -465,7 +522,7 @@ export function createZonalTool(ctx) {
               b: diffRecord(referenceLayer),
               origin: [sourceAbout(source), sourceAbout(referenceLayer)],
             },
-            { name },
+            { name, opacity: ZONAL_DIFF_OPACITY },
           );
           state.message = !added
             ? { kind: 'error', text: t('The DSM-DIFF could not be added as a layer.') }
@@ -483,7 +540,7 @@ export function createZonalTool(ctx) {
           referenceGiven: Number.isFinite(reference),
           // Karte im Bericht: die Fläche in LV95 (ausserhalb der Schweiz keine Landeskarte).
           polygon: area.work?.epsg === 2056 ? area.ring : null,
-          diff: mapImage ? { src: mapImage, bbox: gridExtent(mapGrid) } : null,
+          diff: mapImage ? { src: mapImage, bbox: gridExtent(mapGrid), scheme } : null,
         });
         state.reportOpen = true;
       } catch (error) {
@@ -497,7 +554,7 @@ export function createZonalTool(ctx) {
     id: 'zonal-stats',
     refresh: () => (state ? refreshSources() : undefined),
     open() {
-      state ||= { sources: [], sourceId: null, areaId: null, areaCount: -1, reference: '', referenceMode: 'height', referenceId: null, diffMap: true, diffLayer: false, progress: null, message: null, rows: null, report: null, reportOpen: false, loading: false };
+      state ||= { sources: [], sourceId: null, areaId: null, areaCount: -1, reference: '', referenceMode: 'layer', referenceId: null, cellSize: '', lod: '', env: defaultEnvironment(), picked: {}, diffMap: true, diffLayer: false, progress: null, message: null, rows: null, report: null, reportOpen: false, loading: false };
       present();
       void refreshSources();
     },
@@ -511,8 +568,15 @@ export function createZonalTool(ctx) {
     },
     field(id, value) {
       if (!state) return;
-      if (id === 'area') state.areaId = value;
-      else if (id === 'source') state.sourceId = value;
+      if (setEnvironment(state.env, id, value)) state.message = null;
+      else if (id === 'area') {
+        takeClip(ctx.annotations, 'zonal-stats', value, (next) => state && (state.areaId = next), present);
+        if (ctx.annotations?.drawing?.('zonal-stats')) return present();
+      }
+      else if (id === 'source') {
+        state.sourceId = value;
+        state.picked.source = value;
+      } else if (id === 'cellSize' || id === 'lod') state[id] = String(value).slice(0, 20);
       else if (id === 'reference') state.reference = String(value).slice(0, 20);
       else if (id === 'referenceMode') state.referenceMode = value === 'layer' ? 'layer' : 'height';
       else if (id === 'referenceId') state.referenceId = value;
@@ -525,11 +589,7 @@ export function createZonalTool(ctx) {
     action(id) {
       if (id === 'compute') void compute();
       else if (id === 'close') this.close();
-      else if (id === 'draw') {
-        // Fläche zeichnen: sie erscheint danach gleich in der Auswahl.
-        ctx.startDrawing?.('area');
-        ctx.toast(t('Draw the area: click the corners, double-click to finish.'));
-      } else if (id === 'report' && state?.report) {
+      else if (id === 'report' && state?.report) {
         state.reportOpen = true;
         present();
       } else if (id === 'reportClose' && state) {
@@ -580,9 +640,13 @@ export function createPointSeriesTool(ctx) {
       open: true,
       picking: true,
       note: t('Click a point on the map: its height in every DSM-Raster of the special flights (all years) and in your imported elevation rasters, with the trend (Sen slope) and its significance (Mann-Kendall).'),
-      fields: own().length
-        ? [{ id: 'imports', type: 'check', label: t('Also use imported and calculated elevation rasters'), value: state.imports, hint: state.imports ? t('Other cell sizes and height references (e.g. EGM96 instead of LN02) shift the heights and the trend.') : '' }]
-        : [],
+      fields: [
+        ...(own().length ? [{ id: 'imports', type: 'check', label: t('Also use imported and calculated elevation rasters'), value: state.imports, hint: state.imports ? t('Other cell sizes and height references (e.g. EGM96 instead of LN02) shift the heights and the trend.') : '' }] : []),
+        advanced({ id: 'group', type: 'segmented', label: t('Special flights'), value: state.group, options: [{ value: 'all', label: t('All') }, { value: 'kry', label: 'GLAMOS' }, { value: 'rm', label: 'Rapid Mapping' }] }, 'all'),
+        advanced({ id: 'from', type: 'text', lazy: true, label: t('From year (empty = all)'), value: state.from, placeholder: '2015' }, ''),
+        advanced({ id: 'to', type: 'text', lazy: true, label: t('To year (empty = all)'), value: state.to, placeholder: '2026' }, ''),
+        advanced({ id: 'alpha', type: 'select', label: t('Significance level (Mann-Kendall)'), value: state.alpha, options: ['0.1', '0.05', '0.01'].map((value) => ({ value, label: `p < ${formatNumber(Number(value))}` })) }, '0.05'),
+      ],
       busy: runner.busy,
       progress: state.progress,
       message: state.message,
@@ -642,7 +706,9 @@ export function createPointSeriesTool(ctx) {
         const d = 1e-5;
         const area = { wgs84: [lon - d, lat - d, lon + d, lat + d], lv95: [east - 1, north - 1, east + 1, north + 1] };
         await ctx.index.ensure?.();
-        const assets = await assetsCovering(ctx.index.entries(), area, ['dsmRaster'], { fetchImpl: ctx.fetchImpl });
+        const [from, to] = [numberOrNull(state.from) ?? -Infinity, numberOrNull(state.to) ?? Infinity];
+        const inYears = (year) => year >= from && year <= to;
+        const assets = (await assetsCovering(ctx.index.entries(), area, ['dsmRaster'], { fetchImpl: ctx.fetchImpl })).filter((asset) => inYears(asset.year) && (state.group === 'all' || (asset.group === 'kry') === (state.group === 'kry')));
         const series = [];
         const undated = [];
         const mine = state.imports ? own({ lon, lat }) : [];
@@ -652,6 +718,7 @@ export function createPointSeriesTool(ctx) {
             const [height] = await sampleHeights(ctx, source, [{ lon, lat }], { signal });
             if (!Number.isFinite(height)) return;
             const start = source.dataDate?.start;
+            if (start && !inYears(Number(start.slice(0, 4)))) return;
             (start ? series : undated).push({ date: start ? start.slice(0, 10) : t('undated'), height, label: source.label });
           }),
         );
@@ -699,7 +766,7 @@ export function createPointSeriesTool(ctx) {
             ? [
                 {
                   label: t('Significance (Mann-Kendall)'),
-                  value: `p = ${formatNumber(test.p, { maximumFractionDigits: 3 })} · ${test.p < 0.05 ? t('significant') : t('not significant')}`,
+                  value: `p = ${formatNumber(test.p, { maximumFractionDigits: 3 })} · ${test.p < Number(state.alpha) ? t('significant') : t('not significant')}`,
                 },
               ]
             : []),
@@ -735,7 +802,7 @@ export function createPointSeriesTool(ctx) {
   return {
     id: 'point-series',
     open() {
-      state ||= { imports: true, progress: null, message: null, rows: null, svg: null, series: null };
+      state ||= { imports: true, group: 'all', from: '', to: '', alpha: '0.05', progress: null, message: null, rows: null, svg: null, series: null };
       bindGlobe();
       present();
     },
@@ -750,8 +817,10 @@ export function createPointSeriesTool(ctx) {
       return Boolean(state);
     },
     field(id, value) {
-      if (!state || id !== 'imports') return;
-      state.imports = Boolean(value);
+      if (!state) return;
+      if (id === 'imports') state.imports = Boolean(value);
+      else if (['group', 'from', 'to', 'alpha'].includes(id)) state[id] = String(value).slice(0, 10);
+      else return;
       present();
     },
     refresh: () => present(),

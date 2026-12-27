@@ -1,6 +1,6 @@
 import proj4 from 'proj4';
 import { lv95ToWgs84, wgs84ToLv95 } from './lv95.js';
-import { SWISS_AREA, customProjection, utmZone } from '../map2d/projections.js';
+import { PROJECTION_PRESETS, SWISS_AREA, customProjection, utmZone } from '../map2d/projections.js';
 
 /**
  * @file Koordinatensysteme für Importe, Werkzeuge und Export: je EPSG-Code
@@ -55,6 +55,7 @@ function fromDef(epsg, def, name) {
     epsg,
     name,
     geographic,
+    def,
     forward: (lon, lat) => converter.forward([lon, lat]),
     inverse: (x, y) => converter.inverse([x, y]),
   });
@@ -73,11 +74,12 @@ export function crsSync(epsg) {
       epsg: 2056,
       name: NAMES[2056],
       geographic: false,
+      def: PROJECTION_PRESETS.find((entry) => entry.id === 'lv95').def.trim(),
       forward: (lon, lat) => wgs84ToLv95(lon, lat).slice(0, 2),
       inverse: (east, north) => lv95ToWgs84(east, north).slice(0, 2),
     });
   else if (code === 4326)
-    crs = Object.freeze({ epsg: 4326, name: NAMES[4326], geographic: true, forward: (lon, lat) => [lon, lat], inverse: (lon, lat) => [lon, lat] });
+    crs = Object.freeze({ epsg: 4326, name: NAMES[4326], geographic: true, def: '+proj=longlat +datum=WGS84 +no_defs', forward: (lon, lat) => [lon, lat], inverse: (lon, lat) => [lon, lat] });
   else {
     const def = builtinDef(code);
     if (def) crs = fromDef(code, def, nameOf(code));

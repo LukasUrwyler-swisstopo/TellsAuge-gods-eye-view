@@ -1,10 +1,13 @@
 import { mercatorTileBounds, mercatorTileLattice } from '../data/lv95.js';
 import { cogBox, gridFromBand } from '../data/cogBands.js';
+import { PLAUSIBLE_HEIGHTS } from '../data/cogReader.js';
 import { metresPerDegree } from '../data/rasterGrid.js';
 import { crsSync, transformBox } from '../data/crsRegistry.js';
-import { createBandTileCache } from '../import/styledRaster.js';
+import { createBandTileCache, needsZoom } from '../import/styledRaster.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
+import { maskGrid } from './rasterSources.js';
 import { terrainDerivative } from './terrain.js';
+import { pointInRing } from './zonal.js';
 
 /**
  * @file Dynamische Raster-Funktion (wie die Raster Functions in ArcGIS):
@@ -23,9 +26,10 @@ const MAX_COG_TILES = 16;
 /**
  * @param {{cog: object, crs: object, band?: number, fetchImpl: Function}} source Eingangsraster (COG)
  * @param {{mode: string, azimuth?: number, altitude?: number, zFactor?: number, multidirectional?: boolean}} params
- * @param {{clip?: number[]}} [options] `clip`: Ausdehnung in WGS 84 (sonst das ganze Raster)
+ * @param {{clip?: number[], ring?: number[][]}} [options] `clip`: Ausdehnung in WGS 84 (sonst das
+ *   ganze Raster), `ring`: Maske in WGS 84 (nur Zellen darin)
  */
-export function createTerrainFunction(source, params, { clip = null } = {}) {
+export function createTerrainFunction(source, params, { clip = null, ring = null } = {}) {
   const { cog, crs, band = 0, fetchImpl } = source;
   const tiles = createBandTileCache(cog, fetchImpl, 512);
   const own = cogBox(cog);
@@ -33,6 +37,10 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
   const full = transformBox(own, crs, wgs);
   const bbox = clip && full ? [Math.max(full[0], clip[0]), Math.max(full[1], clip[1]), Math.min(full[2], clip[2]), Math.min(full[3], clip[3])] : full;
   const clipBox = clip ? transformBox(bbox, wgs, crs) : own;
+  const { valid = null, heights = false } = params;
+  const hidden = (v) => (heights && (v < PLAUSIBLE_HEIGHTS[0] || v > PLAUSIBLE_HEIGHTS[1])) || (valid !== null && ((valid[0] !== null && v < valid[0]) || (valid[1] !== null && v > valid[1])));
+  const maskIn = (system) => ring?.map(([lon, lat]) => system.forward(lon, lat)) ?? null;
+  const ownMask = maskIn(crs);
   /** Zellgrösse in Metern [Ost-West, Nord-Süd] je Zeile; `top`: Oberkante der Zeile 0. */
   const cellSizeOf = (system, top, sx, sy) => (row) => {
     if (!system.geographic) return [sx, sy];
@@ -60,7 +68,8 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
         for (let x = 0; x < level.tileWidth; x += 1) {
           const col = tx * level.tileWidth + x - c0;
           if (col < 0 || col >= width) continue;
-          values[row * width + col] = data[y * level.tileWidth + x];
+          const v = data[y * level.tileWidth + x];
+          if (!hidden(v)) values[row * width + col] = v;
         }
       }
     }
@@ -75,6 +84,7 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
     if (lattice.eastMin > clipBox[2] || lattice.eastMax < clipBox[0] || lattice.northMin > clipBox[3] || lattice.northMax < clipBox[1]) return null;
     let levelIndex = chooseCogLevel(cog.levels, (lattice.eastMax - lattice.eastMin) / TILE);
     let span = null;
+    let count = 0;
     for (; levelIndex < cog.levels.length; levelIndex += 1) {
       const stage = cog.levels[levelIndex];
       const sy = stage.pixelSizeY ?? stage.pixelSize;
@@ -83,11 +93,12 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
       const r0 = Math.floor((cog.originY - Math.min(own[3], lattice.northMax)) / sy) - 1;
       const r1 = Math.floor((cog.originY - Math.max(own[1], lattice.northMin)) / sy) + 1;
       span = { stage, sy, c0, c1, r0, r1 };
-      const count = (Math.floor(c1 / stage.tileWidth) - Math.floor(c0 / stage.tileWidth) + 1) * (Math.floor(r1 / stage.tileHeight) - Math.floor(r0 / stage.tileHeight) + 1);
+      count = (Math.floor(c1 / stage.tileWidth) - Math.floor(c0 / stage.tileWidth) + 1) * (Math.floor(r1 / stage.tileHeight) - Math.floor(r0 / stage.tileHeight) + 1);
       if (count <= MAX_COG_TILES || levelIndex === cog.levels.length - 1) break;
     }
     const { stage, sy, c0, c1, r0, r1 } = span;
     if (c1 < c0 || r1 < r0) return null;
+    if (count > MAX_COG_TILES && needsZoom(cog)) return null;
     const win = await window(levelIndex, c0, r0, c1, r1);
     const derived = terrainDerivative({ values: win.values, width: win.width, height: win.height, cellSize: cellSizeOf(crs, cog.originY - r0 * sy, stage.pixelSize, sy) }, params);
     const { step, nodes, eastAt, northAt } = lattice;
@@ -103,7 +114,7 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
         const i01 = i00 + nodes;
         const e = (eastAt[i00] * (1 - fx) + eastAt[i00 + 1] * fx) * (1 - fy) + (eastAt[i01] * (1 - fx) + eastAt[i01 + 1] * fx) * fy;
         const n = (northAt[i00] * (1 - fx) + northAt[i00 + 1] * fx) * (1 - fy) + (northAt[i01] * (1 - fx) + northAt[i01 + 1] * fx) * fy;
-        if (e < clipBox[0] || e > clipBox[2] || n < clipBox[1] || n > clipBox[3]) continue;
+        if (e < clipBox[0] || e > clipBox[2] || n < clipBox[1] || n > clipBox[3] || (ownMask && !pointInRing(e, n, ownMask))) continue;
         const col = Math.floor((e - cog.originX) / stage.pixelSize) - c0;
         const row = Math.floor((cog.originY - n) / sy) - r0;
         if (col < 0 || row < 0 || col >= win.width || row >= win.height) continue;
@@ -127,15 +138,17 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
     const box = [margin.originX, margin.originY - margin.height * margin.res, margin.originX + margin.width * margin.res, margin.originY];
     let values;
     try {
-      ({ values } = await gridFromBand({ cog, crs, band }, target, box, margin.res, { fetchImpl, signal, grid: margin, maxCells: Infinity }));
+      ({ values } = await gridFromBand({ cog, crs, band }, target, box, margin.res, { fetchImpl, signal, grid: margin, maxCells: Infinity, heights }));
     } catch (error) {
       if (error?.code === 'no-data') return new Float32Array(block.width * block.height).fill(Number.NaN);
       throw error;
     }
+    if (valid) for (let i = 0; i < values.length; i += 1) if (hidden(values[i])) values[i] = Number.NaN;
     const derived = terrainDerivative({ values, width: margin.width, height: margin.height, cellSize: cellSizeOf(target, margin.originY, margin.res, margin.res) }, params);
     const out = new Float32Array(block.width * block.height);
     for (let row = 0; row < block.height; row += 1) out.set(derived.subarray((row + 1) * margin.width + 1, (row + 1) * margin.width + 1 + block.width), row * block.width);
-    return out;
+    const mask = maskIn(target);
+    return mask ? maskGrid({ ...block, values: out }, { maskRing: mask }).values : out;
   }
 
   /** Info-XYZ: der Wert der Funktion an (x, y) im System des Eingangs (volle Auflösung). */
@@ -145,7 +158,7 @@ export function createTerrainFunction(source, params, { clip = null } = {}) {
     const col = Math.floor((x - cog.originX) / stage.pixelSize);
     const row = Math.floor((cog.originY - y) / sy);
     if (col < 0 || row < 0 || col >= stage.width || row >= stage.height) return null;
-    if (x < clipBox[0] || x > clipBox[2] || y < clipBox[1] || y > clipBox[3]) return null;
+    if (x < clipBox[0] || x > clipBox[2] || y < clipBox[1] || y > clipBox[3] || (ownMask && !pointInRing(x, y, ownMask))) return null;
     const win = await window(0, col - 1, row - 1, col + 1, row + 1);
     const derived = terrainDerivative({ values: win.values, width: 3, height: 3, cellSize: cellSizeOf(crs, cog.originY - (row - 1) * sy, stage.pixelSize, sy) }, params);
     return derived[4];

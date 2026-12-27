@@ -683,6 +683,17 @@ export class ShareLinkManager {
     history.replaceState(null, '', url.href);
   }
 
+  /** Die Anzeige (Stil, HUD, Panels) als Link-Text, z.B. für die Projektdatei. */
+  viewHash() {
+    return this._buildHashParams()?.toString() ?? null;
+  }
+
+  /** `viewHash` anwenden, ohne die Kamera, die Layer und die Karte. */
+  applyViewHash(hash, apply) {
+    const state = hash ? this._parseShareHash(String(hash)) : null;
+    return state ? apply({ ...state, mapStack: undefined }) : null;
+  }
+
   /** Build a deterministic snapshot without mutating history. */
   _buildHashParams() {
     if (this._destroyed) return null;

@@ -1,14 +1,15 @@
 import { formatNumber, t } from '../i18n/index.js';
-import { lv95ToWgs84, wgs84ToLv95 } from '../data/lv95.js';
 import { readCopcBox } from '../layers/swissSpecialFlights/pointCloudLayer.js';
-import { CLASS_FILTERS, LAS_CLASSES, cloudSources } from './pointCloudTools.js';
+import { CLASS_FILTERS, LAS_CLASSES, cloudSources, frameText, takeClouds } from './pointCloudTools.js';
+import { advanced, numberOrNull } from './environment.js';
+import { defaultPointFilter, pointFilterFields, pointLimit, pointTest, setPointFilter } from './pointFilter.js';
 import { pngBytes, ticks } from '../export/svgTools.js';
 
 /**
- * @file Ribbon ▸ DSM/DTM-PointCloud Functions ▸ Querprofil: die Punkte einer
+ * @file Ribbon ▸ DSM/DTM-PointCloud Tools ▸ Querprofil: die Punkte einer
  * COPC-Punktwolke in einem Korridor entlang einer Linie, als Schnitt (Distanz
  * entlang der Linie, Höhe), nach Klasse oder Höhe eingefärbt. Gelesen werden
- * nur die Oktree-Knoten, die den Korridor berühren (LV95/LN02). Ergebnis als
+ * nur die Oktree-Knoten, die den Korridor berühren (im System der Datei). Ergebnis als
  * Pop-up (PointSectionDialog.vue), Export als PNG und CSV.
  * @module gisTools/pointCloudSection
  */
@@ -45,7 +46,7 @@ export function corridorTouches(path, half, x0, y0, x1, y1) {
  * Punkte im Korridor sammeln: je Punkt die Distanz entlang der Linie zum
  * nächsten Lotfusspunkt. Punkte vor dem Anfang und nach dem Ende zählen nicht.
  * Über `limit` hinaus bleibt eine gleichmässige Zufallsauswahl (Reservoir).
- * @param {number[][]} path LV95
+ * @param {number[][]} path im System der Punktwolke
  */
 export function createSectionCollector(path, half, classTest = () => true, limit = MAX_KEPT, random = Math.random) {
   const segments = [];
@@ -65,7 +66,7 @@ export function createSectionCollector(path, half, classTest = () => true, limit
     length,
     add(xs, ys, zs, cls, count) {
       for (let i = 0; i < count; i += 1) {
-        if (!classTest(cls[i])) continue;
+        if (!classTest(cls[i], zs[i])) continue;
         let best = null;
         segments.forEach((segment, s) => {
           const px = xs[i] - segment.ax;
@@ -180,9 +181,9 @@ function pointImage(layout, section, colorBy) {
   return canvas.toDataURL('image/png');
 }
 
-/** Die Punkte als CSV (Distanz, Höhe, Klasse, LV95), nach Distanz geordnet. */
-export function sectionCsv(points) {
-  const lines = ['distance_m,height_ln02_m,classification,east_lv95,north_lv95'];
+/** Die Punkte als CSV (Distanz, Höhe, Klasse, Lage), nach Distanz geordnet. */
+export function sectionCsv(points, epsg = 2056) {
+  const lines = [epsg === 2056 ? 'distance_m,height_ln02_m,classification,east_lv95,north_lv95' : `distance_m,height_m,classification,x_epsg${epsg},y_epsg${epsg}`];
   for (const [d, z, c, e, n] of [...points].sort((a, b) => a[0] - b[0])) lines.push(`${d.toFixed(2)},${z.toFixed(2)},${c},${e.toFixed(2)},${n.toFixed(2)}`);
   return `${lines.join('\n')}\n`;
 }
@@ -192,9 +193,9 @@ export function createPointCloudSectionTool(ctx) {
   let state = null;
   let controller = null;
 
-  /** Linien der Vektor-Layer (Zeichnungen, Feature-Layer, Dateien) in LV95. */
-  const lines = () =>
-    (ctx.annotations?.lines?.() || []).map(({ id, name, coordinates }) => ({ id, name, path: coordinates.map(([lon, lat]) => wgs84ToLv95(lon, lat).slice(0, 2)) }));
+  /** Linien der Vektor-Layer (Zeichnungen, Feature-Layer, Dateien), Lage im System der Punktwolke. */
+  const lines = (project = (lon, lat) => [lon, lat]) =>
+    (ctx.annotations?.lines?.() || []).map(({ id, name, coordinates }) => ({ id, name, path: coordinates.map(([lon, lat]) => project(lon, lat)) }));
 
   function report() {
     const { section } = state;
@@ -236,6 +237,8 @@ export function createPointCloudSectionTool(ctx) {
         },
         { id: 'width', type: 'select', label: t('Corridor width'), value: String(state.width), options: WIDTHS.map((width) => ({ value: String(width), label: `${formatNumber(width)} m` })) },
         { id: 'classes', type: 'select', label: t('Classes'), value: state.classes, options: Object.entries(CLASS_FILTERS).map(([value, entry]) => ({ value, label: t(entry.label) })) },
+        advanced({ id: 'ownWidth', type: 'text', lazy: true, label: t('Own corridor width (m; empty = as chosen above)'), value: state.ownWidth, placeholder: '3' }, ''),
+        ...pointFilterFields(state.points, MAX_READ),
       ],
       busy: Boolean(controller),
       progress: state.progress,
@@ -264,23 +267,25 @@ export function createPointCloudSectionTool(ctx) {
 
   async function compute() {
     const cloud = state.clouds.find((entry) => entry.id === state.cloudId);
-    const line = lines().find((entry) => entry.id === state.lineId);
+    const line = cloud && lines(cloud.frame.crs.forward).find((entry) => entry.id === state.lineId);
     if (!cloud || !line) return;
     controller?.abort();
     controller = new AbortController();
     const own = controller;
-    const half = state.width / 2;
+    const ownWidth = numberOrNull(state.ownWidth);
+    const width = ownWidth > 0 ? ownWidth : state.width;
+    const half = width / 2;
     state.section = null;
     state.progress = 0;
     state.message = { kind: 'info', text: t('Reading the point cloud …') };
     present();
     try {
-      const collector = createSectionCollector(line.path, half, (CLASS_FILTERS[state.classes] ?? CLASS_FILTERS.all).test);
+      const collector = createSectionCollector(line.path, half, pointTest((CLASS_FILTERS[state.classes] ?? CLASS_FILTERS.all).test, state.points));
       const es = line.path.map((p) => p[0]);
       const ns = line.path.map((p) => p[1]);
       const bbox = [Math.min(...es) - half, Math.min(...ns) - half, Math.max(...es) + half, Math.max(...ns) + half];
       const read = await readCopcBox(cloud.href, bbox, {
-        maxPoints: MAX_READ,
+        maxPoints: pointLimit(state.points, MAX_READ),
         thin: true,
         touches: (x0, y0, x1, y1) => corridorTouches(line.path, half, x0, y0, x1, y1),
         signal: own.signal,
@@ -310,16 +315,17 @@ export function createPointCloudSectionTool(ctx) {
         return next;
       }, 0);
       state.section = {
+        epsg: cloud.frame.epsg,
         points, length, min, max, classes, bends,
-        box: [lv95ToWgs84(bbox[0], bbox[1]), lv95ToWgs84(bbox[2], bbox[3])].flatMap((p) => p.slice(0, 2)),
+        box: [cloud.frame.crs.inverse(bbox[0], bbox[1]), cloud.frame.crs.inverse(bbox[2], bbox[3])].flat(),
         title: `${t('Cross-section')} · ${line.name}`,
-        meta: `${cloud.label} · ${t('Corridor width')} ${formatNumber(state.width)} m · LV95 (EPSG:2056) · LN02`,
+        meta: `${cloud.label} · ${t('Corridor width')} ${formatNumber(width)} m · ${frameText(cloud.frame)}`,
         rows: [
           { label: t('Length'), value: metres(length, 1) },
           { label: t('Points'), value: found > points.length ? `${formatNumber(found)} (${t('{count} shown', { count: formatNumber(points.length) })})` : formatNumber(found) },
           { label: 'Min / Max', value: `${metres(min)} / ${metres(max)}` },
           ...(read.thinned ? [{ label: t('Thinned'), value: `${t('Mean point spacing')} ≈ ${metres(read.spacing)}` }] : []),
-          { label: t('Reference system'), value: 'LV95 (EPSG:2056) · LN02' },
+          { label: t('Reference system'), value: frameText(cloud.frame) },
         ],
       };
       draw();
@@ -341,9 +347,8 @@ export function createPointCloudSectionTool(ctx) {
     present();
     const clouds = await cloudSources(ctx);
     if (!state) return;
-    state.clouds = clouds;
+    takeClouds(state, clouds);
     state.loading = false;
-    if (!clouds.some((cloud) => cloud.id === state.cloudId)) state.cloudId = clouds[0]?.id ?? null;
     present();
   }
 
@@ -363,7 +368,7 @@ export function createPointCloudSectionTool(ctx) {
       title: section.title,
       baseName: name,
       bbox: section.box,
-      files: async () => [kind === 'csv' ? { name: `${name}.csv`, bytes: new TextEncoder().encode(sectionCsv(section.points)), type: 'text/csv' } : { name: `${name}.png`, bytes: await pngBytes(section.svg, section.layout), type: 'image/png' }],
+      files: async () => [kind === 'csv' ? { name: `${name}.csv`, bytes: new TextEncoder().encode(sectionCsv(section.points, section.epsg)), type: 'text/csv' } : { name: `${name}.png`, bytes: await pngBytes(section.svg, section.layout), type: 'image/png' }],
     });
   }
 
@@ -371,7 +376,7 @@ export function createPointCloudSectionTool(ctx) {
     id: ID,
     refresh: () => (state ? refresh() : undefined),
     open() {
-      state ||= { clouds: [], cloudId: null, lineId: null, known: null, width: 2, classes: 'no-noise', colorBy: 'class', exaggeration: 'auto', progress: null, message: null, section: null, reportOpen: false, loading: false };
+      state ||= { clouds: [], cloudId: null, lineId: null, known: null, width: 2, ownWidth: '', points: defaultPointFilter(), pickedCloud: null, classes: 'no-noise', colorBy: 'class', exaggeration: 'auto', progress: null, message: null, section: null, reportOpen: false, loading: false };
       present();
       void refresh();
     },
@@ -385,7 +390,11 @@ export function createPointCloudSectionTool(ctx) {
     },
     field(id, value) {
       if (!state) return;
-      if (id === 'cloud') state.cloudId = value;
+      if (setPointFilter(state.points, id, value)) state.message = null;
+      else if (id === 'cloud') {
+        state.cloudId = value;
+        state.pickedCloud = value;
+      } else if (id === 'ownWidth') state.ownWidth = String(value).slice(0, 20);
       else if (id === 'line') state.lineId = value;
       else if (id === 'width' && WIDTHS.includes(Number(value))) state.width = Number(value);
       else if (id === 'classes') state.classes = value;

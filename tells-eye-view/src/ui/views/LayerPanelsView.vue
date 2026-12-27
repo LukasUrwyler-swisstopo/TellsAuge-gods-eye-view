@@ -14,6 +14,11 @@ import StreetLevelPanel from './panels/StreetLevelPanel.vue';
 import ToolCatalog from './panels/ToolCatalog.vue';
 import SettingsPanel from './panels/SettingsPanel.vue';
 import UiSelect from '../kit/UiSelect.js';
+import ContentsHeader from '../layerPanel/ContentsHeader.vue';
+import ContentsLists from '../layerPanel/ContentsLists.vue';
+import LayerMenu from '../layerPanel/LayerMenu.vue';
+import LayerProperties from '../layerPanel/LayerProperties.vue';
+import { contents } from '../layerPanel/contentsState.js';
 
 // Scene sharing (src/scenes/sharing.js) offers its authoring bar and presents
 // its dialog through this store; without this view, neither is drawn.
@@ -42,7 +47,13 @@ async function importChosen(event) {
   <div id="left-panel-stack" class="ui-scroll">
   <!-- Data Layer Toggle Panel -->
   <RailPanel id="data-panel" start-collapsed class="active" :title="t('DATA LAYERS')">
-    <div id="data-toggles" class="data-toggle-list ui-scroll"></div>
+    <!-- Contents Pane wie in ArcGIS Pro: Suche und Register; die Liste nach
+         Darstellungsreihenfolge zeichnet ui/layerPanel.js in #data-toggles. -->
+    <ContentsHeader />
+    <div id="data-toggles" v-show="contents.tab === 'drawing'" class="data-toggle-list ui-scroll"></div>
+    <ContentsLists />
+    <LayerMenu />
+    <LayerProperties />
   </RailPanel>
 
   <!-- Werkzeuge: alle Werkzeuge des Ribbons nach Gruppe (ToolCatalog.vue); kommt

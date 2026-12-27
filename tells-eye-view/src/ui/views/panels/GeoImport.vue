@@ -59,7 +59,7 @@ function leave() {
 <template>
   <div class="pp-toggle-group" id="geo-import-group">
     <button ref="importButton" class="pp-toggle-btn" id="geo-import-button" type="button" @click="openPicker" :title="t('Show your own GeoJSON, KML, KMZ or GPX files on the globe (or drop them onto it). File bytes stay on this device; overlays can appear in map screenshots shared with voice.')">
-      <span class="pp-icon material-symbols-outlined" aria-hidden="true">upload_file</span>
+      <span class="pp-icon material-symbols-outlined" aria-hidden="true">note_add</span>
       <span class="pp-label">{{ t('Import') }}</span>
     </button>
     <input ref="picker" type="file" id="geo-import-input" accept=".geojson,.json,.kml,.kmz,.gpx,.tif,.tiff,.laz" multiple hidden @change="pick" :aria-label="t('Choose GeoJSON, KML, KMZ, GPX, COG or COPC files')">

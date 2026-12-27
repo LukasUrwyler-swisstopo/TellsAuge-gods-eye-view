@@ -50,6 +50,13 @@ export function openLayerGroup(key) {
   persist();
 }
 
+/** Genau diese Gruppen öffnen (Projektdatei). */
+export function setOpenGroups(keys) {
+  openGroups.clear();
+  for (const key of keys) openGroups.add(String(key));
+  persist();
+}
+
 /** Alle Gruppen zuklappen, auch den Abschnitt "Basemap". */
 export function collapseLayerGroups() {
   openGroups.clear();

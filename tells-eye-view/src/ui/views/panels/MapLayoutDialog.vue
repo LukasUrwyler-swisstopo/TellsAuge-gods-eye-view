@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia';
 import { computed } from 'vue';
 import { t } from '../../../i18n/index.js';
+import CheckChoice from '../../kit/CheckChoice.vue';
 import { useDisplayStore } from '../../stores/display.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import { activateTool } from '../../toolExclusivity.js';
@@ -39,17 +40,11 @@ const start = () => activateTool('map-layout', () => act('openMapLayout'), { dis
         </label>
         <fieldset>
           <legend>{{ t('Paper') }}</legend>
-          <div class="draw-export-formats">
-            <label><input type="radio" name="map-layout-paper" value="A4" :checked="view.paper === 'A4'" :disabled="view.stage === 'busy'" @change="act('setMapLayout', { paper: 'A4' })" /> A4</label>
-            <label><input type="radio" name="map-layout-paper" value="A3" :checked="view.paper === 'A3'" :disabled="view.stage === 'busy'" @change="act('setMapLayout', { paper: 'A3' })" /> A3</label>
-          </div>
+          <CheckChoice :label="t('Paper')" :options="[{ value: 'A4', label: 'A4' }, { value: 'A3', label: 'A3' }]" :model-value="view.paper" :disabled="view.stage === 'busy'" @update:model-value="act('setMapLayout', { paper: $event })" />
         </fieldset>
         <fieldset>
           <legend>{{ t('Orientation') }}</legend>
-          <div class="draw-export-formats">
-            <label><input type="radio" name="map-layout-orientation" value="landscape" :checked="view.orientation === 'landscape'" :disabled="view.stage === 'busy'" @change="act('setMapLayout', { orientation: 'landscape' })" /> {{ t('landscape') }}</label>
-            <label><input type="radio" name="map-layout-orientation" value="portrait" :checked="view.orientation === 'portrait'" :disabled="view.stage === 'busy'" @change="act('setMapLayout', { orientation: 'portrait' })" /> {{ t('portrait') }}</label>
-          </div>
+          <CheckChoice :label="t('Orientation')" :options="[{ value: 'landscape', label: t('landscape') }, { value: 'portrait', label: t('portrait') }]" :model-value="view.orientation" :disabled="view.stage === 'busy'" @update:model-value="act('setMapLayout', { orientation: $event })" />
         </fieldset>
         <label class="draw-export-field">
           <span>{{ t('Scale') }}</span>

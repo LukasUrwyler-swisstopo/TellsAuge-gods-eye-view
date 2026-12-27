@@ -749,6 +749,7 @@ export class LayerPanel {
           ...sub,
           exportable: typeof sub.onExport === 'function',
           zoomable: typeof sub.onZoom === 'function',
+          renamable: typeof sub.onRename === 'function',
           zoomLabel: sub.zoomLabel || t('Zoom to {name}', { name: sub.name }),
         }))
       : null;
@@ -849,6 +850,7 @@ export class LayerPanel {
       else if (action === 'remove') sub.onRemove?.();
       else if (action === 'export') sub.onExport?.();
       else if (action === 'zoom') sub.onZoom?.();
+      else if (action === 'rename') sub.onRename?.(value);
       else if (action === 'slider') sub.onTransparency?.(value);
     } catch (error) {
       console.warn(`[Data] ${id} sublayer ${action} error:`, error);

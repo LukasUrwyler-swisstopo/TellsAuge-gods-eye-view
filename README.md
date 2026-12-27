@@ -121,12 +121,17 @@ Achse erscheint, sobald ein Layer mit Zeitstand eingeschaltet ist:
 (DTM-Hillshade), swissSURFACE3D-Relief (DSM-Hillshade) und das Niederschlagsradar von
 MeteoSchweiz.
 
+**Landeskarte als Hintergrund:** Die farbige Landeskarte steht auch unter *Hintergrund Modelle*.
+Sie gilt nur für die Schweiz: Ausserhalb zeigt die App Google 3D und kehrt über der Schweiz
+zur Landeskarte zurück.
+
 **Basemap-Automatik:** Sobald ein Teil der Alpen im Bild ist (Alpennordrand ab Voralpen),
 wechselt die Basemap auf **swisstopo 3D**; ohne Alpen geht es zurück auf Google 3D. Das
 Einschalten eines Layers der Gruppe *Schweiz › swisstopo* schaltet die Basemap nicht um: In
 Bern bleibt so das Google-3D-Modell (z. B. das Bundeshaus) stehen, die Raster liegen auch
-auf Google 3D. Swipe braucht den Globus und wählt swisstopo 3D, solange es aktiv ist.
-Punktwolken schalten **Dark Canvas** ein. Eine Wahl von Hand setzt nur eine Wahl von Hand
+auf Google 3D. Swipe wählt auf dem Globus swisstopo 3D, solange es aktiv ist.
+Punktwolken schalten **Dark Canvas** ein: Die gewählte Basemap wird grau und dunkel, auf dem
+Globus wie in der 2D-Karte; die Layer behalten ihre Farbe. Eine Wahl von Hand setzt nur eine Wahl von Hand
 wieder zurück.
 
 ---
@@ -138,29 +143,61 @@ Werkzeug schliesst das vorherige.
 
 | Ribbon-Gruppe | Werkzeug | Was es macht |
 |---|---|---|
+| Projekt | **Projekt speichern unter** | Layer, Einstellungen, Kamera, Zeichnungen und temporäre Ergebnisse in eine Datei (`.tellsauge`) speichern, ohne API-Keys |
+| | **Projekt öffnen** | Eine solche Datei öffnen und den gespeicherten Stand wieder darstellen |
+| | **Link kopieren** | Link auf die aktuelle Ansicht |
+| | **Projekt schliessen** | Tell’s Auge beenden; fragt vorher, ob das Projekt gespeichert werden soll |
+| Ansicht | **Bookmarks** | Die aktuelle Ansicht als Bookmark speichern, auf eigene Bookmarks zoomen (Dropdown) |
+| | **Ort / Koordinaten** | Einen Ort nach Namen suchen, zu vorgegebenen Orten springen (ganze Schweiz, Regionen, Städte, Gletscher) oder Koordinaten in WGS 84, LV95 oder LV03 eingeben und hinfliegen |
+| Projektion/Modell, Viewer | | Globus oder 2D-Karte (LV95 und andere), weitere Map-Viewer, Basemap |
 | Daten | **Importieren** | Eigene Dateien (GeoJSON, KML, KMZ, GPX, COG, COPC; auch per Drag & Drop) und Online-Daten laden |
-| | **Exportieren** | Die Assets aller Befliegungen im Ausschnitt herunterladen oder ein GDAL/PDAL-Skript nur für den Ausschnitt erzeugen |
-| Suche | **STAC-GLAMOS/RM** | Register «STAC - Item/Asset»: die Collection der Spezialbefliegungen kontrollieren: filtern, prüfen, herunterladen, hinzoomen |
-| | **STAC-Suche** | STAC-Kataloge weltweit im Ausschnitt durchsuchen und Assets als Layer laden |
-| | **Koordinaten** | Koordinaten in WGS 84, LV95 oder LV03 eingeben und hinfliegen |
-| Selection, Create und Edit Features | | Features auswählen, eigene Layer anlegen, zeichnen und bearbeiten |
-| Attributtabelle | | Attribute ansehen, Felder bearbeiten und berechnen, Statistik als Grafik |
+| | **Exportieren** | Die Layer des Contents Pane exportieren: Koordinatensystem, Höhensystem (LN02, ellipsoidisch), Ausdehnung, Format, nur selektierte Features; STAC-Dateien auch unverändert oder als GDAL/PDAL-Skript für den Ausschnitt |
+| | **STAC-GLAMOS/RM** | Register «STAC - Item/Asset»: die Collection der Spezialbefliegungen kontrollieren: filtern, prüfen, herunterladen, hinzoomen |
+| | **STAC-Suche** | STAC-Kataloge weltweit durchsuchen: im Ausschnitt oder in einem gezeichneten Perimeter, nach Thema und Datenformat (COG, COPC …). Die Collections stehen nach Thema, die nächsten zuerst. Assets lassen sich als Layer laden, auch in anderen EPSG, mit Rückfrage zum Projektionswechsel. Fehlt der EPSG-Code in der Datei, wird er erkannt oder erfragt |
 | Analyse | **Data-Info** | Einen Datensatz anklicken: Quelle, Stand, Befliegung, Links zum STAC-Item |
 | | **Info-XYZ** | Einen Punkt anklicken: Koordinaten (LV95, WGS 84) und Höhe (LN02) |
 | | **Messen** | Strecke oder Fläche, jeder Wert mit seinem Bezugssystem (siehe [Methoden](#bezugssysteme-und-methoden)) |
-| | **Swipe** | Zwei Bilder links und rechts einer verschiebbaren Linie vergleichen |
-| Raster-DSM/DTM Functions | **Hillshade** | Reliefschattierung mit wählbarem Sonnenstand, auch multidirektional |
+| | **Swipe** | Links und rechts einer verschiebbaren Linie vergleichen, auf dem Globus und in 2D: je Seite alle eingeschalteten Layer frei kombinierbar, dazu eine einzelne Aufnahme |
+| Selection, Create/Edit Features | | Features auswählen, eigene Layer anlegen, zeichnen und bearbeiten |
+| Attributtabelle | | Attribute ansehen, Felder bearbeiten und berechnen, Statistik als Grafik |
+| DSM/DTM-Raster Tools | **Hillshade** | Reliefschattierung mit wählbarem Sonnenstand, auch multidirektional |
 | | **Neigung & Exposition** | Neigung in Grad oder Prozent, Exposition in Grad |
 | | **DSM-Differenz** | DSM-1 minus DSM-2 zweier Befliegungen (DoD) als temporärer Layer |
 | | **Höhenprofil** | Gelände und die DSM aller Jahre entlang einer Linie, mit Kennzahlen, PDF und CSV |
-| | **Höhenlinien** | Aus einem Höhenraster im Ausschnitt oder in einem gezeichneten Polygon |
+| | **Höhenlinien** | Aus einem Höhenraster im Ausschnitt oder in einem Polygon |
 | | **Punkt-Höhen-Zeitreihe** | Höhe eines Punkts in allen Befliegungen, mit Trend (Sen) und Signifikanz |
 | | **Zonenstatistik** | Höhen, Fläche und Volumen in einem Polygon, auch gegen ein Referenz-DSM |
-| DSM/DTM-PointCloud Functions | **Punktwolke rastern** | DSM, tiefster oder mittlerer Punkt oder Punktdichte je Zelle |
+| DSM/DTM-PointCloud Tools | **Punktwolke rastern** | DSM, tiefster oder mittlerer Punkt oder Punktdichte je Zelle |
 | | **Statistik, Querprofil** | Dichte, Höhen und Klassen in einem Polygon; Schnitt entlang einer Linie |
 | | **Virtuelle Punktwolke** | Alle Punktwolken im Ausschnitt als VPC für QGIS und PDAL |
-| Erstellen, Teilen | **Karte erstellen** | Druckbare Karte (A4/A3) mit LV95-Koordinatennetz, als PDF |
-| | **Link kopieren** | Link auf die aktuelle Ansicht |
+| Karte generieren | **Karte erstellen** | Druckbare Karte (A4/A3) mit LV95-Koordinatennetz, als PDF |
+
+Im Pane «Werkzeuge» stehen je Werkzeug die häufigsten Einstellungen. Das Symbol links neben
+dem Namen öffnet das Werkzeug als Fenster mit **allen** Einstellungen: Register «Parameter» und,
+bei den Rasterwerkzeugen, «Umgebungen» (Ausdehnung, Zellgrösse, Fangraster, Maske,
+Rechensystem u. a., je nach Werkzeug). Auswahllisten führen nur, was im Kartenfenster liegt:
+das Gebiet in der Bildmitte zuerst, darin das Neuste. Ein Doppelklick auf ein Werkzeug im Ribbon
+öffnet das Fenster direkt.
+
+**Contents Pane.** Aufgebaut wie in ArcGIS Pro: oben die Layer-Suche, darunter die Register
+Darstellungsreihenfolge, Datenquelle, Auswahl, Editieren, Fangen und Beschriften. Ein
+Rechtsklick auf einen Layer öffnet sein Menü: kopieren, entfernen, umbenennen,
+Attributtabelle, Diagramm, auf Layer zoomen, Selection, Editing, Beschriftung,
+Definitionsabfrage, Symbolisierung, «Export Data» (öffnet *Daten › Exportieren* mit diesem Layer, bei einer Selektion nur die selektierten Features) und Layer-Eigenschaften. Fest eingebaute Layer lassen
+sich nur ausschalten, nicht entfernen. Die **Layer-Eigenschaften** sind in Register geordnet:
+Allgemein, Quelle, Ausdehnung (WGS 84 und LV95), Koordinatensystem (Lage und Höhe mit EPSG) und
+je nach Layer weitere wie Felder und Metadaten.
+
+**Panes.** Die Breite lässt sich am Rand ziehen; geschlossene Register am rechten Rand lassen
+sich verschieben.
+
+Die Farbstufen eines DSM-DIFF (Anzahl, Grenzen, Farben) lassen sich im Pane «Symbology»
+einstellen. Die Karte der Zonenstatistik wählt ihre Stufen selbst nach der Verteilung der Werte.
+
+**Zuschneiden (Clipping):** Jedes Werkzeug, das Raster oder Punktwolken flächig auswertet,
+bietet im Dropdown die Polygone aus dem Contents Pane und **Clip-Perimeter zeichnen …** an.
+Gerechnet und ausgegeben werden nur Daten innerhalb des Polygons. Gezeichnete Clip-Perimeter
+gelten für die laufende Sitzung und in allen Werkzeugen.
 
 Die Statusleiste zeigt die Koordinaten des Mauszeigers: mit der Basemap swisstopo 3D über
 der Schweiz in LV95 mit LN02-Höhe, sonst in WGS 84.
@@ -306,8 +343,8 @@ darum nicht im Repo. Nach dem Umbenennen oder Verschieben des Ordners nochmals a
 ### Starten und beenden
 
 1. Doppelklick auf **`Tell's Auge`** (oder auf `bat\TellsAuge.bat`).
-2. Der Browser öffnet sich auf **http://127.0.0.1:4173**.
-3. Beenden: **Ctrl+C** im Konsolenfenster (die Rückfrage «Batchvorgang abbrechen (J/N)?» mit
+2. Ein neues Browserfenster öffnet sich auf **http://127.0.0.1:4173**, im Vollbild (F11; ohne: `python main/main.py --window`).
+3. Beenden: im Ribbon **Projekt › Projekt schliessen**, oder **Ctrl+C** im Konsolenfenster (die Rückfrage «Batchvorgang abbrechen (J/N)?» mit
    **J** beantworten) oder das Fenster schliessen.
 
 Der erste Start dauert 1–2 Minuten (Download von Node.js und den Paketen), danach startet die
@@ -318,8 +355,12 @@ App in wenigen Sekunden.
 ## Erste Schritte
 
 Die App startet einmal je Browser-Sitzung in der Ansicht **Tell’s Auge**: Layout ArcGIS Pro,
-links das Contents Pane mit zugeklappten Gruppen, alle Layer aus, die Kamera fliegt zum
-Bundeshaus in Bern. Ein Neuladen behält die eigene Layer-Wahl, ein geteilter Link seinen
+links das Contents Pane mit zugeklappten Gruppen, alle Layer aus, Blick schräg auf den
+Aletschgletscher. Danach kreist die Kamera um den Gletscher und geht dabei in die 2D-Karte über
+(LV95, SWISSIMAGE, Gitternord oben);
+wer vorher klickt oder scrollt, bleibt auf dem Globus. Das Intro lässt sich unter
+*Einstellungen › Allgemein* abschalten; dort lässt sich auch die Oberfläche von dunkel auf hell
+umstellen. Ein Neuladen behält die eigene Layer-Wahl, ein geteilter Link seinen
 Zustand (`?welcome=0` startet ohne, `?welcome=1` wendet die Ansicht erneut an).
 
 1. **Daten zeigen:** Im Contents Pane *Schweiz › swisstopo › Spezialbefliegungen - GLAMOS*
@@ -327,7 +368,7 @@ Zustand (`?welcome=0` startet ohne, `?welcome=1` wendet die Ansicht erneut an).
    swisstopo 3D.
 2. **Jahr wählen:** Auf der Zeitachse unten eine gelbe Markierung anklicken; der Layer zeigt jeweils
    alle Befliegungen des Jahres.
-3. **Hinfliegen:** Mit **Koordinaten** eine LV95-Koordinate eingeben, z. B. einen Gletscher,
+3. **Hinfliegen:** Mit **Ort / Koordinaten** eine LV95-Koordinate eingeben, z. B. einen Gletscher,
    oder über **STAC - Item/Asset › Zoom to Asset**.
 4. **Analysieren:** **Höhenprofil** über die Gletscherzunge ziehen und die DSM mehrerer Jahre
    vergleichen, oder mit **DSM-Differenz** den Höhenverlust flächig rechnen.

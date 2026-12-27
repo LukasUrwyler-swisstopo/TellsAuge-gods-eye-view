@@ -485,7 +485,7 @@ body.recording-mode .gev-panel-rail {
   gap: 3px;
 }
 #space-mission-panel-host .space-mission-roster-header strong {
-  color: #8fcfff;
+  color: var(--agp-ice, #8fcfff);
   font-size: 9px;
   letter-spacing: 0.16em;
 }
@@ -641,7 +641,7 @@ body.recording-mode .gev-panel-rail {
 }
 #space-mission-panel .space-mission-view-header button:hover {
   border-color: #22e6e6;
-  color: #fff;
+  color: var(--agp-strong, #fff);
 }
 #space-mission-panel .space-mission-detail {
   display: grid;
@@ -799,7 +799,7 @@ body.recording-mode .gev-panel-rail {
 #space-mission-panel .mission-focus-button:hover,
 #space-mission-panel .mission-focus-button:focus-visible {
   border-color: #ffb45f;
-  color: #fff;
+  color: var(--agp-strong, #fff);
   outline: none;
   box-shadow: 0 0 14px rgba(255, 159, 67, 0.14);
 }
@@ -1023,7 +1023,7 @@ body.recording-mode .gev-panel-rail {
   top: 18px;
   left: 70px;
   min-width: 188px;
-  color: #fff;
+  color: var(--agp-strong, #fff);
   font:
     9px/1.38 'JetBrains Mono',
     monospace;
@@ -1257,7 +1257,7 @@ body.recording-mode .gev-panel-rail {
   padding: 4px 7px;
   border: 1px solid rgba(98, 181, 255, 0.3);
   border-radius: 5px;
-  color: #8fcfff;
+  color: var(--agp-ice, #8fcfff);
   background: rgba(42, 113, 171, 0.12);
   font: 7px/1.1 var(--font-mono);
   letter-spacing: 0.1em;
@@ -1266,7 +1266,7 @@ body.recording-mode .gev-panel-rail {
 .panel-layer-toggle:hover,
 .panel-layer-toggle:focus-visible {
   border-color: #79c2ff;
-  color: #fff;
+  color: var(--agp-strong, #fff);
   outline: none;
 }
 .panel-layer-toggle.active {

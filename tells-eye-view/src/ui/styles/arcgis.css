@@ -18,6 +18,22 @@
   --agp-text-dim: #a8a8a8;
   --agp-blue: #2f96e0;
   --agp-blue-fill: #1d4f7b;
+  --agp-on-fill: #fff; /* Schrift auf der blauen Füllung */
+  --agp-strong: #fff; /* hervorgehobene Schrift */
+  --agp-text-2: #bdbdbd;
+  --agp-text-faint: #8f8f8f;
+  --agp-raised: #353535; /* Knöpfe, Köpfe von Abschnitten */
+  --agp-edge: #5a5a5a; /* Rand beim Überfahren */
+  --agp-ice: #9ed6fa; /* Gruppen und Überschriften */
+  --agp-link: #6cc4ff;
+  --agp-warn: #ffc46b;
+  --agp-error: #ff8f8f;
+  --agp-ok: #7fd18b;
+  --agp-warn-fill: #4a3a12;
+  --agp-selected: #0d4a57; /* gewählte Zeilen der Attributtabelle */
+  /* Pfeile zum Auf- und Zuklappen: nur Umriss (hohl), als Maske eingefärbt. */
+  --agp-caret-open: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M8.5 1.5v7h-7z' fill='none' stroke='%23000' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --agp-caret-closed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M3 1.5 7.5 5 3 8.5z' fill='none' stroke='%23000' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E");
   --agp-font: 'Segoe UI', 'Inter', system-ui, sans-serif;
   /* Keine Titelleiste mehr (Name, "Aktiver Stil"): Ribbon und Karte rücken hoch. */
   --agp-title-h: 0px;
@@ -33,13 +49,13 @@
   --bg-dark: var(--agp-bg);
   --glass-bg: var(--agp-pane);
   --glass-border: var(--agp-line);
-  --glass-border-hover: #6e6e6e;
+  --glass-border-hover: var(--agp-edge, #6e6e6e);
   --accent: var(--agp-blue);
   --accent-dim: rgba(47, 150, 224, 0.22);
   --accent-glow: rgba(47, 150, 224, 0.28);
   --text-primary: var(--agp-text);
-  --text-secondary: #bdbdbd;
-  --text-dim: #8f8f8f;
+  --text-secondary: var(--agp-text-2, #bdbdbd);
+  --text-dim: var(--agp-text-faint, #8f8f8f);
   --menu-bg: var(--agp-pane);
   --font-mono: var(--agp-font);
   --font-sans: var(--agp-font);
@@ -53,12 +69,61 @@
   --dock-label-letter-spacing: 0;
 }
 
+/* Heller Modus (Einstellungen ▸ Allgemein ▸ Darstellung, settings/appSettings.js
+   `appearance`): nur diese Farben wechseln. Die Karte, ihre Beschriftungen und
+   die Ladeanzeige bleiben, wie sie sind. */
+:root[data-ui-theme='arcgis'][data-ui-mode='light'] {
+  color-scheme: light;
+  --agp-bg: #e6e8ea;
+  --agp-pane: #f7f8f9;
+  --agp-field: #ffffff;
+  --agp-hover: #dfeaf4;
+  --agp-line: #c3c8cd;
+  --agp-text: #1f2328;
+  --agp-text-dim: #565d64;
+  --agp-blue: #0a6ebd;
+  --agp-blue-fill: #c9e2f7;
+  --agp-on-fill: #0b3a60;
+  --agp-strong: #0d1114;
+  --agp-text-2: #444b52;
+  --agp-text-faint: #666d74;
+  --agp-raised: #eceff1;
+  --agp-edge: #8d959c;
+  --agp-ice: #0b5a94;
+  --agp-link: #0a62a8;
+  --agp-warn: #8a5300;
+  --agp-error: #b3261e;
+  --agp-ok: #1d6b2c;
+  --agp-warn-fill: #fdeccb;
+  --agp-card: #ffffff;
+  --agp-year: #8f4a00;
+  --agp-selected: #b9ecf5;
+  --accent-dim: rgba(10, 110, 189, 0.16);
+  --accent-glow: rgba(10, 110, 189, 0.2);
+  --scroll-thumb: #a5acb3;
+}
+
+/* Was auf der Karte oder auf einer dunklen Fläche steht, behält die hellen Schriften. */
+:root[data-ui-theme='arcgis'][data-ui-mode='light']
+  :is(.ol-scale-line, .ol-attribution, .stac-monitor-log, .stac-monitor-overlay, .attribute-chart-tip, .attribute-chart-view, .zonal-report-chart, .app-closed) {
+  --agp-text: #e2e2e2;
+  --agp-text-2: #bdbdbd;
+  --agp-text-dim: #a8a8a8;
+  --agp-text-faint: #8f8f8f;
+  --agp-strong: #fff;
+  --agp-link: #6cc4ff;
+  --text-primary: #e2e2e2;
+  --text-secondary: #bdbdbd;
+  --text-dim: #8f8f8f;
+}
+
 /* Offene Pane = aktiver Reiter in der jeweiligen Rail. */
 :root[data-ui-theme='arcgis']:has(#left-panel-stack .ui-rail__item--on) {
-  --agp-left-w: 324px;
+  /* Eigene Breite: ui/paneArrangement.js. */
+  --agp-left-w: min(var(--agp-left-open, 324px), 45vw);
 }
 :root[data-ui-theme='arcgis']:has(#right-context-rail .ui-rail__item--on) {
-  --agp-right-w: 344px;
+  --agp-right-w: min(var(--agp-right-open, 344px), 45vw);
 }
 
 @media (min-width: 721px) {
@@ -236,10 +301,15 @@
       }
     }
 
+    :where(#command-dock > *) {
+      pointer-events: auto;
+    }
+
     /* ── Ribbon-Gruppe "Projektion/Modell" (früher "Navigieren"): Globus-Aktionen ── */
     #top-center-actions {
       top: calc(var(--agp-title-h) + 8px);
-      left: 18px;
+      /* Rechts neben "Projekt" (Breite: ribbonFit.js); #command-dock lässt den Platz frei. */
+      left: calc(16px + var(--agp-before-projection-w, 130px));
       transform: none;
       gap: 2px;
       height: calc(var(--agp-ribbon-h) - 22px);
@@ -274,17 +344,17 @@
       }
       button:hover {
         background: var(--agp-hover);
-        border-color: #5a5a5a;
+        border-color: var(--agp-edge, #5a5a5a);
       }
       button:is(.active, [aria-pressed='true']) {
         background: var(--agp-blue-fill);
         border-color: var(--agp-blue);
-        color: #fff;
+        color: var(--agp-on-fill, #fff);
       }
       button .material-symbols-outlined {
         font-size: 22px;
       }
-      /* Der Link hat eine eigene Gruppe "Teilen" (ShareRibbon.vue);
+      /* Der Link steht in der Gruppe "Projekt" (ribbonTools.js);
          "Datenebenen ausschalten" steht zuunterst im Contents Pane. */
       #share-btn,
       #clear-selected-layers {
@@ -317,8 +387,7 @@
     #command-dock {
       top: calc(var(--agp-title-h) + 6px) !important;
       bottom: auto !important;
-      /* Rechts von "Projektion/Modell" (Neigen, Nord, Geoid, Projektion mit Pfeil). */
-      left: 224px !important;
+      left: 6px !important;
       right: auto !important;
       transform: none !important;
       width: auto !important;
@@ -339,6 +408,9 @@
          Statuszeile rechts (#corner-actions, 150): die Ablagen des Ribbons
          ("Ort / Suche", "Import: Lokal | Online") klappen darüber auf. */
       z-index: 151;
+      /* Die Fläche selbst lässt Klicks durch: In ihrer Lücke liegt die Gruppe
+         "Projektion/Modell" (#top-center-actions), eine Ebene tiefer. */
+      pointer-events: none;
 
       &::before,
       &::after,
@@ -401,39 +473,59 @@
         content: 'Assistant' !important;
       }
 
-      /* Reihenfolge: Ansicht, Viewer, Daten (Add Data, Exportieren), Suche,
-         Selection, Create Features, Edit Features, Analyse, Raster-DSM/DTM,
-         DSM/DTM-PointCloud, Create, Teilen. Die Gruppe "Assistent" (Ein/aus, Chat) ist
-         ausgeblendet und macht Platz für die Werkzeuggruppen. */
-      > #data-ribbon {
-        order: -1;
+      /* Reihenfolge (Vorgabe von Lukas, 2026-12-27; wie TOOL_GROUPS in
+         ribbonTools.js). Nach "Ansicht" bleibt Platz für "Projektion/Modell"
+         (#top-center-actions: Neigen, Nord, Geoid, Projektion mit Pfeil). Die
+         Gruppe "Assistent" ist ausgeblendet. */
+      > #view-ribbon {
+        margin-inline-end: 206px;
       }
-      > #heights-ribbon {
-        order: 1;
+      > #project-ribbon {
+        order: -10 !important;
       }
-      > #pointcloud-ribbon {
-        order: 3;
+      > #register-ribbon {
+        order: -8 !important;
       }
       > #view-ribbon {
-        order: -2;
+        order: -9 !important;
+      }
+      /* Ortssuche und Koordinaten sind ein Werkzeug unter "Ansicht" (ribbonTools.js). */
+      > #location-bar {
+        display: none !important;
+        order: -6 !important;
       }
       > #analysis-ribbon {
-        order: 1;
+        order: -5 !important;
+      }
+      > #data-ribbon {
+        order: -7 !important;
+      }
+      > #selection-ribbon {
+        order: -3 !important;
+      }
+      > #create-features-ribbon {
+        order: -2 !important;
+      }
+      > #attributes-ribbon {
+        order: -1 !important;
+      }
+      > #heights-ribbon {
+        order: 1 !important;
+      }
+      > #pointcloud-ribbon {
+        order: 3 !important;
       }
       > #create-ribbon {
-        order: 5;
+        order: 5 !important;
       }
       > #gev-voice-control {
         display: none !important;
       }
-      > #share-ribbon {
-        order: 7;
-      }
 
       /* Gruppen mit Werkzeugen aus Symbol und Name (AnalysisRibbon.vue,
          GeoprocessingRibbon.vue, RasterRibbon.vue, PointCloudRibbon.vue,
-         CreateRibbon.vue, DataRibbon.vue, ShareRibbon.vue). */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon, #share-ribbon) {
+         CreateRibbon.vue, DataRibbon.vue). */
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon) {
         position: relative;
         flex: 0 0 auto;
         display: flex;
@@ -446,37 +538,34 @@
       > #analysis-ribbon::after {
         content: 'Analysis';
       }
-      > #share-ribbon::after {
-        content: 'Share';
-      }
       > #heights-ribbon::after {
-        content: 'Raster DSM/DTM functions';
+        content: 'DSM/DTM raster tools';
       }
       > #pointcloud-ribbon::after {
-        content: 'DSM/DTM point cloud functions';
+        content: 'DSM/DTM point cloud tools';
       }
       > #selection-ribbon::after {
         content: 'Selection';
-      }
-      > #edit-ribbon::after {
-        content: 'Edit Features';
       }
       > #attributes-ribbon::after {
         content: 'Attribute table';
       }
       > #create-features-ribbon::after {
-        content: 'Create Features';
+        content: 'Create/Edit Features';
+      }
+      > #project-ribbon::after {
+        content: 'Project';
       }
       > #view-ribbon::after {
         content: 'View';
       }
       > #create-ribbon::after {
-        content: 'Create';
+        content: 'Generate map';
       }
       > #data-ribbon::after {
         content: 'Data';
       }
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon, #share-ribbon)::after {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon)::after {
         position: absolute;
         inset: auto 0 0 0;
         text-align: center;
@@ -514,7 +603,7 @@
       /* Suche ▸ STAC - Item/Asset: "monitoring" füllt seine Zelle weniger als
          die anderen Symbole, darum grösser; die Zeile bleibt 24 px hoch, die
          Beschriftung steht so auf gleicher Höhe wie bei "Koordinaten". */
-      #stac-monitor-toggle .material-symbols-outlined {
+      [data-tool='stac-monitor'] .material-symbols-outlined {
         font-size: 32px;
         line-height: 24px;
         height: 24px;
@@ -536,14 +625,14 @@
       }
       .analysis-tool:hover {
         background: var(--agp-hover);
-        border-color: #5a5a5a;
+        border-color: var(--agp-edge, #5a5a5a);
       }
       .analysis-tool.active {
         background: var(--agp-blue-fill);
         border-color: var(--agp-blue);
       }
       .analysis-tool.active .material-symbols-outlined {
-        color: #fff;
+        color: var(--agp-strong, #fff);
       }
       .analysis-tool:disabled {
         opacity: 0.4;
@@ -559,7 +648,7 @@
       /* Adaptives Ribbon (ribbonFit.js): zu schmales Fenster → kleine
          Schaltflächen, drei je Spalte, Symbol links vom Namen (wie ArcGIS Pro).
          Die Gruppenbeschriftung steht dann im Raster und gibt die Mindestbreite. */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon, #share-ribbon).ribbon-compact {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact {
         display: grid;
         grid-auto-flow: column;
         grid-template-columns: repeat(var(--ribbon-cols, 1), max-content);
@@ -568,7 +657,7 @@
         gap: 1px 2px;
         padding: 2px 8px 0;
       }
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon, #share-ribbon).ribbon-compact::after {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact::after {
         position: static;
         grid-row: calc(var(--ribbon-rows, 3) + 1);
         grid-column: 1 / -1;
@@ -601,7 +690,7 @@
       }
       /* Noch schmaler: nur die Symbole; der Name bleibt für Screenreader und
          steht im Tooltip (title). */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #edit-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon, #share-ribbon).ribbon-icons {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-icons {
         padding-inline: 4px;
       }
       .ribbon-icons > .analysis-tool {
@@ -723,7 +812,7 @@
       :is(#location-bar, #control-panel):not(.collapsed) .dock-tray-toggle,
       #gev-chat-button[aria-expanded='true'] {
         background: var(--agp-hover) !important;
-        border-color: #5a5a5a !important;
+        border-color: var(--agp-edge, #5a5a5a) !important;
       }
       #gev-voice-control:not([data-status='idle']) #gev-voice-button {
         background: var(--agp-blue-fill) !important;
@@ -899,7 +988,7 @@
       :is(.style-btn, .map-stack-chip, .location-pill, .poi-pill).active {
         background: var(--agp-blue-fill) !important;
         border-color: var(--agp-blue) !important;
-        color: #fff !important;
+        color: var(--agp-on-fill, #fff) !important;
       }
       /* Daten ▸ Import: Auswahl "Lokal | Online" unter dem Knopf, wie die
          Ablage von "Ort / Suche" (DataRibbon.vue). */
@@ -1233,6 +1322,44 @@
       padding-inline: 10px !important;
     }
 
+    /* Pane-Rand zum Ziehen und verschiebbare Register (ui/paneArrangement.js). */
+    .pane-resizer {
+      position: absolute;
+      inset-block: 0;
+      width: 8px;
+      z-index: 5;
+      cursor: col-resize;
+      touch-action: none;
+    }
+    .pane-resizer--left {
+      right: -4px;
+    }
+    .pane-resizer--right {
+      left: -4px;
+    }
+    .pane-resizer::after {
+      content: '';
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: 3px;
+      width: 2px;
+      background: transparent;
+    }
+    .pane-resizer:is(:hover, :focus-visible, .is-active)::after {
+      background: var(--agp-blue);
+    }
+    .pane-resizer:focus-visible {
+      outline: none;
+    }
+    :is(#left-panel-stack, #right-context-rail):not(:has(.ui-rail__item--on))
+      > .pane-resizer {
+      display: none;
+    }
+    .gev-panel-rail [data-rail-item] {
+      touch-action: none;
+      user-select: none;
+    }
+
     /* Keine Pane offen: nur ein schmaler Streifen mit vertikalen Reitern. */
     :is(#left-panel-stack, #right-context-rail):not(:has(.ui-rail__item--on)) {
       padding: 6px 0 0 !important;
@@ -1290,6 +1417,350 @@
     #utilities-toggles {
       flex: 0 0 auto;
     }
+    /* Kopf wie in ArcGIS Pro: Suche, darunter die Register. */
+    .contents-head {
+      flex: 0 0 auto;
+      padding: 6px 8px 0;
+    }
+    .contents-search {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 24px;
+      padding: 0 5px;
+      border: 1px solid var(--agp-line);
+      background: var(--agp-field);
+      color: var(--agp-text-dim);
+    }
+    .contents-search:focus-within {
+      border-color: var(--agp-blue);
+    }
+    .contents-search .material-symbols-outlined {
+      font-size: 15px;
+    }
+    .contents-search input {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 0;
+      border: 0;
+      outline: 0;
+      background: none;
+      color: var(--agp-text);
+      font: 400 12px/1.3 var(--agp-font);
+    }
+    .contents-search button {
+      display: grid;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      cursor: pointer;
+    }
+    .contents-tabs {
+      display: flex;
+      gap: 2px;
+      margin-top: 6px;
+      border-bottom: 1px solid var(--agp-line);
+    }
+    .contents-tabs button {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-bottom: 3px solid transparent;
+      background: none;
+      color: var(--agp-text-dim);
+      cursor: pointer;
+    }
+    .contents-tabs button:hover {
+      background: var(--agp-hover);
+      color: var(--agp-text);
+    }
+    .contents-tabs button[aria-selected='true'] {
+      border-bottom-color: var(--agp-blue);
+      color: var(--agp-blue);
+    }
+    .contents-tabs .material-symbols-outlined {
+      font-size: 19px;
+    }
+    .contents-tab-count {
+      position: absolute;
+      top: 0;
+      right: 0;
+      min-width: 12px;
+      padding: 0 2px;
+      border-radius: 7px;
+      background: var(--agp-blue);
+      color: #10202c;
+      font: 600 9px/12px var(--agp-font);
+    }
+    .contents-tab-count.is-dot {
+      min-width: 0;
+      width: 7px;
+      height: 7px;
+      padding: 0;
+    }
+    .contents-list {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: hidden auto;
+      padding: 0 0 10px;
+      font: 400 12px/1.35 var(--agp-font);
+      color: var(--agp-text);
+    }
+    .contents-list-title {
+      margin: 0;
+      padding: 8px 12px 6px;
+      font: 600 13px/1.2 var(--agp-font);
+    }
+    .contents-list-hint {
+      margin: 0;
+      padding: 0 12px 8px;
+      color: var(--agp-text-dim);
+    }
+    .contents-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 24px;
+      padding: 1px 8px 1px 14px;
+    }
+    .contents-row.is-main {
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+    :is(.contents-row, .contents-source-row):hover {
+      background: var(--agp-hover);
+    }
+    :is(.contents-row, .contents-source-row, .data-row-sublayer).is-selected,
+    .data-toggle-row.is-selected > .data-toggle-top {
+      background: var(--agp-blue-fill);
+    }
+    .contents-row input[type='checkbox'] {
+      width: 11px;
+      height: 11px;
+      margin: 0;
+      accent-color: var(--agp-blue);
+    }
+    .contents-row-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-align: start;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .contents-row small {
+      color: var(--agp-text-dim);
+    }
+    .contents-row select {
+      flex: 0 1 45%;
+      min-width: 0;
+      height: 22px;
+      border: 1px solid var(--agp-line);
+      background: var(--agp-field);
+      color: inherit;
+      font: inherit;
+    }
+    .contents-row-act {
+      flex: 0 0 22px;
+      display: grid;
+      place-items: center;
+      height: 22px;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--agp-blue);
+      cursor: pointer;
+    }
+    .contents-row-act:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    .contents-row-act[aria-pressed='true'] {
+      background: var(--agp-blue);
+      color: #10202c;
+    }
+    .contents-row-act .material-symbols-outlined {
+      font-size: 17px;
+    }
+    .contents-source h4 {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      padding: 5px 12px 3px;
+      font: 600 12px/1.3 var(--agp-font);
+      color: var(--agp-ice, #9ed6fa);
+    }
+    .contents-source h4 .material-symbols-outlined {
+      font-size: 16px;
+    }
+    .contents-source-row {
+      display: block;
+      width: 100%;
+      padding: 3px 8px 3px 34px;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-align: start;
+      cursor: default;
+    }
+    .contents-source-row > * {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .contents-source-row small {
+      color: var(--agp-text-dim);
+    }
+    .contents-list-foot {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding: 8px 12px;
+    }
+    .contents-list-foot button {
+      padding: 3px 8px;
+      border: 1px solid var(--agp-line);
+      background: var(--agp-field);
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+    .contents-list-foot button:disabled {
+      opacity: 0.45;
+    }
+    /* Dreieck vor der Checkbox: Symbole und Regler auf- und zuklappen. */
+    :is(.data-toggle-top, .data-row-sublayer-head) {
+      position: relative;
+    }
+    .data-row-caret {
+      position: absolute;
+      left: -15px;
+      top: 50%;
+      width: 14px;
+      height: 16px;
+      margin-top: -8px;
+      padding: 0;
+      border: 0;
+      background: none;
+      cursor: pointer;
+    }
+    .data-row-caret::before {
+      content: '';
+      position: absolute;
+      left: 2px;
+      top: 3px;
+      width: 10px;
+      height: 10px;
+      background: var(--agp-text-dim);
+      mask: var(--agp-caret-closed) center / contain no-repeat;
+    }
+    .data-row-caret[aria-expanded='true']::before {
+      top: 2px;
+      mask-image: var(--agp-caret-open);
+    }
+    /* Unterzeilen als Baum statt als Kästchen; das Auge ist eine Checkbox. */
+    .data-toggle-row:has(.data-row-sublayers) > .data-toggle-controls {
+      margin-inline-start: 20px !important;
+    }
+    .data-row-sublayers {
+      gap: 1px;
+      margin: 0;
+    }
+    .data-row-sublayer {
+      padding: 1px 2px 1px 16px;
+      border: 0;
+      border-radius: 0;
+    }
+    .data-row-sublayer:hover {
+      background: var(--agp-hover);
+    }
+    .data-row-sublayer > :not(.data-row-sublayer-head) {
+      margin-inline-start: 18px;
+    }
+    .data-row-sublayer-head {
+      gap: 6px;
+      min-height: 22px;
+    }
+    .data-row-sublayer-name {
+      font-weight: 400;
+    }
+    .data-row-sublayer-eye {
+      position: relative;
+      flex: 0 0 11px;
+      width: 11px;
+      height: 11px;
+      border: 1px solid var(--agp-text-dim, #9a9a9a);
+      border-radius: 2px;
+      background: var(--agp-field);
+    }
+    .data-row-sublayer-eye > .material-symbols-outlined {
+      display: none;
+    }
+    .data-row-sublayer-eye[aria-pressed='true'] {
+      border-color: var(--agp-blue);
+      background: var(--agp-blue);
+    }
+    .data-row-sublayer-eye[aria-pressed='true']::after {
+      content: '';
+      position: absolute;
+      left: 3px;
+      top: 0.5px;
+      width: 3px;
+      height: 6px;
+      border: solid #fff;
+      border-width: 0 2px 2px 0;
+      transform: rotate(45deg);
+    }
+    /* Die Symbole rechts erst beim Zeigen; alles steht auch im Menü der rechten Maustaste. */
+    @media (hover: hover) {
+      .data-row-sublayer:not(:hover, :focus-within, .is-selected) :is(.data-row-sublayer-zoom, .data-row-sublayer-export, .data-row-sublayer-remove, .data-row-sublayer-edit:not([aria-pressed='true'])) {
+        display: none;
+      }
+    }
+    .data-row-symbol {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 19px;
+    }
+    .data-row-symbol-swatch {
+      flex: 0 0 22px;
+      box-sizing: border-box;
+      height: 13px;
+      border: 1.5px solid rgba(0, 0, 0, 0.5);
+    }
+    .data-row-symbol.is-point .data-row-symbol-swatch {
+      flex-basis: 11px;
+      height: 11px;
+      margin-inline: 5px;
+      border-radius: 50%;
+    }
+    .data-row-symbol.is-line .data-row-symbol-swatch {
+      height: 7px;
+      margin-bottom: 6px;
+      border-width: 0 0 3px;
+    }
+    .data-row-query {
+      display: flex;
+      gap: 4px;
+    }
+    .data-row-query .material-symbols-outlined {
+      font-size: 14px;
+      color: var(--agp-blue);
+    }
     #data-toggles::before {
       content: 'Drawing Order';
       display: block;
@@ -1304,27 +1775,30 @@
       align-items: center;
       gap: 7px;
       border: 0 !important;
-      font: 400 12px/1.3 var(--agp-font) !important;
+      font: 600 12px/1.3 var(--agp-font) !important;
       letter-spacing: 0 !important;
       text-transform: none !important;
-      color: var(--agp-text) !important;
+      /* Gruppen eisblau und fetter: so heben sie sich von den Layern ab. */
+      color: var(--agp-ice, #9ed6fa) !important;
+    }
+    .data-toggle-row.is-group-layer > .data-toggle-top .data-name {
+      color: var(--agp-ice, #9ed6fa) !important;
+      font-weight: 600 !important;
     }
     /* Aufgeklappter Gruppen-Knoten (◢). */
     .data-layer-group-heading::before {
       content: '';
       flex: 0 0 auto;
-      width: 0;
-      height: 0;
-      border: 4px solid transparent;
-      border-right-color: var(--agp-text-dim);
-      border-bottom-color: var(--agp-text-dim);
-      margin-top: -3px;
+      width: 10px;
+      height: 10px;
+      margin: -2px -1px 0;
+      background: var(--agp-text-dim);
+      mask: var(--agp-caret-open) center / contain no-repeat;
     }
     /* Eingeklappt: Dreieck nach rechts (▷) wie im Contents-Baum. */
     .data-layer-group-heading.is-collapsed::before {
-      border-color: transparent transparent transparent var(--agp-text-dim);
-      border-width: 4px 0 4px 6px;
-      margin: 0 1px 0 1px;
+      margin-top: 0;
+      mask-image: var(--agp-caret-closed);
     }
     .data-layer-group-heading::after {
       display: none;
@@ -1387,6 +1861,9 @@
     .basemap-active-meta {
       display: none !important;
     }
+    #contents-quick:not(:empty) {
+      margin: 0 -8px 6px;
+    }
     /* Dark Canvas eigenständig: bündig mit den Gruppenknoten. */
     .data-toggle-row.data-toggle-row--top {
       padding-left: 10px !important;
@@ -1409,7 +1886,7 @@
     .data-toggle-row.is-dragging {
       opacity: 0.45;
     }
-    /* Zuunterst: alle eingeschalteten Datenebenen aus (Symbol wie früher im Ribbon). */
+    /* Über der Suche: alle eingeschalteten Datenebenen aus (Symbol wie früher im Ribbon). */
     .data-clear-btn {
       display: flex;
       align-items: center;
@@ -1438,22 +1915,14 @@
     }
     /* Untergruppe (Schweiz › Topo …): eine Stufe eingerückt, ihre Layer zwei. */
     .data-layer-group-heading--sub {
-      padding-left: calc(10px + 16px * var(--group-level, 1)) !important;
+      padding-left: calc(10px + 9px * var(--group-level, 1)) !important;
     }
     .data-toggle-row--nested {
-      padding-left: calc(30px + 16px * (var(--row-depth, 2) - 1)) !important;
-    }
-    .data-layer-group-count {
-      margin-inline-start: auto;
-      padding: 0 6px;
-      border-radius: 8px;
-      background: var(--agp-blue-fill);
-      color: #fff;
-      font: 11px/16px var(--agp-font);
+      padding-left: calc(26px + 9px * (var(--row-depth, 2) - 1)) !important;
     }
     .data-toggle-row {
       margin: 0 !important;
-      padding: 2px 8px 2px 30px !important;
+      padding: 2px 8px 2px 26px !important;
       border: 1px solid transparent;
       border-radius: 0 !important;
       background: none;
@@ -1491,7 +1960,7 @@
       letter-spacing: 0 !important;
       color: transparent !important;
       background: var(--agp-field) !important;
-      border: 1px solid #9a9a9a !important;
+      border: 1px solid var(--agp-text-dim, #9a9a9a) !important;
       border-radius: 2px !important;
       box-shadow: none !important;
       text-shadow: none !important;
@@ -1580,13 +2049,53 @@
       gap: 4px;
     }
     .tool-catalog-heading {
-      margin: 0 0 2px;
-      padding-bottom: 3px;
+      margin: 0;
       border-bottom: 1px solid var(--agp-line);
-      font: 600 12px/1.3 var(--agp-font);
+      /* Themen eisblau und grösser als die Werkzeugnamen: Übersicht. */
+      font: 600 14.5px/1.3 var(--agp-font);
       letter-spacing: 0;
       text-transform: none;
-      color: var(--agp-text);
+      color: var(--agp-ice, #9ed6fa);
+    }
+    /* Zum Auf- und Zuklappen: zu Beginn sind alle Themen zu. */
+    .tool-catalog-heading > button {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      width: 100%;
+      padding: 5px 0;
+      border: 0;
+      background: none;
+      font: inherit;
+      color: inherit;
+      text-align: start;
+      cursor: pointer;
+    }
+    .tool-catalog-heading > button:hover {
+      color: var(--agp-link, #c9e8fd);
+    }
+    .tool-catalog-heading > button > .material-symbols-outlined {
+      font-size: 18px;
+      transition: transform 0.12s;
+    }
+    .tool-catalog-heading > button[aria-expanded='true'] > .material-symbols-outlined {
+      transform: rotate(90deg);
+    }
+    /* Zugeklappt, aber ein Werkzeug darin ist gewählt. */
+    .tool-catalog-heading > button.has-active[aria-expanded='false']::after {
+      content: '';
+      width: 7px;
+      height: 7px;
+      margin-inline-start: auto;
+      margin-inline-end: 6px;
+      border-radius: 50%;
+      background: var(--agp-blue);
+    }
+    .tool-catalog-tools {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 4px 0 6px;
     }
     #utilities-panel {
       .pp-toggle-group {
@@ -1605,7 +2114,7 @@
         padding: 4px 9px !important;
         gap: 8px;
         justify-content: flex-start;
-        background: #353535 !important;
+        background: var(--agp-raised, #353535) !important;
         border: 1px solid var(--agp-line) !important;
         border-radius: 3px !important;
         box-shadow: none !important;
@@ -1614,7 +2123,7 @@
       }
       .pp-toggle-btn:hover {
         background: var(--agp-hover) !important;
-        border-color: #6e6e6e !important;
+        border-color: var(--agp-edge, #6e6e6e) !important;
       }
       .pp-toggle-btn:is(.active, [aria-pressed='true']) {
         background: var(--agp-blue-fill) !important;
@@ -1630,6 +2139,18 @@
       .pp-icon.material-symbols-outlined {
         font-size: 16px !important;
         color: var(--agp-text) !important;
+      }
+      /* Gewähltes Werkzeug: Symbol und Name eisblau. */
+      .tool-catalog-item.is-active > .tool-catalog-row :is(.pp-label, .pp-icon.material-symbols-outlined, .tool-catalog-window) {
+        color: var(--agp-ice, #9ed6fa) !important;
+      }
+      /* Zeilen ohne Pop-up-Symbol bündig mit den übrigen. */
+      :is(#geo-import-group, #draw-group) > .pp-toggle-btn {
+        width: calc(100% - 30px) !important;
+        margin-left: 30px;
+      }
+      .tool-catalog-item.is-active > .tool-catalog-row .pp-label {
+        font-weight: 600 !important;
       }
     }
     .scene-panel-inner > :not(.panel-header) {
@@ -1670,7 +2191,7 @@
         min-height: 28px;
         padding: 4px 9px !important;
         gap: 8px;
-        background: #353535 !important;
+        background: var(--agp-raised, #353535) !important;
         border: 1px solid var(--agp-line) !important;
         border-radius: 3px !important;
         box-shadow: none !important;
@@ -1679,7 +2200,7 @@
       }
       .pp-toggle-btn:hover {
         background: var(--agp-hover) !important;
-        border-color: #6e6e6e !important;
+        border-color: var(--agp-edge, #6e6e6e) !important;
       }
       .pp-toggle-btn:is(.active, [aria-pressed='true']) {
         background: var(--agp-blue-fill) !important;
@@ -1745,10 +2266,10 @@
     #settings-panel .settings-category {
       border: 1px solid var(--agp-line);
       border-radius: 4px;
-      background: #262626;
+      background: var(--agp-card, #262626);
     }
     #settings-panel .settings-category[open] {
-      background: #242424;
+      background: var(--agp-card, #242424);
     }
     #settings-panel .settings-category-head {
       display: flex;
@@ -1794,7 +2315,7 @@
     #settings-panel .settings-subhead {
       margin: 6px 0 0;
       padding-bottom: 3px;
-      border-bottom: 1px solid #3a3a3a;
+      border-bottom: 1px solid var(--agp-hover, #3a3a3a);
       font: 600 11px/1.3 var(--agp-font);
       text-transform: uppercase;
       letter-spacing: 0.04em;
@@ -1809,7 +2330,7 @@
       flex-direction: column;
       gap: 8px;
       padding: 4px 0 0 8px;
-      border-left: 1px solid #3a3a3a;
+      border-left: 1px solid var(--agp-hover, #3a3a3a);
     }
     #settings-panel .settings-details > summary {
       cursor: pointer;
@@ -1858,7 +2379,7 @@
       margin: -3px 0 0;
       font-size: 11px;
       line-height: 1.35;
-      color: #8f8f8f;
+      color: var(--agp-text-faint, #8f8f8f);
     }
     #settings-panel .settings-select {
       grid-column: 2 / -1;
@@ -1899,7 +2420,7 @@
       flex: 1 1 0;
       min-height: 26px;
       padding: 2px 6px;
-      background: #353535;
+      background: var(--agp-raised, #353535);
       border: 1px solid var(--agp-line);
       color: var(--agp-text);
       font: 12px var(--agp-font);
@@ -1929,7 +2450,7 @@
       gap: 6px;
       min-height: 28px;
       padding: 3px 10px;
-      background: #353535;
+      background: var(--agp-raised, #353535);
       border: 1px solid var(--agp-line);
       border-radius: 3px;
       color: var(--agp-text);
@@ -1938,7 +2459,7 @@
     }
     #settings-panel .settings-button:hover:not(:disabled) {
       background: var(--agp-hover);
-      border-color: #6e6e6e;
+      border-color: var(--agp-edge, #6e6e6e);
     }
     #settings-panel .settings-button:disabled {
       opacity: 0.55;
@@ -1965,7 +2486,7 @@
       margin: 0;
       padding: 4px 8px;
       background: var(--agp-field);
-      border: 1px solid #3a3a3a;
+      border: 1px solid var(--agp-hover, #3a3a3a);
       border-radius: 3px;
       font-variant-numeric: tabular-nums;
       color: var(--agp-text);
@@ -2022,10 +2543,10 @@
       padding: 0;
       border: 1px solid var(--agp-line);
       border-radius: 4px;
-      background: #262626;
+      background: var(--agp-card, #262626);
     }
     :is(#layer-context .layer-context-item, #context-live)[open] {
-      background: #242424;
+      background: var(--agp-card, #242424);
     }
     #context-live {
       margin: 0 10px 6px;
@@ -2088,7 +2609,7 @@
     #layer-context .layer-context-badge {
       padding: 1px 7px;
       border-radius: 9px;
-      background: #353535;
+      background: var(--agp-raised, #353535);
       font-size: 11px;
       font-variant-numeric: tabular-nums;
     }
@@ -2113,7 +2634,7 @@
     #layer-context .layer-context-subhead {
       margin: 6px 0 0;
       padding-bottom: 3px;
-      border-bottom: 1px solid #3a3a3a;
+      border-bottom: 1px solid var(--agp-hover, #3a3a3a);
       font: 600 11px/1.3 var(--agp-font);
       text-transform: uppercase;
       letter-spacing: 0.04em;
@@ -2138,12 +2659,12 @@
     #layer-context :is(.layer-context-meta, .layer-context-source) {
       margin: 0;
       font-size: 11px;
-      color: #bdbdbd;
+      color: var(--agp-text-2, #bdbdbd);
     }
     #layer-context .layer-context-more summary {
       cursor: pointer;
       font-size: 11px;
-      color: #bdbdbd;
+      color: var(--agp-text-2, #bdbdbd);
     }
     #layer-context .layer-context-more[open] summary {
       display: none;
@@ -2159,7 +2680,7 @@
       gap: 4px;
       min-height: 24px;
       padding: 1px 8px;
-      background: #353535;
+      background: var(--agp-raised, #353535);
       border: 1px solid var(--agp-line);
       border-radius: 3px;
       color: var(--agp-text);
@@ -2249,6 +2770,10 @@
       }
       /* Je Bezugssystem eine Gruppe (Name · EPSG, Werte), durch eine feine
          senkrechte Linie getrennt. */
+      .hud-position .hud-position-group > * {
+        color: inherit !important;
+        text-shadow: none !important;
+      }
       .hud-position .hud-position-group {
         display: inline-flex;
         align-items: center;
@@ -2456,14 +2981,14 @@
     }
     #global-loading-status[data-state='error'],
     #global-loading-status[data-state='error'] * {
-      color: #ff8a7a;
+      color: var(--agp-error, #ff8a7a);
     }
     #global-loading-status:is([data-state='retry'], [data-state='cancelled']) {
       border-color: #d8a93f;
     }
     #global-loading-status:is([data-state='retry'], [data-state='cancelled']),
     #global-loading-status:is([data-state='retry'], [data-state='cancelled']) * {
-      color: #ffd488;
+      color: var(--agp-warn, #ffd488);
     }
     #toast {
       bottom: calc(var(--agp-status-h) + 24px + var(--world-timeline-lift, 0px));
@@ -2491,7 +3016,7 @@
       font-family: var(--agp-font);
     }
     .draw-export-head {
-      background: #333;
+      background: var(--agp-raised, #333);
       border-radius: 4px 4px 0 0;
       border-bottom-color: var(--agp-line);
     }
@@ -2516,7 +3041,7 @@
     .draw-export-foot button {
       border-color: var(--agp-line);
       border-radius: 2px;
-      background: #3a3a3a;
+      background: var(--agp-hover, #3a3a3a);
     }
     .draw-export-foot button.is-primary {
       border-color: var(--agp-blue);
@@ -2537,7 +3062,7 @@
     }
     .probe-popup-head {
       border-bottom-color: var(--agp-line);
-      background: #333;
+      background: var(--agp-raised, #333);
       border-radius: 4px 4px 0 0;
     }
     .probe-popup-head > .material-symbols-outlined,
@@ -2570,7 +3095,7 @@
     .probe-action.is-active {
       border-color: var(--agp-blue);
       background: var(--agp-blue-fill);
-      color: #fff;
+      color: var(--agp-on-fill, #fff);
     }
     #world-timeline .world-timeline-year {
       color: var(--agp-text-dim);
@@ -2597,7 +3122,7 @@
     /* Nicht live (z.B. 2025 für die Spezialbefliegungen): Jahr orange, damit
        man es merkt. */
     #world-timeline .world-timeline-year.is-past input {
-      color: #ffa733;
+      color: var(--agp-year, #ffa733);
       border-color: #b45f06;
     }
   }
@@ -2617,23 +3142,23 @@
     #command-dock > #analysis-ribbon::after {
       content: 'Analyse';
     }
+    #command-dock > #project-ribbon::after {
+      content: 'Projekt';
+    }
     #command-dock > #view-ribbon::after {
       content: 'Ansicht';
     }
     #command-dock > #attributes-ribbon::after {
       content: 'Attributtabelle';
     }
-    #command-dock > #share-ribbon::after {
-      content: 'Teilen';
-    }
     #command-dock > #heights-ribbon::after {
-      content: 'Raster-DSM/DTM Functions';
+      content: 'DSM/DTM-Raster Tools';
     }
     #command-dock > #pointcloud-ribbon::after {
-      content: 'DSM/DTM-PointCloud Functions';
+      content: 'DSM/DTM-PointCloud Tools';
     }
     #command-dock > #create-ribbon::after {
-      content: 'Create';
+      content: 'Karte generieren';
     }
     #command-dock > #data-ribbon::after {
       content: 'Daten';

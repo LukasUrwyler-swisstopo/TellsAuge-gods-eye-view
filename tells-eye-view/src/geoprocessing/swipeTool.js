@@ -5,27 +5,35 @@ import { fetchAssetInfo } from '../layers/swissSpecialFlights/itemInfo.js';
 import { SPECIAL_FLIGHT_LAYERS } from '../layers/swissSpecialFlights/model.js';
 import { createSingleFlightImageryLayer } from '../layers/swissSpecialFlights/rasterLayer.js';
 import { SWISSTOPO_OVERLAYS, SWISSTOPO_WMTS_BOUNDS, swisstopoTileUrl } from '../data/swisstopoOverlays.js';
-import { SWISS_IMAGERY_RANK, addRankedImageryLayer } from '../data/swissImageryOrder.js';
+import { SWISS_IMAGERY_RANK, addRankedImageryLayer, drawRankOf, onRankedImageryChange, rankedImageryLayers } from '../data/swissImageryOrder.js';
+import { DRAWINGS_LAYER_ID } from '../annotations/drawingsLayer.js';
+import { FEATURE_LAYERS_ID } from '../features/featureLayersLayer.js';
+import { localizeLayerName } from '../ui/layerPanel.js';
 import { createImagerySplit } from '../ui/imagerySplit.js';
 import { layerRasters, onImportsChange } from '../gisTools/rasterSources.js';
 import { ANALYSIS_LAYER_ID } from '../gisTools/analysisLayer.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { DSM_DIFF_LAYER_ID } from './dsmDiffLayer.js';
 import { assetYearLabel, assetsCovering, viewExtent } from './assets.js';
+import { setEntitySide, setSwipeSides, splitDirectionOf, swipeSideOf } from './swipeSides.js';
 
 /**
- * @file Werkzeug "Swipe" (Ribbon ▸ Geoverarbeitung): zwei Bilder links und
- * rechts einer verschiebbaren Linie vergleichen, wie "Swipe" in ArcGIS Pro.
+ * @file Werkzeug "Swipe" (Ribbon ▸ Analyse): links und rechts einer
+ * verschiebbaren Linie vergleichen, wie "Swipe" in ArcGIS Pro.
  *
- * Wählbar sind das aktuelle SWISSIMAGE, "nur Basemap", importierte Raster und
+ * Je Seite lassen sich alle eingeschalteten Layer beliebig kombinieren
+ * (Raster, Punktwolken, Vektoren; swipeSides.js), auf dem Globus und in der
+ * 2D-Karte. Was auf keiner Seite angehakt ist, bleibt ausgeblendet.
+ *
+ * Dazu ist je Seite eine einzelne Aufnahme wählbar: das aktuelle SWISSIMAGE, "nur Basemap", importierte Raster und
  * Raster-Ergebnisse (Temporäre Layer) im Kartenausschnitt und die Assets der
  * Spezialbefliegungs-Layer, die im Contents Pane eingeschaltet sind
  * (DSM-Hillshade, DSM-Raster, DOP, Quick-DOP je GLAMOS bzw. Rapid Mapping):
  * alle Jahre, sofern der Footprint den Kartenausschnitt auch nur teilweise
  * schneidet. Die Liste folgt der Karte und dem Ein- und Ausschalten der
  * Layer. Die Seiten nutzen `ImageryLayer.splitDirection` und
- * `scene.splitPosition` (CesiumJS); das wirkt auf dem Globus, deshalb gilt
- * während des Vergleichs swisstopo 3D (Basemap-Automatik).
+ * `scene.splitPosition` (CesiumJS); das wirkt nicht auf Google 3D, deshalb gilt
+ * auf dem Globus während des Vergleichs swisstopo 3D (Basemap-Automatik).
  * @module geoprocessing/swipeTool
  */
 
@@ -56,6 +64,8 @@ export function initSwipeTool({
   viewer,
   basemap = null,
   dataManager = null,
+  map2d = null,
+  hub = null,
   publish,
   connect,
   index = sharedSpecialFlightIndex(),
@@ -72,15 +82,22 @@ export function initSwipeTool({
   const layers = [];
   const infos = new Map();
 
+  /** Abmelden von Karte, Rasterebenen und Vektoren, solange Swipe offen ist. */
+  const offs = [];
+  /** Von Swipe ausgeblendete Rasterebenen (zeigen, sobald es sie freigibt). */
+  const hidden = new Set();
+  let enforcing = false;
+
   let offImports = null;
   const imports = () => dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module ?? null;
+  const extent = () => map2d?.viewExtent?.() ?? viewExtent(viewer);
   /** Importierte Raster und Raster-Ergebnisse im Ausschnitt; eine gewählte Seite bleibt auch ausserhalb. */
   function ownRasters() {
-    const { front, unnamed, back } = layerRasters({ view: viewExtent(viewer)?.wgs84 ?? null, dataManager, imports: imports(), include: 'all' });
+    const { front, unnamed, back = [] } = layerRasters({ area: extent(), dataManager, imports: imports(), include: 'all' });
     const chosen = back.filter(({ id }) => id === state?.left || id === state?.right);
     // Dynamische Funktionen (Hillshade, Neigung) haben kein Raster im Speicher.
     const analysis = dataManager?.layers?.get(ANALYSIS_LAYER_ID)?.module;
-    const functions = (analysis?.getResults?.() ?? []).filter((entry) => entry.kind === 'function').map((entry) => ({ id: `analysis:${entry.id}`, label: `${t('Result')} · ${entry.name}` }));
+    const functions = (analysis?.getResults?.() ?? []).filter((entry) => entry.kind === 'function').map((entry) => ({ id: `analysis:${entry.id}`, label: entry.name }));
     return [...front, ...unnamed, ...chosen, ...functions].map(({ id, label }) => ({ id, label }));
   }
   /** Der Bildlayer eines eigenen Rasters: `import:`, `diff:` oder `analysis:`. */
@@ -91,7 +108,7 @@ export function initSwipeTool({
   }
 
   const optionLabel = (id) => {
-    if (id === NONE) return t('Basemap only');
+    if (id === NONE) return t('None');
     if (id === SWISSIMAGE) return t('SWISSIMAGE (current)');
     const own = state?.own.find((entry) => entry.id === id);
     if (own) return own.label;
@@ -111,9 +128,86 @@ export function initSwipeTool({
     SPECIAL_FLIGHT_LAYERS.filter((layer) => SWIPE_PRODUCTS.includes(layer.product) && isOn(layer.id));
   const layerActive = (asset, active) =>
     active.some((layer) => layer.group === asset.group && layer.product === asset.product);
-  const swipeLayerIds = new Set(
-    SPECIAL_FLIGHT_LAYERS.filter((layer) => SWIPE_PRODUCTS.includes(layer.product)).map((layer) => layer.id),
-  );
+
+  // ── Eingeschaltete Layer je Seite ──
+  /** Vektor-Layer der Karte: Hub-Layer → Layer im Contents Pane. */
+  const KIND_LAYER = { drawings: DRAWINGS_LAYER_ID, feature: FEATURE_LAYERS_ID, import: IMPORTED_LAYERS_ID };
+  const drawnVectors = () => (hub?.drawn?.({ all: true }) ?? []).filter(({ items }) => items.length);
+  const layerName = (id) =>
+    localizeLayerName(SPECIAL_FLIGHT_LAYERS.find((layer) => layer.id === id)?.name ?? dataManager?.layers?.get(id)?.name ?? dataManager?.layers?.get(id)?.module?.name ?? id);
+  /** Alle eingeschalteten Layer, die sich teilen lassen, oberster zuerst. */
+  function liveLayers() {
+    const ids = new Set([
+      ...SWISSTOPO_OVERLAYS.map(({ id }) => id),
+      ...SPECIAL_FLIGHT_LAYERS.map(({ id }) => id),
+      ...rankedImageryLayers().map(({ layerId }) => layerId),
+      ...drawnVectors().map(({ layer }) => KIND_LAYER[layer.kind]).filter(Boolean),
+      ...((imports()?.pointClouds?.() ?? []).length ? [IMPORTED_LAYERS_ID] : []),
+    ]);
+    return [...ids]
+      .filter(isOn)
+      .sort((a, b) => (drawRankOf(b) ?? 0) - (drawRankOf(a) ?? 0))
+      .map((id) => ({ id, label: layerName(id) }));
+  }
+  /** Die Liste der Layer nachführen; neu eingeschaltete erscheinen beidseits. */
+  function syncLive() {
+    const before = new Set(state.live.map(({ id }) => id));
+    state.live = liveLayers();
+    const now = new Set(state.live.map(({ id }) => id));
+    const same = before.size === now.size && [...before].every((id) => now.has(id));
+    for (const side of [state.leftLayers, state.rightLayers]) {
+      for (const id of [...side]) if (!now.has(id)) side.delete(id);
+      if (state.chosen) for (const id of now) if (!before.has(id)) side.add(id);
+    }
+    return !same;
+  }
+  /** Vorgabe: die zwei obersten Layer gegeneinander, einer allein gegen SWISSIMAGE. */
+  function chooseDefault() {
+    if (state.chosen || !(state.live.length || state.assets.length || state.own.length)) return false;
+    state.chosen = true;
+    const [first, second] = state.live;
+    state.leftLayers = new Set(first ? [first.id] : []);
+    state.rightLayers = new Set(second ? [second.id] : []);
+    state.left = first ? NONE : (state.assets.find((asset) => ORTHO.has(asset.product)) ?? state.assets[0] ?? state.own[0]).id;
+    state.right = second || first?.id === 'ch-swissimage' ? NONE : SWISSIMAGE;
+    return true;
+  }
+  /** Rasterebenen und Vektoren des Globus auf ihre Seite legen (auch neu geladene). */
+  function enforce() {
+    if (enforcing) return;
+    enforcing = true;
+    try {
+      for (const { layer, layerId } of rankedImageryLayers()) {
+        const side = swipeSideOf(layerId);
+        const direction = splitDirectionOf(side);
+        if (layer.splitDirection !== direction) layer.splitDirection = direction;
+        if (side === 'none' && layer.show !== false) {
+          layer.show = false;
+          hidden.add(layer);
+        } else if (side !== 'none' && hidden.delete(layer) && isOn(layerId)) layer.show = true;
+      }
+      const kinds = new Map(drawnVectors().map(({ layer }) => [String(layer.id), KIND_LAYER[layer.kind]]));
+      const sources = viewer.dataSources;
+      for (let i = 0; i < (sources?.length ?? 0); i += 1) {
+        const source = sources.get(i);
+        const own = source.gevLayerId;
+        if (!own && source.name !== 'gev-features') continue;
+        for (const entity of source.entities.values) {
+          const key = own ? null : String(entity.properties?.featureKey?.getValue?.() ?? '');
+          setEntitySide(entity, swipeSideOf(own ?? kinds.get(key.slice(0, key.lastIndexOf('|')))));
+        }
+      }
+    } finally {
+      enforcing = false;
+    }
+    viewer.scene.requestRender?.();
+  }
+  /** Beschriftung einer Seite an der Trennlinie. */
+  function sideLabel(side) {
+    const names = state ? state.live.filter(({ id }) => state[`${side}Layers`].has(id)).map(({ label }) => label) : [];
+    if (state && state[side] !== NONE) names.unshift(optionLabel(state[side]));
+    return names.length ? names.join(' + ') : t('Basemap only');
+  }
 
   function present() {
     if (destroyed) return;
@@ -131,6 +225,7 @@ export function initSwipeTool({
       options,
       left: state.left,
       right: state.right,
+      live: state.live.map(({ id, label }) => ({ id, label, left: state.leftLayers.has(id), right: state.rightLayers.has(id) })),
       active: Boolean(split),
       message: state.message,
     });
@@ -157,17 +252,25 @@ export function initSwipeTool({
       if (collection && !collection.isDestroyed?.() && collection.contains(layer)) collection.remove(layer, true);
     split?.destroy();
     split = null;
-    viewer.scene.requestRender?.();
+    setSwipeSides(null);
+    enforce();
   }
 
+  const viewportWidth = () =>
+    Number(viewer?.scene?.canvas?.clientWidth) || Number(document.documentElement?.clientWidth) || 0;
+  let sides = null;
+  const publishSides = () => setSwipeSides(sides);
+
   function apply() {
+    const position = split?.getValue() ?? 0.5;
     clearLayers();
-    if (!state || (state.left === NONE && state.right === NONE)) {
+    if (!state || (state.left === NONE && state.right === NONE && !state.live.length)) {
       present();
       return;
     }
-    // Der Vergleich braucht den Globus (swisstopo 3D).
-    basemap?.requestAutoSwiss?.('swipe');
+    // Auf dem Globus braucht der Vergleich swisstopo 3D statt Google 3D.
+    if (!map2d?.active) basemap?.requestAutoSwiss?.('swipe');
+    const extras = [];
     const collection = viewer.imageryLayers;
     for (const [id, direction] of [
       [state.left, Cesium.SplitDirection.LEFT],
@@ -179,22 +282,32 @@ export function initSwipeTool({
       // Der Vergleich liegt über allen Ebenen der Liste.
       addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.tool);
       layers.push(layer);
+      extras.push({ layer, side: direction === Cesium.SplitDirection.LEFT ? 'left' : 'right' });
     }
     split = createImagerySplit({
       scene: viewer.scene,
-      initialValue: 0.5,
+      initialValue: position,
       id: 'gev-swipe-line',
       handleClass: 'gev-swipe-handle',
       cssTarget: document.documentElement,
       cssProperty: '--gev-swipe',
-      beforeLabel: () => optionLabel(state?.left ?? NONE),
-      afterLabel: () => optionLabel(state?.right ?? NONE),
-      ariaLabel: t('Swipe divider'),
+      beforeLabel: () => sideLabel('left'),
+      afterLabel: () => sideLabel('right'),
+      ariaLabel: () => t('Swipe divider'),
       formatValueText: (left, right) => t('Left {left} percent, right {right} percent', { left, right }),
-      getViewportWidth: () =>
-        Number(viewer?.scene?.canvas?.clientWidth) || Number(document.documentElement?.clientWidth) || 0,
+      getViewportWidth: viewportWidth,
+      onChange: publishSides,
       requestRender: () => viewer.scene.requestRender?.(),
     });
+    sides = {
+      governed: new Set(state.live.map(({ id }) => id)),
+      left: state.leftLayers,
+      right: state.rightLayers,
+      extras,
+      x: () => (split?.getValue() ?? 0.5) * viewportWidth(),
+    };
+    publishSides();
+    enforce();
     present();
   }
 
@@ -205,7 +318,7 @@ export function initSwipeTool({
     }
     // `chosen`: die Seiten sind gesetzt (Vorgabe oder Wahl); danach ändert
     // die Liste sie nur noch, wenn ein gewähltes Asset wegfällt.
-    state = { loading: true, assets: [], own: [], left: NONE, right: SWISSIMAGE, message: '', chosen: false };
+    state = { loading: true, assets: [], own: [], live: [], leftLayers: new Set(), rightLayers: new Set(), left: NONE, right: SWISSIMAGE, message: '', chosen: false };
     present();
     // Die Liste folgt dem Kartenausschnitt, dem Verzeichnis und den Layern
     // im Contents Pane – auch schon, während das Verzeichnis noch lädt.
@@ -219,10 +332,22 @@ export function initSwipeTool({
     offLayers?.();
     offLayers =
       dataManager?.subscribe?.((change) => {
-        if (state && change?.type === 'visibility' && swipeLayerIds.has(change.layerId)) void refreshList();
+        if (state && change?.type === 'visibility') void refreshList();
       }) ?? null;
     offImports?.();
     offImports = onImportsChange(imports(), () => void refreshList());
+    for (const off of offs.splice(0)) off?.();
+    offs.push(
+      onRankedImageryChange(() => {
+        // Neue Kachelebenen (Zeitachse, Nachladen) gleich auf ihre Seite legen.
+        if (state && split) enforce();
+      }),
+      map2d?.onMoveEnd?.(() => void refreshList()),
+      map2d?.onActive?.(() => state && apply()),
+      hub?.subscribe?.(({ what }) => {
+        if (state && what !== 'selection') void refreshList().then(() => split && enforce());
+      }),
+    );
     try {
       await index.ensure();
     } catch {
@@ -244,10 +369,12 @@ export function initSwipeTool({
     const entries = index.entries();
     listedFrom = entries;
     state.own = ownRasters();
+    const relayered = syncLive();
     // Das Verzeichnis wird erst eingelesen: die Befliegungen kommen mit ihm.
     if (!entries.length && index.status?.().loading) {
       state.loading = true;
-      present();
+      if (relayered && (chooseDefault() || split)) apply();
+      else present();
       return false;
     }
     const active = activeLayers();
@@ -255,7 +382,7 @@ export function initSwipeTool({
     let assets = [];
     if (products.length) {
       try {
-        assets = await assetsCovering(entries, viewExtent(viewer), products, { fetchImpl });
+        assets = await assetsCovering(entries, extent(), products, { fetchImpl });
       } catch (error) {
         console.warn('[Swipe] image list failed:', error);
       }
@@ -266,31 +393,19 @@ export function initSwipeTool({
       const kept = state.assets.find((asset) => asset.id === id);
       if (kept && layerActive(kept, active) && !assets.some((asset) => asset.id === id)) assets.push(kept);
     }
-    assets.sort(
-      (left, right) =>
-        SWIPE_PRODUCTS.indexOf(left.product) - SWIPE_PRODUCTS.indexOf(right.product) ||
-        right.time - left.time ||
-        left.id.localeCompare(right.id),
-    );
+    // Je Produkt das nächste Gebiet zur Bildmitte zuerst, darin das Neuste (assetsCovering).
+    assets.sort((left, right) => SWIPE_PRODUCTS.indexOf(left.product) - SWIPE_PRODUCTS.indexOf(right.product));
     state.assets = assets;
     state.loading = false;
-    state.message = !active.length && !state.own.length
-      ? t('Turn on DSM-Hillshade, DSM-Raster, DOP or Quick-DOP in the Contents Pane: their assets of all years in the map view are listed here.')
-      : assets.length || state.own.length
-        ? t('Drag the round handle to move the divider.')
-        : t('No special flight images in this view; SWISSIMAGE and the basemap can still be compared.');
+    state.message = state.live.length || state.own.length
+      ? t('Drag the round handle to move the divider.')
+      : t('Turn on layers in the Contents Pane: they can be combined on each side.');
     // Ein gewähltes Asset ist weggefallen (Layer aus): die Seite leeren.
-    let changed = false;
+    let changed = relayered;
     const listed = (id) => id === NONE || id === SWISSIMAGE || state.own.some((entry) => entry.id === id) || assets.some((asset) => asset.id === id);
     if (!listed(state.left)) [state.left, changed] = [NONE, true];
-    if (!listed(state.right)) [state.right, changed] = [SWISSIMAGE, true];
-    // Vorgabe: das jüngste Orthofoto (sonst das erste Asset) links,
-    // SWISSIMAGE rechts.
-    if (!state.chosen && (assets.length || state.own.length)) {
-      state.left = (assets.find((asset) => ORTHO.has(asset.product)) ?? assets[0] ?? state.own[0]).id;
-      state.chosen = true;
-      changed = true;
-    }
+    if (!listed(state.right)) [state.right, changed] = [NONE, true];
+    if (chooseDefault()) changed = true;
     // Gebiete nur nachladen, wo das Verzeichnis keines kennt (älterer Stand).
     for (const asset of assets) {
       if (asset.area || infos.has(asset.flightId)) continue;
@@ -309,7 +424,14 @@ export function initSwipeTool({
     if (!state) return;
     if (typeof patch.left === 'string') state.left = patch.left;
     if (typeof patch.right === 'string') state.right = patch.right;
-    if (patch.swap) [state.left, state.right] = [state.right, state.left];
+    for (const side of ['left', 'right']) {
+      const { id, on } = patch[`${side}Layer`] ?? {};
+      if (id) state[`${side}Layers`][on ? 'add' : 'delete'](id);
+    }
+    if (patch.swap) {
+      [state.left, state.right] = [state.right, state.left];
+      [state.leftLayers, state.rightLayers] = [state.rightLayers, state.leftLayers];
+    }
     state.chosen = true;
     apply();
   }
@@ -323,6 +445,7 @@ export function initSwipeTool({
     offLayers = null;
     offImports?.();
     offImports = null;
+    for (const off of offs.splice(0)) off?.();
     listedFrom = null;
     clearLayers();
     if (state) basemap?.releaseAutoSwiss?.('swipe');
@@ -341,6 +464,7 @@ export function initSwipeTool({
   return {
     open,
     close,
+    update,
     destroy() {
       if (destroyed) return;
       close();

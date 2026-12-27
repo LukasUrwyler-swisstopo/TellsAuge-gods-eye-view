@@ -61,6 +61,20 @@ export function stacContext({ provider, collection, item, asset }) {
   };
 }
 
+/** Ein gespeicherter Kontext (Projektdatei): fremde Eingabe, Links nur http(s). */
+export function savedContext(saved) {
+  if (!saved?.provider || !saved.collection || !saved.asset) return null;
+  return {
+    ...saved,
+    provider: { ...saved.provider, url: webUrl(saved.provider.url) },
+    collectionUrl: webUrl(saved.collectionUrl),
+    itemUrl: webUrl(saved.itemUrl),
+    properties: saved.properties ?? {},
+    asset: { ...saved.asset, href: webUrl(saved.asset.href) },
+    preview: webUrl(saved.preview),
+  };
+}
+
 const collections = new Map();
 /** Beschreibung, Lizenz und Hersteller der Collection, einmal je Sitzung; null, wenn nicht erreichbar. */
 export function collectionDetails(url, fetchImpl) {

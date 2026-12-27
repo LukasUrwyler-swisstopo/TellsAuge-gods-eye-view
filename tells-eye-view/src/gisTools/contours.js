@@ -1,3 +1,5 @@
+import { t } from '../i18n/index.js';
+
 /**
  * @file Höhenlinien aus einem Höhenraster (Marching Squares), wie das
  * Werkzeug "Contour" von RustGIS (crates/analysis/src/tools/contour.rs,
@@ -42,7 +44,7 @@ function levelIndexRange([min, max], interval, base) {
 export function contourLevels([min, max], interval, base = 0) {
   if (!(interval > 0)) return [];
   const [first, last] = levelIndexRange([min, max], interval, base);
-  if (last - first + 1 > MAX_CONTOUR_LEVELS) throw new Error('Too many contour levels for this interval');
+  if (last - first + 1 > MAX_CONTOUR_LEVELS) throw new Error(t('Too many contour levels for this interval'));
   const levels = [];
   for (let k = first; k <= last; k += 1) levels.push(base + k * interval);
   return levels;

@@ -8,10 +8,12 @@ import { initDrawExport } from '../export/drawExport.js';
 import { initCoordinateEntry } from '../coordinates/coordinateEntry.js';
 import { initCursorReadout } from '../coordinates/cursorReadout.js';
 import { initMap2d } from '../map2d/map2dView.js';
+import { createClipAreas } from '../gisTools/clipAreas.js';
 import { initGisTools } from '../gisTools/index.js';
 import { initActiveLayerSettings } from '../settings/activeLayerSettings.js';
 import { drawOrder } from '../ui/layerPanel.js';
 import { resortAllRankedImagery, setDrawRankProvider } from '../data/swissImageryOrder.js';
+import { initPaneArrangement } from '../ui/paneArrangement.js';
 import { initRightPaneSync } from '../ui/rightPaneSync.js';
 import { initMapLayout } from '../print/mapLayout.js';
 import {
@@ -21,6 +23,7 @@ import {
 } from '../data/inputOwnership.js';
 import { initGeoFileImport } from '../ui/geoFileImport.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
+import { initProjectionPrompt } from '../import/projectionPrompt.js';
 import { initOnlineImport, localImportRoute } from '../import/onlineImport.js';
 import { initAppSettings } from '../settings/settingsController.js';
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
@@ -28,22 +31,31 @@ import { initDsmDiffTool } from '../geoprocessing/dsmDiffTool.js';
 import { initProfileTool } from '../geoprocessing/profileTool.js';
 import { initMeasureTool } from '../geoprocessing/measureTool.js';
 import { initAssetExport } from '../geoprocessing/assetExport.js';
+import { initProjectTools } from '../project/projectTools.js';
 import { initSwipeTool } from '../geoprocessing/swipeTool.js';
 import { initAssetPick } from '../geoprocessing/assetPick.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { initStacMonitor } from '../stacMonitor/stacMonitorTool.js';
 import { initMapViewers } from './mapViewers.js';
-import { loaderIntroFinished } from './loaderIntro.js';
+import { loaderIntro } from './loaderIntro.js';
+import { playProjectionChange } from './introProjection.js';
+import { waitForStacItems } from './loaderStacCount.js';
+import { sampleView } from './introSample.js';
+import { startupHasSharedView } from '../camera.js';
 import { createFeatureHub } from '../features/featureHub.js';
 import { createGlobeRenderer } from '../features/globeRenderer.js';
+import { createPerimeterPainter } from '../gisTools/stacPerimeter.js';
 import { createMapOverlay } from '../features/overlay.js';
+import { createFlashPainter } from '../features/flashPainter.js';
 import { createLabelPainter, createSelectionPainter } from '../features/painters.js';
 import { initFeatureEditor } from '../features/editController.js';
 import { requestExport } from '../export/exportDialog.js';
+import { initContentsController } from '../features/contentsController.js';
 import { initAttributeTables } from '../features/attributeController.js';
 import { FEATURE_LAYERS_ID, padBox } from '../features/featureLayersLayer.js';
 import { ANALYSIS_LAYER_ID } from '../gisTools/analysisLayer.js';
 import { zoomToExtent } from '../ui/zoomToLayer.js';
+import { builtinDescriptor } from '../ui/layerPanel/builtinDescriptor.js';
 import { initViewHistory } from '../ui/viewHistory.js';
 import { initAssetsInView } from '../time/assetsInView.js';
 import { worldClock } from '../time/worldClock.js';
@@ -197,6 +209,7 @@ export function createApplicationTools({
     viewer,
     navigation: styleManager,
     ground: operations.surface?.groundFloor,
+    markFlatMap: (point) => map2d?.mark(point),
     publish: (view) => displayStore.publishCoordinateEntry(view),
     connect: connectDisplay,
   });
@@ -257,6 +270,11 @@ export function createApplicationTools({
     offAssetMap();
     assetsInView.destroy();
   });
+  // Panes: eigene Breite und Anordnung der Register.
+  const paneArrangement = initPaneArrangement({
+    setPanelCollapsed: (...args) => styleManager.setPanelCollapsed(...args),
+  });
+  defer(() => paneArrangement.destroy());
   // Rechte Register folgen der Layerauswahl (Layout ArcGIS Pro).
   const rightPaneSync = initRightPaneSync({
     setPanelCollapsed: (...args) => styleManager.setPanelCollapsed(...args),
@@ -292,6 +310,24 @@ export function createApplicationTools({
     for (const entry of dataManager.layers.values()) entry.module?.setNotifier?.(null);
   });
   const geoPublisher = (slot) => (view) => displayStore.publishGeo(slot, view);
+  // Auch Polygone aus Feature-Layern und lokalen Dateien; Gezeichnetes zuletzt.
+  const featureAreas = {
+    ...annotations,
+    list: () => [...featureHub.polygonMarks(), ...annotations.list()],
+    lines: () => featureHub.lineMarks(),
+    onChange(listener) {
+      const offs = [annotations.onChange?.(listener), featureHub.subscribe(({ what }) => what === 'data' && listener())];
+      return () => offs.forEach((off) => typeof off === 'function' && off());
+    },
+  };
+  // Zuschneiden in den rechnenden Werkzeugen: dieselben Polygone und eigene Clip-Perimeter.
+  const clipAreas = createClipAreas({
+    base: featureAreas,
+    sketchArea: (options) => gisTools.sketchArea(options),
+    showPerimeter: (area) => perimeterPainter?.show(area),
+    onSketch: (active) => displayStore.publishGeo('clipSketch', active ? {} : null),
+    toast,
+  });
   const geoTools = [
     initMeasureTool({
       viewer,
@@ -309,6 +345,8 @@ export function createApplicationTools({
     initDsmDiffTool({
       viewer,
       dataManager,
+      map2d,
+      annotations: clipAreas,
       publish: geoPublisher('dsmDiff'),
       connect: connectDisplay,
     }),
@@ -316,12 +354,17 @@ export function createApplicationTools({
       viewer,
       basemap: data.basemap,
       dataManager,
+      map2d,
+      hub: featureHub,
       publish: geoPublisher('swipe'),
       connect: connectDisplay,
     }),
     initAssetExport({
       viewer,
       dataManager,
+      map2d,
+      annotations: featureAreas,
+      hub: featureHub,
       publish: geoPublisher('assetExport'),
       connect: connectDisplay,
     }),
@@ -343,19 +386,13 @@ export function createApplicationTools({
   const measureTool = geoTools[0];
   // Ribbon ▸ STAC-Suche, Raster- und Punktwolken-Funktionen (nach RustGIS):
   // Panels im Bereich "Werkzeuge", Ergebnisse unter "Temporäre Layer".
+  let flashPainter = null;
+  let perimeterPainter = null;
   const gisTools = initGisTools({
     viewer,
     dataManager,
-    // Auch Polygone aus Feature-Layern und lokalen Dateien; Gezeichnetes zuletzt.
-    annotations: {
-      ...annotations,
-      list: () => [...featureHub.polygonMarks(), ...annotations.list()],
-      lines: () => featureHub.lineMarks(),
-      onChange(listener) {
-        const offs = [annotations.onChange?.(listener), featureHub.subscribe(({ what }) => what === 'data' && listener())];
-        return () => offs.forEach((off) => typeof off === 'function' && off());
-      },
-    },
+    annotations: clipAreas,
+    featureHub,
     map2d,
     publish: (id, view) => displayStore.publishGisTool(id, view),
     publishExport: (view) => displayStore.publishGeo('exportDialog', view),
@@ -363,6 +400,8 @@ export function createApplicationTools({
     toast,
     // STAC-Suche: Shapefile, GeoJSON und KML wie lokale Dateien.
     importFiles: (files) => localFiles?.importFiles(files),
+    showPerimeter: (area) => perimeterPainter?.show(area),
+    flashBox: (box, options) => (box ? flashPainter?.show(box, options) : flashPainter?.cancel()),
     // Werkzeuge (z.B. Zonenstatistik) können eine Fläche zeichnen lassen.
     startDrawing: (shape) => {
       // Die Asset-Wahl per Klick gibt den Zeiger frei.
@@ -389,6 +428,12 @@ export function createApplicationTools({
   // Beschriftung, Selektion und Editieren über Globus und 2D-Karte.
   const overlay = createMapOverlay({ viewer, map2d });
   defer(() => overlay.destroy());
+  // STAC-Suche: die Bounding Box des Items unter dem Zeiger, eisblau.
+  flashPainter = createFlashPainter({ refresh: () => overlay.refresh() });
+  overlay.addPainter(flashPainter);
+  // STAC-Suche: Umriss des gezeichneten Such-Perimeters (kein Layer).
+  perimeterPainter = createPerimeterPainter({ refresh: () => overlay.refresh() });
+  overlay.addPainter(perimeterPainter);
   let localFiles = null;
   const featureEditor = initFeatureEditor({
     viewer,
@@ -426,6 +471,30 @@ export function createApplicationTools({
   });
   defer(() => attributeTables.destroy());
   defer(watch(() => workspaceStore.active, () => attributeTables.tabChanged()));
+  // Contents Pane: Register, Symbole und Menü der rechten Maustaste.
+  const importedModule = () => dataManager.layers.get(IMPORTED_LAYERS_ID)?.module;
+  /** Angaben für "Layer-Eigenschaften": das Ergebnis bzw. der Import selbst, sonst der Steckbrief des Layers. */
+  function describeSource({ layerId, subId }) {
+    const module = dataManager.layers.get(layerId)?.module;
+    if (subId) return module?.factsOf?.(subId) ?? null;
+    return builtinDescriptor(layerId, module);
+  }
+  const contentsPane = initContentsController({
+    hub: featureHub,
+    publish: (view) => displayStore.publishGeo('contents', view),
+    connect: connectDisplay,
+    choose: (id) => {
+      attributeTables.setLayer(id);
+      featureEditor.setLayer(id);
+    },
+    ensureVisible: () => enableLayer(FEATURE_LAYERS_ID, 'group:Temporary layers'),
+    copyImport: (id) => importedModule()?.copyEntry?.(id) ?? null,
+    describeSource,
+    session: () => featureEditor.session,
+    stopEdit: () => displayStore.act('stopFeatureEdit', true),
+    toast,
+  });
+  defer(() => contentsPane.destroy());
   const offLabels = overlay.addPainter(createLabelPainter(featureHub));
   const offSelection = overlay.addPainter(createSelectionPainter(featureHub, { hidden: () => featureEditor.editedKey() }));
   const offOverlay = featureHub.subscribe(() => overlay.refresh());
@@ -459,20 +528,24 @@ export function createApplicationTools({
   if (map2d) {
     const DRAW_TYPES = { area: 'Polygon', route: 'LineString', pin: 'Point' };
     const stopMapTools = watch(
-      () => [
-        displayStore.draw?.active,
-        displayStore.draw?.shape,
-        displayStore.measure?.open,
-        displayStore.measure?.mode,
-        displayStore.probe?.active,
-        displayStore.gisTools?.['point-series']?.picking,
-        Boolean(displayStore.assetPick),
+      // Einzelne Quellen: sonst begänne mit jeder Meldung eines Werkzeugs das Zeichnen neu.
+      [
+        () => displayStore.draw?.active,
+        () => displayStore.draw?.shape,
+        () => displayStore.measure?.open,
+        () => displayStore.measure?.mode,
+        () => displayStore.probe?.active,
+        () => displayStore.gisTools?.['point-series']?.picking,
+        () => Boolean(displayStore.assetPick),
+        () => Boolean(displayStore.gisTools?.['stac-search']?.sketching || displayStore.clipSketch),
       ],
-      ([drawActive, drawShape, measureOpen, measureMode, probeActive, seriesPicking, assetPicking]) => {
+      ([drawActive, drawShape, measureOpen, measureMode, probeActive, seriesPicking, assetPicking, areaSketching]) => {
         if (assetPicking)
           map2d.setTool({ kind: 'probe', onClick: (lonLat, anchor) => assetPick.pickLonLat(lonLat, anchor) });
         else if (seriesPicking)
           map2d.setTool({ kind: 'probe', onClick: (lonLat) => gisTools.pickAt(lonLat) });
+        else if (areaSketching)
+          map2d.setTool({ kind: 'perimeter', type: 'Polygon', onDone: (coordinates) => gisTools.sketchLonLat(coordinates) });
         else if (drawActive)
           map2d.setTool({
             kind: 'draw',
@@ -534,11 +607,13 @@ export function createApplicationTools({
   const importedLayers = dataManager.layers.get(IMPORTED_LAYERS_ID)?.module ?? null;
   if (importedLayers) {
     let localFileCount = 0;
+    // Die Features (samt Bearbeitung) führt der Feature-Hub.
+    const localFileApi = Object.assign(Object.create(geoFileImport ?? null), { describeExport: (id) => featureHub.exportDescriptor(id) });
     const stopMirror = watch(
       () => displayStore.geoImport,
       (view) => {
         const rows = view?.rows ?? [];
-        importedLayers.setLocalFiles(rows, geoFileImport);
+        importedLayers.setLocalFiles(rows, localFileApi);
         if (rows.length > localFileCount && !dataManager.layers.get(IMPORTED_LAYERS_ID)?.enabled) {
           void dataManager.setEnabled(IMPORTED_LAYERS_ID, true, { origin: 'user' }).catch(() => {});
           openLayerGroup('group:Imported layers');
@@ -557,6 +632,11 @@ export function createApplicationTools({
     toast: showToast,
   });
   defer(() => onlineImport?.destroy());
+  // Daten in einem anderen Koordinatensystem: Projektion der Karte wechseln?
+  if (map2d && importedLayers) {
+    const projectionPrompt = initProjectionPrompt({ map2d, imports: importedLayers, viewer, publish: geoPublisher('projectionPrompt'), connect: connectDisplay, toast: showToast });
+    defer(() => projectionPrompt.destroy());
+  }
   // Register "Einstellungen": Karte, Koordinaten, Daten (settings/).
   const appSettings = initAppSettings({
     viewer,
@@ -566,6 +646,31 @@ export function createApplicationTools({
     toast: showToast,
   });
   defer(() => appSettings?.destroy());
+  // Ribbon ▸ Projekt: alles in eine Datei speichern bzw. daraus herstellen.
+  const projectTools = initProjectTools({
+    app: {
+      viewer,
+      dataManager,
+      shell: styleManager,
+      settings: appSettings.store,
+      basemap: data.basemap,
+      map2d,
+      mapViewers,
+      clock: worldClock,
+      drawOrder,
+      hub: featureHub,
+      annotations,
+      files: geoFileImport,
+      profiles: geoTools[1],
+      fetchImpl: (...args) => globalThis.fetch(...args),
+    },
+    display: displayStore,
+    workspace: workspaceStore,
+    publish: geoPublisher('project'),
+    connect: connectDisplay,
+    toast: showToast,
+  });
+  defer(() => projectTools.destroy());
   // DATA ▸ Recent Imagery: the box tool claims the pointer like Draw and the
   // panel lives on the right rail, so both belong to the application
   // lifetime. The tileset lets the layer drape while the globe is hidden.
@@ -614,13 +719,25 @@ export function createApplicationTools({
     // zeichnete der Globus sonst alle Esri-Kacheln auf einmal (gemessen in
     // Swiftshader: über 30 s blockiert).
     const loaderStatus = loadingScreen?.querySelector?.('.loader-status');
+    const intro = loaderIntro();
+    const sharedView = startupHasSharedView();
     defer(
       startChrome({
         loadingScreen,
         styleManager,
         dataManager,
         signal,
-        intro: loaderIntroFinished(),
+        // Das Intro endet als ASCII-Bild der Startansicht, in der Karte unter den Panes.
+        land: (loaded) =>
+          intro.land({
+            loaded,
+            sample: (...args) => sampleView(viewer, ...args),
+            host: viewer.container,
+            // Bilder je Sekunde des verdeckten Globus während des Flugs; null = wie immer.
+            pace: (rate) => {
+              if (!viewer.isDestroyed()) viewer.targetFrameRate = rate ?? undefined;
+            },
+          }),
         waitForView: () => {
           if (loaderStatus) loaderStatus.textContent = t('Loading the display data …');
           const shown = mapStackController
@@ -628,14 +745,23 @@ export function createApplicationTools({
             : tileset;
           return waitForStartView({ viewer, tileset: shown, signal });
         },
-        onHidden: () => {
-          if (!scene.releaseBaseImagery?.()) return;
-          // Im Ruhemodus rendert Cesium nur auf Anforderung: weiter rendern,
-          // bis Esri für den Blick geladen ist (höchstens eine Minute).
-          void waitForStartView({
-            viewer,
-            signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
-          });
+        onHidden: (loaded) => {
+          // Die Zeichen formen sich zu den Bildpunkten der Karte; danach von selbst in die
+          // LV95-Karte (nicht bei einem geteilten Blick).
+          void (async () => {
+            await loaded;
+            // Auch die STAC-Items sollen am Schluss da sein; lange gewartet wird nicht.
+            if (intro.enabled) await waitForStacItems({ signal });
+            if (signal.aborted) return;
+            const revealed = intro.reveal();
+            if (scene.releaseBaseImagery?.())
+              // Im Ruhemodus rendert Cesium nur auf Anforderung: weiter rendern,
+              // bis Esri für den Blick geladen ist (höchstens eine Minute).
+              void waitForStartView({ viewer, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) });
+            await revealed;
+            if (!intro.enabled || sharedView || !map2d || signal.aborted) return;
+            await playProjectionChange({ viewer, map2d, signal });
+          })().catch((error) => console.warn('[Start] projection change:', error));
         },
       }),
     );

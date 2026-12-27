@@ -44,10 +44,17 @@ const POLL_MS = 500;
 /** Rang unter allen Schweizer Ebenen (siehe `swissImageryOrder.js`). */
 const BASE_ORTHO_RANK = -1;
 /** Reihenfolge im Contents Pane; was nicht verfügbar ist, entfällt (Bing nicht gelistet). */
-const LISTED = ['photoreal', SWISS_STACK_ID, 'esri-imagery', 'osm'];
+const LISTED = ['photoreal', SWISS_STACK_ID, 'swisstopo-lk-color', 'esri-imagery', 'osm'];
+/**
+ * Karten nur der Schweiz: sonst wäre die Erde weiss. Verlässt die Kamera die
+ * Schweiz (z.B. "Geoid" für die ganze Erde), gilt Google 3D; ist die Schweiz
+ * wieder im Bild, kehrt die gewählte Karte zurück (Vorgabe von Lukas, 2026-12-28).
+ */
+const SWISS_MAPS = new Set(['swisstopo-lk-color', 'swisstopo-lk-gray', 'swissimage-2d', 'osm-ch']);
 /** Kurzbeschreibung je Karte unter dem Namen. */
 const DESCRIPTIONS = Object.freeze({
   photoreal: msg('Google Photorealistic 3D Tiles'),
+  'swisstopo-lk-color': msg('National map of Switzerland, all scales (Switzerland only)'),
   'esri-imagery': msg('Satellite and aerial images worldwide (Esri World Imagery)'),
   osm: msg('OpenStreetMap: roads, places, land use'),
 });
@@ -146,6 +153,8 @@ export function createBasemapControl({
   let darkCanvasAuto = false;
   /** Die Basemap, die ausserhalb der Schweiz gilt. */
   let previousId = null;
+  /** Schweizer Karte, die ausserhalb durch `standInId` ersetzt ist: {id, standInId}, oder null. */
+  let awaySwissMap = null;
   let inside = false;
   let switching = false;
   /** Eigenes SWISSIMAGE-Orthofoto unter den Ebenen: { layer, collection }. */
@@ -254,6 +263,23 @@ export function createBasemapControl({
     if (destroyed || switching) return;
     locate();
     const active = activeId();
+    if (!inside && SWISS_MAPS.has(active)) {
+      const standInId = fallbackId();
+      if (standInId) {
+        awaySwissMap = { id: active, standInId };
+        void switchTo(standInId);
+        notify();
+        return;
+      }
+    } else if (inside && awaySwissMap) {
+      const { id, standInId } = awaySwissMap;
+      awaySwissMap = null;
+      if (active === standInId && controller.isStackAvailable(id)) {
+        void switchTo(id);
+        notify();
+        return;
+      }
+    }
     // Alpen kommen ins Bild bzw. verschwinden: swisstopo 3D bzw. zurück.
     const seen = inside && seesAlps();
     if (seen === alpsCandidate) alpsStreak += 1;
@@ -263,7 +289,8 @@ export function createBasemapControl({
     }
     if (alpsStreak >= alpsStablePolls && seen !== alpsVisible) {
       alpsVisible = seen;
-      if (seen && !swissPreferred && controller.isStackAvailable(SWISS_STACK_ID)) {
+      // Eine gewählte Schweizer Karte bleibt, auch wenn Alpen ins Bild kommen.
+      if (seen && !swissPreferred && !SWISS_MAPS.has(active) && controller.isStackAvailable(SWISS_STACK_ID)) {
         swissPreferred = true;
         alpsAuto = true;
         returnPending = false;
@@ -327,8 +354,9 @@ export function createBasemapControl({
         swissAuto = false;
       }
       alpsAuto = false;
+      awaySwissMap = null;
     }
-    if (active !== SWISS_STACK_ID) previousId = active;
+    if (active !== SWISS_STACK_ID && !SWISS_MAPS.has(active)) previousId = active;
     syncOrtho();
     applyCanvas();
     notify();
@@ -344,7 +372,7 @@ export function createBasemapControl({
       const swiss = id === SWISS_STACK_ID;
       // Nicht verfügbare Karten entfallen, ausser Google 3D (mit Begründung).
       if (!stack.available && id !== 'photoreal') continue;
-      const available = stack.available && (!swiss || inside);
+      const available = stack.available && (!(swiss || SWISS_MAPS.has(id)) || inside);
       let meta = DESCRIPTIONS[id] ? t(DESCRIPTIONS[id]) : '';
       if (swiss) {
         meta = t('swissALTI3D + SWISSIMAGE');
@@ -357,6 +385,7 @@ export function createBasemapControl({
               : t('selectable once Switzerland fills the view')
           }`;
       } else if (!stack.available) meta = String(stack.unavailableReason || '');
+      else if (!available) meta += ` · ${t('selectable once Switzerland fills the view')}`;
       options.push({
         id,
         label: stack.label,
@@ -373,7 +402,7 @@ export function createBasemapControl({
       const listed = options.find((entry) => entry.id === stack.id);
       const item = listed
         ? { ...listed }
-        : { id: stack.id, label: stack.label, meta: '', selected: stack.id === active, available: stack.available !== false };
+        : { id: stack.id, label: stack.label, meta: '', selected: stack.id === active, available: stack.available !== false && (!SWISS_MAPS.has(stack.id) || inside) };
       gallery.push({ ...item, kind: stack.kind, thumb: BASEMAP_THUMBS[stack.id] || '' });
       if (!listed && stack.id === active) options.push(item);
     }
@@ -428,7 +457,8 @@ export function createBasemapControl({
       swissAuto = false;
       alpsAuto = false;
       returnPending = false;
-      if (swiss && activeId() !== SWISS_STACK_ID) previousId = activeId();
+      awaySwissMap = null;
+      if (swiss && activeId() !== SWISS_STACK_ID && !SWISS_MAPS.has(activeId())) previousId = activeId();
       if (activeId() !== id) await switchTo(id);
       else notify();
       return true;
@@ -444,6 +474,7 @@ export function createBasemapControl({
       if (destroyed) return false;
       swissPreferred = false;
       swissAuto = false;
+      awaySwissMap = null;
       // Die Alpen-Regel beginnt neu (Startansicht).
       alpsAuto = false;
       alpsVisible = false;

@@ -128,7 +128,9 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   };
 
   // ── Meldung an die Ansichten ──
-  const selectableLayers = () => hub.layers().filter((layer) => layer.visible);
+  // Register "Auswahl" und "Fangen" im Contents Pane schränken die Layer ein.
+  const selectableLayers = () => hub.layers().filter((layer) => layer.visible && layer.selectable !== false);
+  const snapLayers = () => hub.layers().filter((layer) => layer.visible && layer.snappable !== false);
   const layerOptions = (list) => list.map((layer) => ({ value: layer.id, label: hub.nameOf(layer) }));
   const modeField = (value) => ({
     id: 'mode',
@@ -181,7 +183,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (!list.some((layer) => layer.id === form.layer)) form.layer = (session && list.some((layer) => layer.id === session.layerId) ? session.layerId : list[0]?.id) ?? '';
     const fields = [...Object.entries(VIRTUAL_FIELDS).filter(([id]) => id !== '@coordinates').map(([value, label]) => ({ value, label: t(label) })), ...hub.fieldsOf(form.layer).map((name) => ({ value: name, label: name }))];
     if (!fields.some((option) => option.value === form.field)) form.field = fields.at(-1)?.value ?? '';
-    const choices = form.layer && !['@area', '@length'].includes(form.field) ? fieldChoices(hub.featuresOf(form.layer), form.field) : [];
+    const choices = form.layer && !['@area', '@length'].includes(form.field) ? fieldChoices(hub.shownOf(form.layer), form.field) : [];
     return {
       open: true,
       note: t('Selects the features whose attribute meets the condition.'),
@@ -215,7 +217,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     const form = forms.create;
     return {
       open: true,
-      note: t('Creates a new, empty layer for one kind of geometry. It can be edited right away: "Draw" in "Edit Features" adds features to it.'),
+      note: t('Creates a new, empty layer for one kind of geometry. It can be edited right away: "Draw" in "Create/Edit Features" adds features to it.'),
       fields: [
         { id: 'geometry', type: 'segmented', label: t('Feature class'), value: form.geometry, options: Object.entries(FEATURE_CLASSES).map(([value, label]) => ({ value, label: t(label) })) },
         { id: 'name', type: 'text', label: t('Layer name'), value: form.name, placeholder: t('Optional'), submit: 'create' },
@@ -230,7 +232,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (session) finishEdit(true);
     if (!startEdit(hub.createLayer({ name: name.trim(), geometry }).id, { fresh: true })) return;
     forms.create = { geometry: '', name: '' };
-    say('ok', t('"{name}" is ready for editing: choose "Draw" in "Edit Features" to add features.', { name: hub.nameOf(layerOf()) }));
+    say('ok', t('"{name}" is ready for editing: choose "Draw" in "Create/Edit Features" to add features.', { name: hub.nameOf(layerOf()) }));
   }
 
   /** Dropdown "Layer": die vorhandenen Layer des Contents Pane, die sich editieren lassen. */
@@ -241,7 +243,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     return [
       { value: '', label: t('Choose a layer …') },
       ...of('feature').map((option) => ({ ...option, group: temporary })),
-      ...of('drawings').map((option) => ({ ...option, label: `${option.label} (KML-draw)`, group: temporary })),
+      ...of('drawings').map((option) => ({ ...option, label: `${option.label}`, group: temporary })),
       ...of('import').map((option) => ({ ...option, group: t('Imported layers') })),
       ...of('result').map((option) => ({ ...option, label: t('{name} (edit a copy)', { name: option.label }), group: t('Calculated layers') })),
     ];
@@ -412,7 +414,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (tool === 'reshape') return t('Draw a line that crosses the edge of the feature twice; double-click finishes. The larger part remains.');
     if (tool === 'hole') return t('Draw the hole inside the polygon; double-click finishes.');
     if (tool === 'split') return t('Draw a line across the feature; double-click finishes.');
-    return session ? t('The layer is editable: add features with "Draw", or select one and choose a tool in "Edit Features".') : '';
+    return session ? t('The layer is editable: add features with "Draw", or select one and choose a tool in "Create/Edit Features".') : '';
   }
 
   function present() {
@@ -437,7 +439,8 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
         count: features().length,
       },
       // Layer mit Stift im Contents Pane (RowSublayers.vue).
-      editable: hub.layers().map((layer) => layer.id),
+      editable: hub.layers().filter((layer) => !layer.locked).map((layer) => layer.id),
+      snapping,
       selected: hub.selectionCount(),
       selectable: selectableLayers().length > 0,
       vertexEditor: vertexEditor(),
@@ -456,6 +459,11 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (session) finishEdit(true);
     say(null);
     let layer = hub.get(id);
+    if (layer?.locked) {
+      say('warn', t('"{name}" is not editable: allow it in the Editing tab of the Contents pane.', { name: hub.nameOf(layer) }));
+      present();
+      return false;
+    }
     let sourceId = null;
     if (layer?.kind === 'result') {
       const list = hub.featuresOf(layer);
@@ -542,6 +550,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (!accept(geometry)) return present();
     const id = hub.newFeatureId();
     commit([...features(), { id, name: '', geometry, properties: {} }], [id]);
+    if (!hub.shownOf(session.layerId).some((feature) => feature.id === id)) toast(t('The new feature does not meet the definition query of the layer and stays hidden until it does.'));
   }
 
   // ── Skizze ──
@@ -587,7 +596,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   function targetsFor(geometry, kinds) {
     const usable = (list) => list.filter((feature) => kinds.includes(kindOf(feature.geometry)));
     const selected = usable(chosen());
-    return (selected.length ? selected : usable(features())).filter((feature) => !feature.hidden && intersects(feature.geometry, geometry));
+    return (selected.length ? selected : usable(hub.shownOf(session.layerId))).filter((feature) => !feature.hidden && intersects(feature.geometry, geometry));
   }
 
   function finishSketch() {
@@ -657,11 +666,11 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     const near = [lonLat[0], lonLat[1], lonLat[0], lonLat[1]];
     const rank = { point: 0, line: 1, polygon: 2 };
     let best = null;
-    const list = selectableLayers().filter((layer) => !layerId || layer.id === layerId);
+    const list = hub.layers().filter((layer) => layer.visible && (layerId ? layer.id === layerId : layer.selectable !== false || layer.id === session?.layerId));
     // Beim Editieren kommt der bearbeitete Layer zuerst.
     list.sort((a, b) => Number(b.id === session?.layerId) - Number(a.id === session?.layerId));
     list.forEach((layer, order) => {
-      for (const feature of [...hub.featuresOf(layer)].reverse()) {
+      for (const feature of [...hub.shownOf(layer)].reverse()) {
         const box = boxOf(feature.geometry);
         if (feature.hidden || !box || !boxesWithin(near, box, metres * 2)) continue;
         const distance = distanceBetween(point, feature.geometry);
@@ -704,8 +713,8 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
         }
       }
     };
-    for (const layer of selectableLayers())
-      for (const feature of hub.featuresOf(layer)) {
+    for (const layer of snapLayers())
+      for (const feature of hub.shownOf(layer)) {
         if (feature.hidden || `${layer.id}|${feature.id}` === skip) continue;
         const box = boxOf(feature.geometry);
         if (box && boxesWithin(here, box, metres)) visit(feature.geometry);
@@ -948,7 +957,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     const box = bboxOf(area);
     const pairs = [];
     for (const layer of selectableLayers())
-      for (const feature of hub.featuresOf(layer)) {
+      for (const feature of hub.shownOf(layer)) {
         const own = boxOf(feature.geometry);
         if (!feature.hidden && own && boxesWithin(own, box, 0) && intersects(feature.geometry, area)) pairs.push([layer.id, feature.id]);
       }
@@ -1119,20 +1128,20 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   function runLocation() {
     const form = forms.location;
     const sources =
-      form.source === '@selection' ? [...hub.selection()].flatMap(([id, ids]) => ids.map((fid) => hub.feature(id, fid)).filter(Boolean)) : hub.featuresOf(form.source).filter((feature) => !feature.hidden);
+      form.source === '@selection' ? [...hub.selection()].flatMap(([id, ids]) => ids.map((fid) => hub.feature(id, fid)).filter(Boolean)) : hub.shownOf(form.source).filter((feature) => !feature.hidden);
     const pairs = [];
     for (const layer of selectableLayers()) {
       if (form.target !== 'all' && layer.id !== form.target) continue;
       // Bei "alle Layer" zählen die Bezugsobjekte nicht zu ihrem eigenen Ergebnis.
       if (form.target === 'all' && layer.id === form.source) continue;
-      for (const feature of byLocation(hub.featuresOf(layer).filter((entry) => !entry.hidden), sources, form.relation, Math.max(0, Number(form.distance) || 0))) pairs.push([layer.id, feature.id]);
+      for (const feature of byLocation(hub.shownOf(layer).filter((entry) => !entry.hidden), sources, form.relation, Math.max(0, Number(form.distance) || 0))) pairs.push([layer.id, feature.id]);
     }
     hub.select(pairs, form.mode);
     form.message = { kind: pairs.length ? 'ok' : 'warn', text: tn(pairs.length, '{count} feature meets the condition.', '{count} features meet the condition.', { count: formatNumber(pairs.length) }) };
   }
   function runAttributes() {
     const form = forms.attributes;
-    const found = byAttribute(hub.featuresOf(form.layer).filter((feature) => !feature.hidden), form.field, form.operator, form.value);
+    const found = byAttribute(hub.shownOf(form.layer).filter((feature) => !feature.hidden), form.field, form.operator, form.value);
     hub.select(found.map((feature) => [form.layer, feature.id]), form.mode);
     form.message = { kind: found.length ? 'ok' : 'warn', text: tn(found.length, '{count} feature meets the condition.', '{count} features meet the condition.', { count: formatNumber(found.length) }) };
   }
@@ -1181,13 +1190,13 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     const pairs = [];
     for (const layer of selectableLayers()) {
       if (only && layer.id !== only) continue;
-      for (const feature of hub.featuresOf(layer)) if (!feature.hidden && !(invert && hub.isSelected(layer.id, feature.id))) pairs.push([layer.id, feature.id]);
+      for (const feature of hub.shownOf(layer)) if (!feature.hidden && !(invert && hub.isSelected(layer.id, feature.id))) pairs.push([layer.id, feature.id]);
     }
     hub.select(pairs);
     present();
   }
-  function zoomSelected() {
-    const list = [...hub.selection()].flatMap(([id, ids]) => ids.map((fid) => hub.feature(id, fid)).filter(Boolean));
+  function zoomSelected(layerId = null) {
+    const list = [...hub.selection()].filter(([id]) => !hub.get(layerId) || id === layerId).flatMap(([id, ids]) => ids.map((fid) => hub.feature(id, fid)).filter(Boolean));
     const all = list.map((feature) => bboxOf(feature.geometry)).filter(Boolean);
     if (all.length) zoomTo(all.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]));
   }
@@ -1380,6 +1389,12 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   present();
 
   return {
+    /** Layer für "Nach Attributen auswählen" (im Contents Pane gewählt). */
+    setLayer(id) {
+      if (forms.attributes.layer === id) return;
+      Object.assign(forms.attributes, { layer: id, value: '', message: null });
+      present();
+    },
     /** Änderung der Attributtabelle am Layer in Bearbeitung: in dessen Verlauf aufnehmen. */
     commitTo(layerId, next, change) {
       if (session?.layerId !== layerId) return false;

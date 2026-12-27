@@ -14,7 +14,6 @@ import PhoneTabBar from './panels/PhoneTabBar.vue';
 import VoiceControl from './panels/VoiceControl.vue';
 import AnalysisRibbon from './panels/AnalysisRibbon.vue';
 import RegisterRibbon from './panels/RegisterRibbon.vue';
-import ShareRibbon from './panels/ShareRibbon.vue';
 import ProbePopup from './panels/ProbePopup.vue';
 import DrawExportDialog from './panels/DrawExportDialog.vue';
 import CursorReadout from './panels/CursorReadout.vue';
@@ -26,8 +25,11 @@ import WorkspaceView from './workspace/WorkspaceView.vue';
 import { useWorkspaceStore } from '../stores/workspace.js';
 import { activateTool } from '../toolExclusivity.js';
 import { TOOL_PANE_ID } from '../stores/toolPane.js';
-import { toolTip, useRibbonTools } from '../ribbonTools.js';
+import { toolTip } from '../ribbonTools.js';
 import CoordinateEntryDialog from './panels/CoordinateEntryDialog.vue';
+import ProjectionPrompt from './panels/ProjectionPrompt.vue';
+import PlacesDialog from './panels/PlacesDialog.vue';
+import CloseProjectDialog from './panels/CloseProjectDialog.vue';
 import OnlineImportDialog from './panels/OnlineImportDialog.vue';
 import { attachRibbonFit } from '../ribbonFit.js';
 import ExportPropertiesDialog from './panels/ExportPropertiesDialog.vue';
@@ -51,11 +53,6 @@ const toggleCoordinateEntry = () => {
   }
   activateTool('coordinate-entry', () => display.act('toggleCoordinateEntry'), { display, workspace });
 };
-// Suche ▸ STAC - Item/Asset: derselbe Knopf wie im Bereich "Werkzeuge".
-const { search: searchTools } = useRibbonTools();
-const stacTool = computed(() => searchTools.value.find((tool) => tool.id === 'stac-monitor') ?? null);
-// Gleich neben dem STAC-Monitor: die STAC-Suche (gisTools/stacSearchTool.js).
-const stacSearchTool = computed(() => searchTools.value.find((tool) => tool.id === 'stac-search') ?? null);
 // LocationControls publishes the location tray; pills call the controls,
 // and the search field keeps their listeners.
 const { view: loc, controls: locationControls } = storeToRefs(useLocationStore());
@@ -109,9 +106,6 @@ const { reticles } = storeToRefs(usePointerReticleStore());
     <div class="panel-glow"></div>
     <div class="location-inner">
       <div class="location-toolbar">
-        <!-- Suche ▸ STAC - Item/Asset, vor "Ort / Suche" (nur im Layout ArcGIS Pro; ribbonTools.js) -->
-        <button v-if="stacTool" id="stac-monitor-toggle" class="analysis-tool" :class="{ active: stacTool.pressed }" type="button" data-tool="stac-monitor" :aria-pressed="String(stacTool.pressed)" :title="toolTip(stacTool)" @click="stacTool.run()"><span class="material-symbols-outlined" aria-hidden="true">{{ stacTool.icon }}</span><span class="analysis-tool-label">{{ stacTool.label }}</span></button>
-        <button v-if="stacSearchTool" id="stac-search-toggle" class="analysis-tool" :class="{ active: stacSearchTool.pressed }" type="button" data-tool="stac-search" :aria-pressed="String(stacSearchTool.pressed)" :title="toolTip(stacSearchTool)" @click="stacSearchTool.run()"><span class="material-symbols-outlined" aria-hidden="true">{{ stacSearchTool.icon }}</span><span class="analysis-tool-label">{{ stacSearchTool.label }}</span></button>
         <button id="location-bar-toggle" class="dock-tray-toggle" type="button" data-dock-toggle-target="location-bar" aria-controls="location-bar-popover" :aria-expanded="String(panels['location-bar']?.collapsed === false)" :aria-label="trayWords('location-bar', t('LOCATION'), t('Expand LOCATION'))" :title="toolTip({ label: t('Place / search'), title: t('Search any location') })">
           <!-- Layout ArcGIS Pro: "Ort / Suche" mit Lupe (arcgis.css); sonst "LOCATION". -->
           <span class="location-toolbar-label"><span class="dock-label-icon dock-label-icon-location" aria-hidden="true"></span><span class="location-toolbar-name">{{ t('LOCATION') }}</span><span class="location-toolbar-ribbon-name">{{ t('Place / search') }}</span></span>
@@ -143,17 +137,16 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   </div>
   </template>
   <RegisterRibbon />
+  <ToolGroupRibbon group-id="project-ribbon" group="project" :label="t('Project')" />
   <ToolGroupRibbon group-id="view-ribbon" group="view" :label="t('View')" />
   <ToolGroupRibbon group-id="selection-ribbon" group="selection" :label="t('Selection', { context: 'tool group' })" />
   <CreateRibbon />
-  <ToolGroupRibbon group-id="edit-ribbon" group="edit" :label="t('Edit Features')" />
   <ToolGroupRibbon group-id="attributes-ribbon" group="attributes" :label="t('Attribute table')" />
   <AnalysisRibbon />
-  <ToolGroupRibbon group-id="heights-ribbon" group="heights" :label="t('Raster DSM/DTM functions')" />
-  <ToolGroupRibbon group-id="pointcloud-ribbon" group="pointcloud" :label="t('DSM/DTM point cloud functions')" />
-  <ToolGroupRibbon group-id="create-ribbon" group="create" :label="t('Create', { context: 'tool group' })" />
+  <ToolGroupRibbon group-id="heights-ribbon" group="heights" :label="t('DSM/DTM raster tools')" />
+  <ToolGroupRibbon group-id="pointcloud-ribbon" group="pointcloud" :label="t('DSM/DTM point cloud tools')" />
+  <ToolGroupRibbon group-id="create-ribbon" group="create" :label="t('Generate map')" />
   <DataRibbon />
-  <ShareRibbon />
   <ProbePopup />
   <DrawExportDialog />
   <!-- Jeder Export: Format, EPSG, Ausdehnung … (export/exportDialog.js) -->
@@ -165,6 +158,9 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   <CoordinateEntryDialog v-if="panels[TOOL_PANE_ID]?.collapsed !== false" />
   <!-- Daten ▸ Import ▸ Online: Adresse eines COG / einer COPC-Punktwolke -->
   <OnlineImportDialog />
+  <ProjectionPrompt />
+  <PlacesDialog />
+  <CloseProjectDialog />
   <CursorReadout />
   <AssetExportDialog />
   <WorkspaceView />

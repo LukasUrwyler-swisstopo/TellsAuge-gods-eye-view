@@ -146,3 +146,19 @@ test('DSM-DIFF an der Stelle: sichtbare Ergebnisse mit Daten, jüngstes zuoberst
   layer.updateResult('dsm-diff-2', { visible: false });
   assert.deepEqual(layer.assetsAt(POINT), ['diff:dsm-diff-1']);
 });
+
+test('Zeichnen beginnt (Clip, Perimeter): die Auswahl in der Karte schaltet sich ab', () => {
+  const { pick, view, toasts } = setup({ options: [{ value: 'import:1', label: 'A' }] });
+  pick.toggle('zonal-stats:source');
+  assert.equal(pointerOwner(), 'asset-pick');
+  const lease = claimPointer('stac-search');
+  assert.ok(lease, 'das Zeichnen bekommt den Zeiger');
+  assert.equal(view(), null, 'Knopf nicht mehr aktiv');
+  // Umgekehrt nicht: ein laufendes Zeichnen wird nicht abgebrochen.
+  pick.toggle('zonal-stats:source');
+  assert.equal(pointerOwner(), 'stac-search');
+  assert.equal(toasts.length, 1);
+  releasePointer(lease);
+  assert.ok(isPointerFree());
+  pick.destroy();
+});

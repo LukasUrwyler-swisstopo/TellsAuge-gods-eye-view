@@ -145,7 +145,7 @@ test('root config retains existing named exports and standalone provider order',
     assert.equal(compatibility[name], value, name);
   const config = standaloneConfig({ mode: 'test' }, { nominatimStorageDir });
   const standaloneProviders = config.plugins
-    .slice(4, -7)
+    .slice(4, -9)
     .map((plugin) => plugin.name);
   assert.equal(
     standaloneProviders.filter((name) => name === 'gemini-live-proxy').length,
@@ -161,11 +161,14 @@ test('root config retains existing named exports and standalone provider order',
       .localProviderPlugins({ nominatimStorageDir })
       .map((plugin) => plugin.name),
   );
-  assert.equal(config.plugins.at(-8).name, 'gev-key-setup');
+  assert.equal(config.plugins.at(-10).name, 'gev-key-setup');
   // Token fallback follows real providers and local MCP before the API 404.
-  assert.equal(config.plugins.at(-7).name, 'local-mcp');
+  assert.equal(config.plugins.at(-9).name, 'local-mcp');
   // Register "STAC-Monitor": Weiterleitung /stac-bridge zur lokalen Brücke.
-  assert.equal(config.plugins.at(-6).name, 'gev-stac-bridge');
+  assert.equal(config.plugins.at(-8).name, 'gev-stac-bridge');
+  // Öffentliche STAC-Dateien ohne CORS und "Projekt schliessen", vor dem API-404.
+  assert.equal(config.plugins.at(-7).name, 'gev-stac-asset');
+  assert.equal(config.plugins.at(-6).name, 'gev-quit');
   assert.equal(config.plugins.at(-5).name, 'google-token-unavailable');
   assert.equal(config.plugins.at(-4).name, 'api-not-found');
   // Config-only, so it sits after the provider slice rather than in it.

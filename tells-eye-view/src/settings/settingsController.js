@@ -3,7 +3,7 @@ import { setCoordinateFormat } from '../coordinates/cursorReadout.js';
 import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { clearSpecialFlightCaches } from '../layers/swissSpecialFlights/rasterLayer.js';
-import { createSettingsStore } from './appSettings.js';
+import { applyAppearance, createSettingsStore } from './appSettings.js';
 import { applySceneSettings, applyTilesetQuality } from './sceneSettings.js';
 
 /**
@@ -49,10 +49,11 @@ export function initAppSettings({
     });
   };
 
-  /** Was nicht die Szene betrifft: Statusleiste und Sanduhren. */
+  /** Was nicht die Szene betrifft: Statusleiste, Hell/Dunkel und Sanduhren. */
   function applyOthers(settings, keys = null) {
     const want = (key) => !keys || keys.includes(key);
     if (want('coordinateFormat')) setCoordinateFormat(settings.coordinateFormat);
+    if (want('appearance')) applyAppearance(settings.appearance);
     if (want('hourglass')) marks?.setHourglassesEnabled?.(settings.hourglass);
   }
 

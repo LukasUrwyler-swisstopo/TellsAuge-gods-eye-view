@@ -1,6 +1,7 @@
 import * as Cesium from 'cesium';
 import { onLocaleChange, t } from '../i18n/index.js';
 import { flyToLandmark } from '../locations.js';
+import { zoomFlatMapTo } from '../ui/zoomToLayer.js';
 import { COORDINATE_SYSTEMS, parseCoordinates } from './coordinateInput.js';
 
 /**
@@ -25,10 +26,11 @@ const swissMetres = (value) =>
  * @param {Cesium.Viewer} options.viewer
  * @param {{runImmediateNavigation?: Function}} [options.navigation] Shell.
  * @param {object} [options.ground] Bodenhöhen-Dienst für `flyToLandmark`.
+ * @param {(point: {lon: number, lat: number}|null) => void} [options.markFlatMap] Punkt in der 2D-Karte markieren.
  * @param {(view: object|null) => void} options.publish
  * @param {(actions: object) => () => void} options.connect
  */
-export function initCoordinateEntry({ viewer, navigation, ground, publish, connect }) {
+export function initCoordinateEntry({ viewer, navigation, ground, markFlatMap = () => {}, publish, connect }) {
   let destroyed = false;
   let state = null;
   let marker = null;
@@ -74,7 +76,10 @@ export function initCoordinateEntry({ viewer, navigation, ground, publish, conne
   }
 
   function removeMarker() {
-    if (marker) viewer.entities.remove(marker);
+    if (marker) {
+      viewer.entities.remove(marker);
+      markFlatMap(null);
+    }
     marker = null;
   }
 
@@ -95,11 +100,14 @@ export function initCoordinateEntry({ viewer, navigation, ground, publish, conne
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
     });
+    markFlatMap(result);
     viewer.scene.requestRender?.();
   }
 
   /** Die Kamera zum Punkt: mit Höhe genau dorthin, sonst auf das Gelände. */
   function fly(result) {
+    // Auf der 2D-Karte dort bleiben und zum Punkt zoomen.
+    if (zoomFlatMapTo(result.lat, result.lon, VIEW_RANGE / 2)) return { targetPosition: Cesium.Cartesian3.fromDegrees(result.lon, result.lat) };
     if (result.height === null)
       return flyToLandmark(viewer, result.lat, result.lon, {
         range: VIEW_RANGE,

@@ -14,7 +14,6 @@ import ProjectionControl from './ProjectionControl.vue';
 // it; the bar renders again only when the tilt changes.
 const globe = useGlobeActionsStore();
 const { clearBusy, resetBusy, camera } = storeToRefs(globe);
-const tilted = computed(() => Boolean(camera.value?.tilted));
 // "Geoid" und "Projektion" (ProjectionControl.vue) sind ein Paar: Geoid ist
 // gewählt, solange der Globus zu sehen ist. In der 2D-Karte führt Geoid
 // (reset) zum Globus zurück und Nord richtet die 2D-Karte aus; auf dem
@@ -22,9 +21,15 @@ const tilted = computed(() => Boolean(camera.value?.tilted));
 const display = useDisplayStore();
 const { mapProjection } = storeToRefs(display);
 const in2d = computed(() => Boolean(mapProjection.value?.is2d));
+// Die 2D-Karte ist nie schräg; der Globus darunter behält seine letzte Neigung.
+const tilted = computed(() => !in2d.value && Boolean(camera.value?.tilted));
 const MAP2D_ACTIONS = Object.freeze({ reset: 'showGlobe', northUp: 'northUpMap2d' });
 function act(name) {
-  if (in2d.value && MAP2D_ACTIONS[name]) display.act(MAP2D_ACTIONS[name]);
+  if (in2d.value && name === 'tilt') {
+    // Schräg geht nur auf dem Globus: zurück dorthin (senkrecht) und kippen.
+    display.act('showGlobe');
+    globe.act('tilt');
+  } else if (in2d.value && MAP2D_ACTIONS[name]) display.act(MAP2D_ACTIONS[name]);
   else globe.act(name);
 }
 const geoidLabel = computed(() =>

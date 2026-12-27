@@ -74,7 +74,8 @@ export function pickSurface(viewer, screen) {
  * @param {(points: object[], floating: object|null) => void} [options.onChange]
  * @param {(points: object[]) => void} [options.onDone]
  * @param {() => void} [options.onCancel]
- * @returns {null|{finish: Function, cancel: Function, points: () => object[]}}
+ * @returns {null|{finish: Function, cancel: Function, dispose: Function, points: () => object[]}}
+ *   `dispose` beendet ohne Rückmeldung;
  *   null, wenn ein anderes Werkzeug den Zeiger hat.
  */
 export function startSketch({
@@ -215,7 +216,7 @@ export function startSketch({
     teardown();
     onCancel();
   }
-  return { finish, cancel, points: () => points.slice() };
+  return { finish, cancel, dispose: teardown, points: () => points.slice() };
 }
 
 /** Stützpunkte im Umkreis von so vielen Bildpunkten lassen sich greifen. */

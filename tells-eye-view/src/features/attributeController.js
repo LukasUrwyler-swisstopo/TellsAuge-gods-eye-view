@@ -120,7 +120,7 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
           : '',
     };
   };
-  const writable = (id) => Boolean(hub.get(id)?.editable);
+  const writable = (id) => hub.canEdit(id);
   const defsOf = (id) => hub.fieldDefs(id);
   const defOf = (id, name) => defsOf(id).find((def) => def.name === name) ?? null;
   const fieldOption = (def) => ({ value: def.name, label: `${def.name} (${typeText(def)})` });
@@ -314,7 +314,7 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
   /** Features mit ihrer Nummer in der Tabelle, auf Wunsch nur selektierte. */
   function rowsOf(id, onlySelected) {
     const ids = onlySelected ? new Set(hub.selectedIds(id)) : null;
-    return hub.featuresOf(id).map((feature, index) => ({ feature, index })).filter(({ feature }) => !ids?.size || ids.has(feature.id));
+    return hub.shownOf(id).map((feature, index) => ({ feature, index })).filter(({ feature }) => !ids?.size || ids.has(feature.id));
   }
 
   function calcTarget(id) {
@@ -651,16 +651,16 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
     return {
       layerId: id,
       name: hub.nameOf(layer),
-      features: hub.featuresOf(id),
+      features: hub.shownOf(id),
       columns: [
-        { name: '@name', label: t('Name'), type: 'text', note: '', editable: layer.editable },
-        ...defsOf(id).map((def) => ({ ...def, label: def.name, note: typeText(def), editable: layer.editable })),
+        { name: '@name', label: t('Name'), type: 'text', note: '', editable: writable(id) },
+        ...defsOf(id).map((def) => ({ ...def, label: def.name, note: typeText(def), editable: writable(id) })),
         ...virtualFields(id).slice(1).map((field) => ({ name: field, label: t(VIRTUAL_FIELDS[field]), type: 'double', note: t('Calculated from the geometry'), editable: false, computed: true })),
       ],
       selected: new Set(hub.selectedIds(id)),
       /** Für Statistik und Grafik gewählte Spalten. */
       chosen: forms.layer === id ? forms.chart.fields : [],
-      readOnly: !layer.editable,
+      readOnly: !writable(id),
       canUndo: history.undo.length > 0,
       canRedo: history.redo.length > 0,
       message: entry.message,
@@ -751,6 +751,14 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
   present();
 
   return {
+    /** Layer der Formulare (im Contents Pane gewählt). */
+    setLayer(id) {
+      if (forms.layer === id) return;
+      forms.layer = id;
+      forms.chart.fields = [];
+      forms.messages = {};
+      present();
+    },
     /** Ein anderes Register ist vorne: seine Tabelle bestimmt den Layer der Formulare. */
     tabChanged() {
       const tab = workspace.tabs.find((entry) => entry.id === workspace.active);

@@ -242,6 +242,10 @@ export class LocationControls {
     this.searchError = message || null;
     this.present();
   }
+  /** Look up a query typed elsewhere (Ribbon ▸ Ansicht ▸ Orte) and fly there. */
+  search(query) {
+    if (!this.destroyed) return this.onSearch(query);
+  }
   /** The search toggle was clicked: open the field and focus it, or close it. */
   toggleSearch() {
     if (this.destroyed) return;

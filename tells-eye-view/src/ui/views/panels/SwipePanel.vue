@@ -10,6 +10,10 @@ import AssetPickButton from './AssetPickButton.vue';
 defineProps({ embedded: { type: Boolean, default: false } });
 const display = useDisplayStore();
 const { swipe: view } = storeToRefs(display);
+const SIDES = [
+  { id: 'left', label: () => t('Left') },
+  { id: 'right', label: () => t('Right') },
+];
 const act = (name, ...args) => display.act(name, ...args);
 </script>
 
@@ -25,20 +29,20 @@ const act = (name, ...args) => display.act(name, ...args);
       </header>
       <div class="draw-export-body ui-scroll">
         <p v-if="view.loading" class="draw-export-status is-info" role="status">{{ t('Reading flight index …') }}</p>
-        <AssetPickButton target="swipe:left" />
-        <label class="draw-export-field">
-          <span>{{ t('Left') }}</span>
-          <select :value="view.left" @change="act('setSwipe', { left: $event.target.value })">
-            <option v-for="option in view.options" :key="option.id" :value="option.id" translate="no">{{ option.label }}</option>
-          </select>
-        </label>
-        <AssetPickButton target="swipe:right" />
-        <label class="draw-export-field">
-          <span>{{ t('Right') }}</span>
-          <select :value="view.right" @change="act('setSwipe', { right: $event.target.value })">
-            <option v-for="option in view.options" :key="option.id" :value="option.id" translate="no">{{ option.label }}</option>
-          </select>
-        </label>
+        <fieldset v-for="side in SIDES" :key="side.id" class="swipe-side" :data-side="side.id">
+          <legend>{{ side.label() }}</legend>
+          <label v-for="layer in view.live" :key="layer.id" class="geo-tool-check">
+            <input type="checkbox" :checked="layer[side.id]" @change="act('setSwipe', { [`${side.id}Layer`]: { id: layer.id, on: $event.target.checked } })" />
+            <span>{{ layer.label }}</span>
+          </label>
+          <AssetPickButton :target="`swipe:${side.id}`" />
+          <label class="draw-export-field">
+            <span>{{ t('Single image') }}</span>
+            <select :value="view[side.id]" @change="act('setSwipe', { [side.id]: $event.target.value })">
+              <option v-for="option in view.options" :key="option.id" :value="option.id" translate="no">{{ option.label }}</option>
+            </select>
+          </label>
+        </fieldset>
         <p v-if="view.message" class="draw-export-note">{{ view.message }}</p>
       </div>
       <footer class="draw-export-foot">

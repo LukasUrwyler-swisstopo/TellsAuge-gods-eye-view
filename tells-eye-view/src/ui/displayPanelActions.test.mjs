@@ -121,8 +121,7 @@ test('the Draw controls call the draw tool and show what it publishes', async (t
   });
   await nextTick();
   const line = document.querySelector('[data-shape="line"]');
-  assert.equal(line.getAttribute('aria-checked'), 'true');
-  assert.ok(line.classList.contains('active'));
+  assert.equal(line.checked, true);
   const green = document.querySelector('#draw-colors [data-color="green"]');
   assert.equal(green.getAttribute('aria-checked'), 'true');
   assert.ok(green.classList.contains('active'));

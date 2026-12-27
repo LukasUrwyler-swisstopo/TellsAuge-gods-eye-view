@@ -3,6 +3,7 @@ import { DRAW_COLOR_CSS, drawMarkFallbackName, drawMarkGeometry } from '../annot
 import { bboxOf, explodeGeometry, kindOf } from './geometry.js';
 import { classesOf, cleanStyle, resolveStyle } from './style.js';
 import { cleanField, inferField } from './attributes.js';
+import { applyQuery, cleanQuery } from './layerQuery.js';
 
 /**
  * @file Alle Vektor-Layer der Karte an einer Stelle: die Zeichnungen
@@ -18,6 +19,9 @@ import { cleanField, inferField } from './attributes.js';
  * Lokale Dateien zeichnet zuerst ihre eigene Datenquelle; mit der ersten
  * Änderung (Stil oder Geometrie) übernimmt der Hub das Zeichnen (`adopted`).
  * Linien-Ergebnisse sind nur lesbar; zum Editieren entsteht eine Kopie.
+ *
+ * `featuresOf` sind alle Features (Editieren, Speichern), `shownOf` jene, die
+ * die Definitionsabfrage des Layers erfüllen (Karte, Tabelle, Auswahl, Export).
  * @module features/featureHub
  */
 
@@ -105,10 +109,11 @@ export function createFeatureHub() {
 
   /** Klassen je Layer, bis sich Daten oder Stil ändern. */
   function classes(layer) {
-    if (layer.classFeatures !== layer.features || layer.classStyle !== layer.style) {
+    if (layer.classFeatures !== layer.features || layer.classStyle !== layer.style || layer.classQuery !== layer.query) {
       layer.classFeatures = layer.features;
+      layer.classQuery = layer.query;
       layer.classStyle = layer.style;
-      layer.classList = classesOf({ ...cleanStyle({ mode: 'single' }), ramp: 'viridis', method: 'quantile', classes: 5, ...layer.style }, featuresOf(layer));
+      layer.classList = classesOf({ ...cleanStyle({ mode: 'single' }), ramp: 'viridis', method: 'quantile', classes: 5, ...layer.style }, shownOf(layer));
     }
     return layer.classList;
   }
@@ -126,11 +131,23 @@ export function createFeatureHub() {
     return layer.features || [];
   }
 
+  /** Die Features, die der Layer gerade zeigt (Definitionsabfrage). */
+  function shownOf(layer) {
+    const features = featuresOf(layer);
+    if (!layer.query) return features;
+    if (layer.shownFeatures !== features || layer.shownQuery !== layer.query) {
+      layer.shownFeatures = features;
+      layer.shownQuery = layer.query;
+      layer.shownList = applyQuery(features, layer.query);
+    }
+    return layer.shownList;
+  }
+
   function prune() {
     let dropped = false;
     for (const [id, set] of selection) {
       const layer = layers.get(id);
-      const ids = layer?.visible ? new Set(featuresOf(layer).filter((f) => !f.hidden).map((f) => f.id)) : new Set();
+      const ids = layer?.visible ? new Set(shownOf(layer).filter((f) => !f.hidden).map((f) => f.id)) : new Set();
       for (const fid of set) if (!ids.has(fid)) dropped = set.delete(fid);
       if (!set.size) selection.delete(id);
     }
@@ -181,6 +198,8 @@ export function createFeatureHub() {
     const gone = (field) => Boolean(field) && !field.startsWith('@') && !names.has(field);
     if (gone(layer.style.field)) layer.style = { ...layer.style, mode: 'single', field: '' };
     if (gone(layer.style.labelField)) layer.style = { ...layer.style, labelField: '@name' };
+    // Eine Bedingung auf ein gelöschtes Feld versteckte sonst alles.
+    if (layer.query?.clauses.some((clause) => gone(clause.field))) layer.query = cleanQuery({ ...layer.query, clauses: layer.query.clauses.filter((clause) => !gone(clause.field)) });
   }
 
   const newFeatureId = () => `feature-${(featureCounter += 1)}`;
@@ -209,6 +228,10 @@ export function createFeatureHub() {
       const layer = typeof id === 'string' ? layers.get(id) : id;
       return layer ? featuresOf(layer) : [];
     },
+    shownOf: (id) => {
+      const layer = typeof id === 'string' ? layers.get(id) : id;
+      return layer ? shownOf(layer) : [];
+    },
     feature: (layerId, featureId) => hub.featuresOf(layerId).find((feature) => feature.id === featureId) ?? null,
     /**
      * Sichtbare Features, die der Hub zeichnet, mit ihrem wirksamen Stil;
@@ -222,7 +245,7 @@ export function createFeatureHub() {
           const list = classes(layer);
           return {
             layer,
-            items: featuresOf(layer)
+            items: shownOf(layer)
               .filter((feature) => !feature.hidden)
               .map((feature) => ({ feature, style: resolveStyle(layer.style, list, feature) })),
           };
@@ -326,6 +349,33 @@ export function createFeatureHub() {
       changed('data', id);
       return true;
     },
+    /** Ob sich die Features eines Layers gerade ändern lassen. */
+    canEdit: (id) => {
+      const layer = typeof id === 'string' ? layers.get(id) : id;
+      return Boolean(layer?.editable && !layer.locked);
+    },
+    /** Was das Contents Pane je Layer festlegt (auch für die Projektdatei). */
+    optionsOf(id) {
+      const { query = null, selectable = true, snappable = true, locked = false } = layers.get(id) || {};
+      return { query, selectable, snappable, locked };
+    },
+    /**
+     * @param {{query?: object|null, selectable?: boolean, snappable?: boolean, locked?: boolean}} patch
+     *   Definitionsabfrage; auf der Karte wählbar; Ziel beim Fangen; gegen Bearbeiten gesperrt
+     */
+    setOptions(id, patch = {}) {
+      const layer = layers.get(id);
+      if (!layer) return false;
+      for (const key of ['selectable', 'snappable', 'locked']) if (typeof patch[key] === 'boolean') layer[key] = patch[key];
+      // Linien-Ergebnisse zeichnet ihr eigener Layer: ohne Abfrage.
+      if ('query' in patch && layer.kind !== 'result') {
+        layer.query = cleanQuery(patch.query);
+        if (layer.query) adopt(layer);
+        prune();
+      }
+      changed('style', id);
+      return true;
+    },
     setLayerVisible(id, visible) {
       const layer = layers.get(id);
       if (layer?.kind !== 'feature') return false;
@@ -360,6 +410,7 @@ export function createFeatureHub() {
       if (renamed) {
         const [from, to] = renamed;
         for (const key of ['field', 'labelField']) if (layer.style[key] === from) layer.style = { ...layer.style, [key]: to };
+        if (layer.query) layer.query = { ...layer.query, clauses: layer.query.clauses.map((clause) => (clause.field === from ? { ...clause, field: to } : clause)) };
       }
       if (layer === drawings) {
         together(() => {
@@ -382,7 +433,7 @@ export function createFeatureHub() {
       if (layer?.kind !== 'import' || !layer.original) return;
       layer.features = layer.original;
       const keys = new Set([...Object.keys(layer.style), ...Object.keys(layer.initialStyle)]);
-      if ([...keys].every((key) => layer.style[key] === layer.initialStyle[key])) {
+      if (!layer.query && [...keys].every((key) => layer.style[key] === layer.initialStyle[key])) {
         layer.adopted = false;
         layer.onAdopt?.(false);
       }
@@ -425,7 +476,7 @@ export function createFeatureHub() {
       if (layer.kind === 'import') {
         // Zurück zur Darstellung der Datei, ausser sie wurde editiert.
         layer.style = { ...layer.initialStyle };
-        if (layer.features === layer.original) {
+        if (layer.features === layer.original && !layer.query) {
           layer.adopted = false;
           layer.onAdopt?.(false);
         } else layer.features = featuresOf(layer).map((feature) => (feature.style ? { ...feature, style: null } : feature));
@@ -494,6 +545,10 @@ export function createFeatureHub() {
             layer.visible = row.visible;
             touched = true;
           }
+          if (layer.name !== row.name) {
+            layer.name = row.name;
+            touched = true;
+          }
           continue;
         }
         const color = row.color || '#39d0ff';
@@ -523,8 +578,8 @@ export function createFeatureHub() {
         for (const entry of list) {
           const layer = layers.get(entry.id);
           if (!layer) add({ id: entry.id, kind: 'result', name: entry.name, visible: entry.visible, adopted: false, editable: false, features: null, load: entry.features });
-          else if (layer.visible === entry.visible) continue;
-          else layer.visible = entry.visible;
+          else if (layer.visible === entry.visible && layer.name === entry.name) continue;
+          else Object.assign(layer, { visible: entry.visible, name: entry.name });
           touched = true;
         }
         if (!touched) return;
@@ -546,7 +601,7 @@ export function createFeatureHub() {
       const out = [];
       for (const layer of layers.values()) {
         if (!layer.visible || !['feature', 'import'].includes(layer.kind)) continue;
-        featuresOf(layer).forEach((feature, i) => {
+        shownOf(layer).forEach((feature, i) => {
           if (out.length >= limit || feature.hidden || kindOf(feature.geometry) !== 'polygon') return;
           const { type, coordinates } = feature.geometry;
           out.push({ id: `${layer.id}|${feature.id}`, manual: true, type: 'area', polygons: type === 'Polygon' ? [coordinates] : coordinates, name: `${hub.nameOf(layer)} · ${feature.name || i + 1}` });
@@ -560,7 +615,7 @@ export function createFeatureHub() {
       const out = [];
       for (const layer of [...layers.values()].filter((entry) => entry !== drawings).concat(drawings)) {
         if (!layer.visible || layer.kind === 'result') continue;
-        featuresOf(layer).forEach((feature, i) => {
+        shownOf(layer).forEach((feature, i) => {
           if (feature.hidden || kindOf(feature.geometry) !== 'line') return;
           const parts = feature.geometry.type === 'LineString' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
           parts.forEach((coordinates, part) => {
@@ -578,14 +633,14 @@ export function createFeatureHub() {
       if (!layer) return null;
       const chosen = featureIds && new Set(featureIds);
       const list = classes(layer);
-      const features = featuresOf(layer)
+      const features = shownOf(layer)
         .filter((feature) => !chosen || chosen.has(feature.id))
         .flatMap((feature) => {
           const kind = kindOf(feature.geometry);
           const style = resolveStyle(layer.style, list, feature);
           const color = kind === 'point' ? style.pointColor : style.strokeColor;
           const parts = /^Multi(Point|LineString)$/.test(feature.geometry.type) ? explodeGeometry(feature.geometry) : [feature.geometry];
-          return parts.map((geometry, i) => ({ id: i ? `${feature.id}-${i + 1}` : feature.id, name: feature.name || feature.title || '', kind, color, geometry, properties: feature.properties }));
+          return parts.map((geometry, i) => ({ id: i ? `${feature.id}-${i + 1}` : feature.id, featureId: feature.id, name: feature.name || feature.title || '', kind, color, geometry, properties: feature.properties }));
         });
       const boxes = features.map((feature) => bboxOf(feature.geometry)).filter(Boolean);
       return {
@@ -594,7 +649,7 @@ export function createFeatureHub() {
         baseName: hub.nameOf(layer),
         bbox: boxes.length ? boxes.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]) : null,
         sourceEpsg: 4326,
-        vector: { features },
+        vector: { features, layerId: id, only: chosen ? [...chosen] : null },
       };
     },
     destroy() {

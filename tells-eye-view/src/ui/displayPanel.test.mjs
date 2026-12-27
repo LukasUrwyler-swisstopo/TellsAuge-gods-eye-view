@@ -371,11 +371,9 @@ test('the Draw controls render what the draw tool publishes', async (t) => {
   const segment = (shape) =>
     document.querySelector(`#draw-mode-row [data-shape="${shape}"]`);
   assert.equal(toggle.getAttribute('aria-pressed'), 'false');
-  assert.equal(segment('area').getAttribute('aria-checked'), 'true');
-  // Shapes are icons, named for screen readers and tooltips.
-  assert.equal(segment('area').getAttribute('aria-label'), 'Polygon');
-  assert.equal(segment('area').title, 'Polygon');
-  assert.equal(segment('area').textContent, 'pentagon');
+  assert.equal(segment('area').type, 'checkbox');
+  assert.equal(segment('area').checked, true);
+  assert.match(segment('area').closest('label').textContent, /pentagon\s*Polygon/);
   const swatch = (color) => document.querySelector(`#draw-colors [data-color="${color}"]`);
   assert.equal(swatch('primary').getAttribute('aria-checked'), 'true');
   assert.equal(swatch('amber').getAttribute('aria-label'), 'Amber');
@@ -389,9 +387,8 @@ test('the Draw controls render what the draw tool publishes', async (t) => {
   assert.equal(toggle.getAttribute('aria-pressed'), 'true');
   assert.equal($('draw-mode-row').classList.contains('visible'), true);
   assert.equal($('draw-label-row').classList.contains('visible'), true);
-  assert.equal(segment('line').getAttribute('aria-checked'), 'true');
-  assert.equal(segment('line').classList.contains('active'), true);
-  assert.equal(segment('area').classList.contains('active'), false);
+  assert.equal(segment('line').checked, true);
+  assert.equal(segment('area').checked, false);
   assert.equal($('draw-hint').textContent, 'Click to add points.');
 
   store.publishDraw({ active: false, shape: 'line', hint: '' });

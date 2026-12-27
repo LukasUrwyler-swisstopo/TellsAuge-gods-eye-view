@@ -14,10 +14,19 @@ function scrollerOf(node) {
   return null;
 }
 
+/** Höhe des Pane-Kopfs, der beim Scrollen über dem Inhalt stehen bleibt. */
+function stickyHead(scroller) {
+  for (const head of scroller.querySelectorAll('.panel-header, .pp-header-row')) if (getComputedStyle(head).position === 'sticky') return head.offsetHeight;
+  return 0;
+}
+
 /** Einmal ausrichten; unten kommt Platz dazu, wenn der Inhalt nicht reicht. */
 export function alignToTop(item, host, scroller) {
   host.style.paddingBottom = '';
-  const delta = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - (scroller.clientTop || 0);
+  // Unter dem festen Kopf des Pane, sonst verdeckt er den Namen des Werkzeugs.
+  const head = stickyHead(scroller);
+  host.style.setProperty('--tool-pane-head', `${head}px`);
+  const delta = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - (scroller.clientTop || 0) - head;
   const missing = scroller.scrollTop + delta - (scroller.scrollHeight - scroller.clientHeight);
   if (missing > 0) host.style.paddingBottom = `${Math.ceil(missing)}px`;
   scroller.scrollTop += delta;

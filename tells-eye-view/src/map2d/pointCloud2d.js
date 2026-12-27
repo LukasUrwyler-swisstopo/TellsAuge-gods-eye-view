@@ -1,5 +1,6 @@
 import * as Cesium from 'cesium';
 import { mercatorTileBounds, mercatorTileLattice } from '../data/lv95.js';
+import { LV95_FRAME } from '../data/cloudFrame.js';
 import { rampRgb } from '../data/colorRamps.js';
 import { readCopcBox, readCopcHeader } from '../layers/swissSpecialFlights/pointCloudLayer.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
@@ -21,19 +22,19 @@ export const MIN_LEVEL = 13;
 const MAX_TILE_POINTS = 600_000;
 
 /** Die Punktwolken, die gerade zu sehen sind (Ebenen und Importe). */
-export function collectClouds2d(dataManager) {
+export function collectClouds2d(dataManager, wanted = () => true) {
   const clouds = [];
   for (const [id, entry] of dataManager?.layers ?? []) {
     const module = entry?.module;
-    if (module?.settingsKind === 'pointcloud' && dataManager.isEnabled?.(id)) clouds.push(...(module.clouds2d?.() ?? []));
+    if (module?.settingsKind === 'pointcloud' && wanted(id) && dataManager.isEnabled?.(id)) clouds.push(...(module.clouds2d?.() ?? []));
   }
   const imports = dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module;
-  if (imports && dataManager.isEnabled?.(IMPORTED_LAYERS_ID)) for (const cloud of imports.pointClouds?.() ?? []) clouds.push(...(cloud.module.clouds2d?.() ?? []));
+  if (imports && wanted(IMPORTED_LAYERS_ID) && dataManager.isEnabled?.(IMPORTED_LAYERS_ID)) for (const cloud of imports.pointClouds?.() ?? []) clouds.push(...(cloud.module.clouds2d?.() ?? []));
   return clouds;
 }
 
 /**
- * Affine Abbildung LV95 → Pixel einer Kachel aus drei Ecken des Gitters
+ * Affine Abbildung System der Datei (LV95 …) → Pixel einer Kachel aus drei Ecken des Gitters
  * (innerhalb einer Kachel ab Stufe 13 weit unter einem Pixel genau).
  */
 export function lv95ToPixel(lattice) {
@@ -83,15 +84,16 @@ export function createPointCloud2dProvider({ getClouds, createCanvas = (w, h) =>
       const bounds = mercatorTileBounds(x, y, level);
       const clouds = getClouds().filter((cloud) => !cloud.bbox || !(cloud.bbox[0] > bounds[2] || cloud.bbox[2] < bounds[0] || cloud.bbox[1] > bounds[3] || cloud.bbox[3] < bounds[1]));
       if (!clouds.length) return null;
-      const lattice = mercatorTileLattice(x, y, level, TILE, 32);
-      const box = [lattice.eastMin, lattice.northMin, lattice.eastMax, lattice.northMax];
-      const pixelSize = (lattice.eastMax - lattice.eastMin) / TILE;
-      const toPixel = lv95ToPixel(lattice);
       const top = new Float32Array(TILE * TILE).fill(-Infinity);
       const scale = new Float32Array(TILE * TILE);
       const spread = level >= 19 ? 1 : 0;
       let any = false;
       for (const cloud of clouds) {
+        // Die Kachel im Bezugssystem dieser Datei.
+        const lattice = mercatorTileLattice(x, y, level, TILE, 32, (cloud.frame ?? LV95_FRAME).crs.forward);
+        const box = [lattice.eastMin, lattice.northMin, lattice.eastMax, lattice.northMax];
+        const pixelSize = (lattice.eastMax - lattice.eastMin) / TILE;
+        const toPixel = lv95ToPixel(lattice);
         let header;
         try {
           header = await headerOf(cloud);

@@ -2,6 +2,7 @@ import * as Cesium from 'cesium';
 import { msg, t } from '../i18n/index.js';
 import { wgs84ToLv95 } from '../data/lv95.js';
 import { openCog } from '../data/cogReader.js';
+import { boxVisible, rankAssets, viewFocus } from './viewFocus.js';
 import {
   SPECIAL_FLIGHT_GROUPS,
   SPECIAL_FLIGHT_GROUP_SHORT,
@@ -67,7 +68,8 @@ export function viewExtent(viewer) {
     Cesium.Math.toDegrees(rectangle.east),
     Cesium.Math.toDegrees(rectangle.north),
   ];
-  return { wgs84, lv95: lv95Bbox(wgs84) };
+  // Bildmitte und Umriss des Sichtbaren (Reihenfolge und Filter der Auswahllisten).
+  return { wgs84, lv95: lv95Bbox(wgs84), ...viewFocus(viewer) };
 }
 
 /** Ein WGS84-Rechteck als LV95-Rechteck (umschliessend, auf den Meter). */
@@ -131,10 +133,25 @@ export function assetsInView(entries, bboxWgs84, products = ASSET_PRODUCTS.map((
         file: product?.file || '',
         href,
         bbox: entry.bbox,
+        footprint: exact ? entry.footprint : null,
       });
     }
   }
   return list.sort((left, right) => right.time - left.time || left.id.localeCompare(right.id));
+}
+
+/** Rechteck um den Footprint (genauer als die bbox des Items), sonst die bbox. */
+function footprintBox({ footprint, bbox }) {
+  if (!footprint) return null;
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const ring of footprint)
+    for (let i = 0; i + 1 < ring.length; i += 2) {
+      box[0] = Math.min(box[0], ring[i]);
+      box[1] = Math.min(box[1], ring[i + 1]);
+      box[2] = Math.max(box[2], ring[i]);
+      box[3] = Math.max(box[3], ring[i + 1]);
+    }
+  return Number.isFinite(box[0]) ? box : bbox;
 }
 
 /** COG-Ausdehnungen (LV95) je Datei, gecacht über alle Werkzeuge. */
@@ -164,7 +181,7 @@ const EXTENT_PRODUCTS = ['dsmRaster', 'hillshade', 'dop', 'qdop'];
 
 /**
  * Die Assets, die das Gebiet wirklich schneiden (auch nur angeschnitten),
- * jüngste zuerst. Mit Footprint steht das schon fest; nur Einträge ohne
+ * jüngste zuerst (mit Bildmitte: das nächste Gebiet zuerst). Mit Footprint steht das schon fest; nur Einträge ohne
  * Footprint brauchen die echte Ausdehnung aus dem COG-Kopf (Punktwolken
  * nehmen die eines COG derselben Befliegung). Lässt sich keine Ausdehnung
  * lesen, bleibt das Asset in der Liste (lieber eines zu viel als eines zu
@@ -175,7 +192,7 @@ const EXTENT_PRODUCTS = ['dsmRaster', 'hillshade', 'dop', 'qdop'];
  * @param {{fetchImpl?: Function, open?: Function, concurrency?: number}} [options]
  */
 export async function assetsCovering(entries, area, products, { fetchImpl, open, concurrency = 6 } = {}) {
-  const candidates = assetsInView(entries, area?.wgs84 ?? null, products);
+  const candidates = assetsInView(entries, area?.wgs84 ?? null, products).filter((asset) => !area?.ring || boxVisible(footprintBox(asset), area));
   if (!area?.lv95) return candidates;
   const byId = new Map((entries || []).map((entry) => [entry.id, entry]));
   const keep = new Array(candidates.length).fill(true);
@@ -195,7 +212,9 @@ export async function assetsCovering(entries, area, products, { fetchImpl, open,
   };
   const unsure = candidates.filter((asset) => !asset.exact).length;
   await Promise.all(Array.from({ length: Math.min(concurrency, unsure) }, worker));
-  return candidates.filter((_, i) => keep[i]);
+  const covering = candidates.filter((_, i) => keep[i]);
+  // Das nächste Gebiet zur Bildmitte zuerst, darin das Neuste.
+  return area.centre ? rankAssets(covering, area) : covering;
 }
 
 /**

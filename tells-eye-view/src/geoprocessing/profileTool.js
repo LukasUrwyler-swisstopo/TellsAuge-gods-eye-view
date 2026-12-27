@@ -676,6 +676,27 @@ export function initProfileTool({
     open,
     close,
     getProfiles: () => [...profiles.values()],
+    /** Alle Profile als Werte (Projektdatei). */
+    snapshot: () =>
+      [...profiles.values()].map(({ removeLine, view: _view, busy: _busy, exportStatus: _status, exportKind: _kind, points, ...profile }) => ({
+        ...profile,
+        lineVisible: Boolean(removeLine),
+        points: points.map(({ position, ...point }) => ({ ...point, position: { x: position.x, y: position.y, z: position.z } })),
+      })),
+    /** Gespeicherte Profile mit ihren Registern anlegen; die Karte bleibt vorne. */
+    restore(list) {
+      for (const { lineVisible, ...saved } of list) {
+        const profile = { ...saved, points: saved.points.map((point) => ({ ...point, position: Cesium.Cartesian3.clone(point.position) })) };
+        profile.removeLine = lineVisible ? showResultLine(viewer, profile.points, { name: profile.name }) : null;
+        profiles.set(profile.id, profile);
+        workspace.open({ id: profile.id, kind: 'profile', title: `${t('Elevation profile')} - ${profile.name}`, onClose: () => remove(profile.id) }, { show: false });
+      }
+      counter = Math.max(counter, profiles.size);
+      present();
+    },
+    clear() {
+      for (const id of [...profiles.keys()]) workspace.close(id);
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;

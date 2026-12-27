@@ -18,6 +18,10 @@ export function createXyzImagery(descriptor) {
     subdomains: descriptor.subdomains || undefined,
     credit: descriptor.credit,
     maximumLevel: descriptor.maxZoom || 19,
+    // Kleiner angegeben als geliefert: Der Globus nimmt eine feinere Stufe. Für
+    // Karten, deren Stufen auf ihm sonst zu grob und verschwommen sind.
+    tileWidth: descriptor.globeTile || 256,
+    tileHeight: descriptor.globeTile || 256,
   });
 }
 

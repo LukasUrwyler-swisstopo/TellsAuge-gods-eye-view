@@ -2,55 +2,33 @@
    Die Knöpfe im Ribbon und die Statusleiste zeigt nur das Layout ArcGIS Pro
    (arcgis.css); in den anderen Layouts bleiben sie ausgeblendet. */
 
-#stac-monitor-toggle,
-#stac-search-toggle,
 #coordinate-entry-toggle,
 #cursor-readout {
   display: none;
 }
 
-/* Dialog "Koordinaten eingeben": unter der Ribbon-Gruppe "Abfrage". */
+/* Dialog "Koordinaten eingeben". */
 .draw-export.coordinate-entry {
-  top: 140px;
-  left: 200px;
-  transform: none;
   width: min(380px, calc(100vw - 24px));
 }
-.coordinate-entry-system {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin: 4px 0;
-  cursor: pointer;
-}
-.coordinate-entry-system small {
-  margin-inline-start: auto;
-  color: var(--text-dim, #8f8f8f);
-  white-space: nowrap;
-}
 .coordinate-entry input[aria-invalid='true'] {
-  border-color: #ff6b6b;
-  outline: 1px solid #ff6b6b;
+  border-color: var(--agp-error, #ff6b6b);
+  outline: 1px solid var(--agp-error, #ff6b6b);
 }
 .coordinate-entry .draw-export-foot {
   margin: 10px -12px -10px;
 }
 
-/* Dialog "Online-Daten importieren": unter der Ribbon-Gruppe "Daten"
-   (OnlineImportDialog.vue). */
+/* Dialog "Online-Daten importieren" (OnlineImportDialog.vue). */
 .draw-export.online-import {
-  top: 140px;
-  left: auto;
-  right: 220px;
-  transform: none;
   width: min(460px, calc(100vw - 24px));
 }
 .online-import input[type='url'] {
   width: 100%;
 }
 .online-import input[aria-invalid='true'] {
-  border-color: #ff6b6b;
-  outline: 1px solid #ff6b6b;
+  border-color: var(--agp-error, #ff6b6b);
+  outline: 1px solid var(--agp-error, #ff6b6b);
 }
 .online-import .draw-export-foot {
   margin: 10px -12px -10px;
@@ -126,9 +104,6 @@
   display: none;
 }
 .draw-export.map-layout {
-  top: 175px;
-  left: 340px;
-  transform: none;
   width: min(400px, calc(100vw - 24px));
 }
 .map-layout .draw-export-foot {

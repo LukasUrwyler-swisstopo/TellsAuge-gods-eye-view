@@ -15,6 +15,8 @@ export const SETTINGS_STORAGE_KEY = 'gev:tells-auge-settings:v1';
 export const DEFAULT_SETTINGS = Object.freeze({
   /** Allgemein: Intro-Animation (ASCII-Globus) beim Start. */
   intro: true,
+  /** Allgemein: Farben der Bedienung, dunkel oder hell (arcgis.css `data-ui-mode`). */
+  appearance: 'dark',
   /** Karte: Geländeüberhöhung (Faktor auf Gelände und 3D-Kacheln). */
   exaggeration: 1,
   /** Karte: Detailstufe von Gelände und 3D-Kacheln. */
@@ -40,6 +42,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
 /** Erlaubte Werte der Auswahlfelder. */
 export const SETTING_CHOICES = Object.freeze({
+  appearance: Object.freeze(['dark', 'light']),
   quality: Object.freeze(['low', 'normal', 'high']),
   resolution: Object.freeze(['fast', 'standard', 'sharp']),
   coordinateFormat: Object.freeze(['dd', 'dms']),
@@ -96,6 +99,11 @@ export function normalizeSettings(raw) {
       if (value !== undefined) settings[key] = value;
     }
   return settings;
+}
+
+/** Hell oder dunkel: ein Attribut an <html>, die Farben stehen in arcgis.css. */
+export function applyAppearance(value, root = globalThis.document?.documentElement) {
+  if (root) root.dataset.uiMode = value === 'light' ? 'light' : 'dark';
 }
 
 const browserStorage = () => {

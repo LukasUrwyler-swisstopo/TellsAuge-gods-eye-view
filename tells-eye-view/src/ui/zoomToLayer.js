@@ -59,11 +59,41 @@ export function onAssetExtent(listener) {
   return () => assetListeners.delete(listener);
 }
 
+// Wer zu etwas hinzoomt, will die Karte sehen, auch wenn gerade die
+// Attributtabelle oder ein anderes Register davor steht (views/IntelHudView.vue).
+const mapListeners = new Set();
+export function onMapZoom(listener) {
+  mapListeners.add(listener);
+  return () => mapListeners.delete(listener);
+}
+export function announceMapZoom() {
+  for (const listener of [...mapListeners]) listener();
+}
+
 /** Ob ein Rechteck [W, S, O, N] in Grad brauchbar ist. */
 export function validBox(box) {
   if (!Array.isArray(box) || box.length < 4) return false;
   const [west, south, east, north] = box;
   return [west, south, east, north].every(Number.isFinite) && west <= east && south <= north && west >= -180 && east <= 180 && south >= -90 && north <= 90;
+}
+
+// Ob gerade die 2D-Karte gezeigt wird (gisTools/index.js): Dort bewegt ein Flug
+// der Globus-Kamera nichts.
+let flatMap = () => false;
+export function setFlatMapState(read) {
+  flatMap = read;
+}
+
+/** Zu einem Punkt auf der 2D-Karte, `radiusM` rundum; false auf dem Globus. */
+export function zoomFlatMapTo(lat, lon, radiusM) {
+  const dLat = radiusM / 111_320;
+  const dLon = dLat / Math.max(0.1, Math.cos((lat * Math.PI) / 180));
+  return zoomFlatMapToBox([lon - dLon, lat - dLat, lon + dLon, lat + dLat]);
+}
+
+/** Auf der 2D-Karte ein Rechteck zeigen; false auf dem Globus. */
+export function zoomFlatMapToBox(box) {
+  return flatMap() ? zoomToExtent(box) : false;
 }
 
 /** Vereinigung mehrerer Rechtecke; null ohne brauchbares. */
@@ -86,6 +116,7 @@ export function zoomToExtent(box) {
     console.warn('[Data] swisstopo 3D preference failed:', error);
   }
   try {
+    announceMapZoom();
     zoomHandler(box.slice(0, 4));
     return true;
   } catch (error) {

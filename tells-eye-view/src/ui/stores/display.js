@@ -64,6 +64,8 @@ export const useDisplayStore = defineStore('gev-display', () => {
   const swipe = shallowRef(null);
   /** Asset durch Klick in die Karte wählen (geoprocessing/assetPick.js): { target, busy, message }, oder null. */
   const assetPick = shallowRef(null);
+  /** Ein Clip-Perimeter wird gezeichnet (gisTools/clipAreas.js), oder null. */
+  const clipSketch = shallowRef(null);
   const stacMonitor = shallowRef(null);
   /** Register Map-Viewer 1, 2 … (app/mapViewers.js). */
   const mapViewers = shallowRef(null);
@@ -81,8 +83,14 @@ export const useDisplayStore = defineStore('gev-display', () => {
   const features = shallowRef(null);
   /** Ribbon ▸ Ansicht (ui/viewHistory.js): { canBack, canForward, hasAsset }. */
   const viewHistory = shallowRef(null);
+  /** Ribbon ▸ Projekt (project/projectTools.js): { busy, name }. */
+  const project = shallowRef(null);
+  /** Pop-up "Projektion wechseln?" nach einem Import (import/projectionPrompt.js). */
+  const projectionPrompt = shallowRef(null);
   /** Attributtabellen (features/attributeController.js): { tables, panes }. */
   const attributes = shallowRef(null);
+  /** Vektor-Layer für das Contents Pane (features/contentsController.js): { layers, properties }. */
+  const contents = shallowRef(null);
   /** Ribbon ▸ Viewer ▸ Basemap: die Galerie (maps/basemapControl.js). */
   const basemapGallery = shallowRef(null);
   /**
@@ -96,7 +104,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
   }
   /** @param {string} slot @param {object|null} next */
   function publishGeo(slot, next) {
-    const target = { dsmDiff, profileTool, measure, assetExport, swipe, assetPick, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, features, viewHistory, attributes, basemapGallery }[slot];
+    const target = { dsmDiff, profileTool, measure, assetExport, swipe, assetPick, clipSketch, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, features, viewHistory, attributes, contents, basemapGallery, project, projectionPrompt }[slot];
     if (target) target.value = next && markRaw(next);
   }
 
@@ -210,6 +218,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
     assetExport,
     swipe,
     assetPick,
+    clipSketch,
     stacMonitor,
     mapViewers,
     onlineImport,
@@ -221,7 +230,10 @@ export const useDisplayStore = defineStore('gev-display', () => {
     activeLayers,
     features,
     viewHistory,
+    project,
+    projectionPrompt,
     attributes,
+    contents,
     basemapGallery,
     publishGeo,
     coordinateEntry,

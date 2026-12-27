@@ -44,7 +44,7 @@ watch(
           <span>{{ t('Address (href)') }}</span>
           <input ref="urlField" type="url" spellcheck="false" autocomplete="off" placeholder="https://…/file.tif · …/file.copc.laz" :value="view.url" :aria-invalid="view.error ? 'true' : null" @input="act('setOnlineImport', { url: $event.target.value })" />
         </label>
-        <p class="draw-export-note">{{ kindLabel || t('A cloud-optimised GeoTIFF (COG, .tif) or a COPC point cloud (.copc.laz), in LV95 (EPSG:2056); the server must allow access (CORS).') }}</p>
+        <p class="draw-export-note">{{ kindLabel || t('A cloud-optimised GeoTIFF (COG, .tif) or a COPC point cloud (.copc.laz), in any projected coordinate system with an EPSG code; the server must allow access (CORS).') }}</p>
         <label class="draw-export-field">
           <span>{{ t('Name') }} <small>[{{ t('optional') }}]</small></span>
           <input type="text" spellcheck="false" autocomplete="off" :value="view.name" @input="act('setOnlineImport', { name: $event.target.value })" />

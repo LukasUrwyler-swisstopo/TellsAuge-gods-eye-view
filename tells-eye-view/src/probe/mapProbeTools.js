@@ -346,12 +346,16 @@ export function initMapProbeTools({
     return layerCache.sections;
   }
 
+  /** Punkt aus einer Datei in LV95/LN02 (sonst ein Import in einem anderen System). */
+  const isSwiss = (original) => (original?.epsg ?? 2056) === 2056;
+
   /** Der Punkt der Punktwolke mit seinen Attributen (Klasse, Intensität …). */
   function pointSection(original, attributes) {
     if (!original) return null;
+    const swiss = isSwiss(original);
     const rows = [
-      { label: 'E / N', value: `${formatMetres(original.east, 3)} / ${formatMetres(original.north, 3)}`, crs: 'EPSG:2056' },
-      { label: 'Z', value: `${formatMetres(original.height, 3)} (LN02)`, crs: 'EPSG:5728' },
+      { label: 'E / N', value: `${formatMetres(original.east, 3)} / ${formatMetres(original.north, 3)}`, crs: `EPSG:${original.epsg ?? 2056}` },
+      { label: 'Z', value: `${formatMetres(original.height, 3)}${swiss ? ' (LN02)' : original.heights ? ` (${original.heights})` : ''}`, crs: swiss ? 'EPSG:5728' : '' },
     ];
     if (attributes) {
       if (Number.isFinite(attributes.classification)) {
@@ -394,7 +398,7 @@ export function initMapProbeTools({
       lastBuild = [height, view];
       const point = describePoint({ lon, lat, height });
       // Punktwolke: E, N und Z so, wie sie in der Datei stehen.
-      if (view.original && point.swiss)
+      if (view.original && isSwiss(view.original) && point.swiss)
         point.swiss = {
           ...point.swiss,
           east: view.original.east,
@@ -421,7 +425,7 @@ export function initMapProbeTools({
             targetHint: view.targetHint,
             heightSource: view.heightSource,
             terrainLn02: view.terrainLn02 ?? null,
-            original: Boolean(view.original),
+            original: Boolean(view.original) && isSwiss(view.original),
           }),
         ],
       };
@@ -460,7 +464,7 @@ export function initMapProbeTools({
           },
         ),
       };
-      const terrainLn02 = await terrainService(point.original.east, point.original.north);
+      const terrainLn02 = isSwiss(point.original) ? await terrainService(point.original.east, point.original.north) : null;
       if (token !== generation || destroyed) return;
       popup = build(carto.height, { ...view, terrainLn02 });
       present();

@@ -1,11 +1,13 @@
 <script setup>
 import { storeToRefs } from 'pinia';
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
 import { t } from '../../../i18n/index.js';
+import CheckChoice from '../../kit/CheckChoice.vue';
 import { useDisplayStore } from '../../stores/display.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import { activateTool } from '../../toolExclusivity.js';
 import AssetPickButton from './AssetPickButton.vue';
+import ToolFormPanel from './ToolFormPanel.vue';
 
 // Bereich "Werkzeuge" ▸ DSM-Differenz (geoprocessing/dsmDiffTool.js): DSM-1
 // und DSM-2 wählen, Zellgrösse, Name des Ergebnisses und Transparenz, dann
@@ -20,6 +22,9 @@ const view = computed(() => (dsmDiff.value?.open ? dsmDiff.value : null));
 const results = computed(() => dsmDiff.value?.results ?? []);
 const busy = computed(() => view.value?.stage === 'busy');
 const act = (name, ...args) => display.act(name, ...args);
+// Nur im Pop-up (ToolWindow.vue): die erweiterten Einstellungen.
+const inWindow = inject('toolWindow', false);
+const changed = computed(() => (view.value?.advanced ?? []).filter((field) => field.changed).length);
 const start = () => activateTool('dsm-diff', () => act('openDsmDiff'), { display, workspace });
 </script>
 
@@ -49,8 +54,9 @@ const start = () => activateTool('dsm-diff', () => act('openDsmDiff'), { display
           <option v-for="option in view.resolutions" :key="option.id" :value="option.id" :disabled="option.disabled" translate="no">{{ option.label }}</option>
         </select>
       </label>
+      <ToolFormPanel :source="{ open: true, busy, fields: [view.clipping] }" :on-field="(id, value) => act('setDsmDiff', { [id]: value })" embedded />
       <label class="geo-tool-check">
-        <input type="checkbox" :checked="view.clip" :disabled="busy" @change="act('setDsmDiff', { clip: $event.target.checked })" />
+        <input type="checkbox" :checked="view.clip && !view.clipping.value" :disabled="busy || Boolean(view.clipping.value)" @change="act('setDsmDiff', { clip: $event.target.checked })" />
         {{ t('Only the current map view (otherwise the whole overlap)') }}
       </label>
       <p v-if="view.areaText" class="tool-pane-note" translate="no">{{ view.areaText }}</p>
@@ -63,6 +69,8 @@ const start = () => activateTool('dsm-diff', () => act('openDsmDiff'), { display
         <span>{{ t('Transparency') }} <output translate="no">{{ view.transparency }} %</output></span>
         <input type="range" min="0" max="95" step="5" :value="view.transparency" :disabled="busy" @input="act('setDsmDiff', { transparency: Number($event.target.value) })" />
       </label>
+      <ToolFormPanel v-if="inWindow" class="tool-window-more" :source="{ open: true, busy, fields: view.advanced }" :on-field="(id, value) => act('setDsmDiff', { [id]: value })" embedded />
+      <p v-else-if="changed" class="draw-export-status is-warn">{{ t('{n} advanced settings are changed.', { n: changed }) }}</p>
       <div v-if="busy" class="geo-tool-progress" role="progressbar" :aria-valuenow="Math.round(view.progress * 100)" aria-valuemin="0" aria-valuemax="100">
         <span :style="{ width: `${Math.round(view.progress * 100)}%` }"></span>
       </div>
@@ -80,10 +88,7 @@ const start = () => activateTool('dsm-diff', () => act('openDsmDiff'), { display
       </div>
       <fieldset v-if="view.stage === 'result'">
         <legend>{{ t('Export DSM-DIFF') }}</legend>
-        <div class="draw-export-formats" role="radiogroup" :aria-label="t('Format')">
-          <label><input type="radio" name="dsm-diff-format" value="cog" :checked="view.exportFormat === 'cog'" @change="act('setDsmDiff', { exportFormat: 'cog' })" /> COG</label>
-          <label><input type="radio" name="dsm-diff-format" value="tiff" :checked="view.exportFormat === 'tiff'" @change="act('setDsmDiff', { exportFormat: 'tiff' })" /> TIFF + TFW</label>
-        </div>
+        <CheckChoice :label="t('Format')" :options="[{ value: 'cog', label: 'COG' }, { value: 'tiff', label: 'TIFF + TFW' }]" :model-value="view.exportFormat" @update:model-value="act('setDsmDiff', { exportFormat: $event })" />
         <label class="draw-export-field">
           <span>{{ t('File name') }}</span>
           <input type="text" :value="view.exportName" spellcheck="false" @input="act('setDsmDiff', { exportName: $event.target.value })" />

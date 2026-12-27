@@ -1,5 +1,4 @@
-import { DIFF_CLASS_BREAKS, diffColor, diffLegend } from '../geoprocessing/dsmDiffLayer.js';
-import { formatNumber } from '../i18n/index.js';
+import { defaultSymbology, diffScheme, schemeColor, schemeStrip } from '../geoprocessing/diffClasses.js';
 import { ringBbox } from './zonal.js';
 
 /**
@@ -13,6 +12,9 @@ import { ringBbox } from './zonal.js';
  * in voller Auflösung.
  * @module gisTools/diffRaster
  */
+
+/** Deckkraft des DSM-DIFF der Zonenstatistik (55 % Transparenz): Karte im Bericht, PDF und Vorgabe des Layers. */
+export const ZONAL_DIFF_OPACITY = 0.45;
 
 /** Spalten je Zeile, deren Zellmitte im Ring liegt: [von, bis) (wie pointInRing). */
 function rowSpans(ring, y, originX, res, width) {
@@ -94,11 +96,13 @@ export function createDiffCollector({ ring, res, maxCells, maxSide = Infinity })
 /** Ausdehnung eines Rasters [Emin, Nmin, Emax, Nmax]. */
 export const gridExtent = ({ originX, originY, width, height, res }) => [originX, originY - height * res, originX + width * res, originY];
 
-/** Das Raster in den Farben des Layers DSM-DIFF (RGBA; |Δh| < 1 m durchsichtig). */
-export function diffRgba({ width, height, values }) {
+const fixed = () => diffScheme(defaultSymbology());
+
+/** Das Raster in Farbstufen (RGBA); ohne `scheme` die festen des Layers DSM-DIFF. */
+export function diffRgba({ width, height, values }, scheme = fixed()) {
   const rgba = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < values.length; i += 1) {
-    const color = diffColor(values[i]);
+    const color = schemeColor(scheme, values[i]);
     if (!color) continue;
     rgba.set(color, i * 4);
     rgba[i * 4 + 3] = 255;
@@ -107,23 +111,17 @@ export function diffRgba({ width, height, values }) {
 }
 
 /** Das Raster als PNG (data:-Adresse) für Pop-up und PDF; null ohne Canvas. */
-export function diffImage(grid) {
+export function diffImage(grid, scheme) {
   const canvas = globalThis.document?.createElement?.('canvas');
   const context = canvas?.getContext?.('2d');
   if (!context) return null;
   canvas.width = grid.width;
   canvas.height = grid.height;
   const image = context.createImageData(grid.width, grid.height);
-  image.data.set(diffRgba(grid));
+  image.data.set(diffRgba(grid, scheme));
   context.putImageData(image, 0, 0);
   return canvas.toDataURL('image/png');
 }
 
 /** Legende als Farbstreifen: Farbfelder und dazwischen die Klassengrenzen (m). */
-export function diffLegendStrip() {
-  const n = (value) => formatNumber(value);
-  return {
-    cells: diffLegend().map(({ color, label }) => ({ color, label })),
-    breaks: [...[...DIFF_CLASS_BREAKS].reverse().map((value) => `−${n(value)}`), ...DIFF_CLASS_BREAKS.map((value) => `+${n(value)}`)],
-  };
-}
+export const diffLegendStrip = (scheme = fixed()) => schemeStrip(scheme);

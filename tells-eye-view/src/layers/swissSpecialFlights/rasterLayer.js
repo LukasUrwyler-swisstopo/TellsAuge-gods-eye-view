@@ -1262,6 +1262,8 @@ export function createSpecialFlightRasterLayer(
       const covers = await Promise.all(shown.map((flight) => flightCoversPoint(flight, descriptor.product, point, fetchImpl)));
       return shown.filter((_, i) => covers[i]).map((flight) => `${flight.id}|${descriptor.product}`);
     },
+    /** Kennungen der gezeigten Befliegungen (Export: nur, was im Contents Pane an ist). */
+    shownFlights: () => (enabled ? yearFlights.map((flight) => flight.id) : []),
     async describeAt(point) {
       if (!enabled || !yearFlights.length || !Number.isFinite(point?.east))
         return [];

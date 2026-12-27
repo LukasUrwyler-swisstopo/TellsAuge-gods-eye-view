@@ -2,7 +2,9 @@ import { formatNumber, msg, t } from '../i18n/index.js';
 import { crsFor, crsSync, gridTransform, inSwissArea, transformBox } from '../data/crsRegistry.js';
 import { cogBox, gridFromBand } from '../data/cogBands.js';
 import { bilinearAt, gridAnchor, sameRes, snapGridOut } from '../data/rasterGrid.js';
-import { lv95ToWgs84, wgs84ToLv95 } from '../data/lv95.js';
+import { LV95_FRAME } from '../data/cloudFrame.js';
+import { createHeightShift, rasterHeights } from '../data/heightShift.js';
+import { inSwissPerimeter, wgs84ToLv95 } from '../data/lv95.js';
 import { rampRgb } from '../data/colorRamps.js';
 import { utmZone } from '../map2d/projections.js';
 import { writeGeoTiffBands, writeGeoTiffStreamed } from './geotiff.js';
@@ -67,18 +69,78 @@ const MAX_STREAMED_CELLS = 1_000_000_000;
 const MAX_EXPORT_POINTS = 20_000_000;
 
 let current = null;
+/** Fängt die nächste Anfrage ab, statt das Pop-up zu öffnen (`exportOf`). */
+let capture = null;
 
 /**
  * Einen Export anfragen: öffnet immer das Pop-up "Export-Eigenschaften".
  * @returns {boolean} false ohne Pop-up (Tests, vor dem Start).
  */
 export function requestExport(descriptor) {
+  if (capture) {
+    capture(descriptor);
+    return true;
+  }
   if (!current) {
     console.warn('[Export] no export dialog');
     return false;
   }
   current.open(descriptor);
   return true;
+}
+
+/**
+ * Die Beschreibung, die ein Export-Knopf im Contents Pane (`onExport`) dem
+ * Pop-up gäbe, ohne es zu öffnen; null, wenn er keine liefert.
+ */
+export function exportOf(onExport) {
+  let found = null;
+  capture = (descriptor) => (found = descriptor);
+  try {
+    onExport?.();
+  } finally {
+    capture = null;
+  }
+  return found;
+}
+
+/** Ausdehnungen zur Wahl: alles, Kartenausschnitt, gezeichnete Flächen. */
+export const extentOptions = (areas) => [
+  { value: 'full', label: t('Whole layer') },
+  { value: 'view', label: t('Map view') },
+  ...areas.map((area) => ({ value: `area:${area.id}`, label: `${t('Drawn area')}: ${area.name}` })),
+];
+
+/** Feld "Nur selektierte Features" mit ihrer Anzahl. */
+export const selectedField = (value, count) => ({
+  id: 'onlySelected',
+  type: 'check',
+  label: `${t('Only selected features')} (${formatNumber(count)})`,
+  value: value && count > 0,
+  disabled: count === 0,
+  hint: count ? '' : t('No feature of these layers is selected.'),
+});
+
+/** Wahl des Höhensystems (LN02 nur in der Schweiz). */
+export const heightOptions = (swiss) => [
+  { value: 'auto', label: t('Automatic (LN02 with LV95/LV03, otherwise as the source)') },
+  { value: 'source', label: t('As the source') },
+  { value: 'ln02', label: 'LN02 (EPSG:5728)', disabled: !swiss },
+  { value: 'ellipsoid', label: t('Ellipsoidal (WGS 84 / ETRS89)') },
+];
+/** Ob die Mitte eines WGS-84-Rechtecks im Perimeter von LV95 liegt. */
+export function inLv95(bbox) {
+  if (!bbox) return true;
+  const [east, north] = wgs84ToLv95((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2);
+  return inSwissPerimeter(east, north);
+}
+const isSwiss = (epsg) => epsg === 2056 || epsg === 21781;
+
+/** Die Features einer Vektor-Beschreibung (WGS 84), wahlweise nur die selektierten. */
+export async function vectorFeatures(descriptor, { onlySelected = false, isSelected = () => false } = {}) {
+  const { features, layerId } = descriptor.vector;
+  const list = (typeof features === 'function' ? await features() : features) ?? [];
+  return onlySelected ? list.filter((feature) => isSelected(layerId, feature.featureId ?? feature.id)) : list;
 }
 
 /**
@@ -190,8 +252,11 @@ const safe = (name, fallback = 'export') =>
  * @param {() => Array<{id: string, name: string, bbox: number[]}>} [options.areas] gezeichnete Flächen (WGS 84)
  * @param {Function} [options.readCopcBox] Punktwolken lesen
  * @param {(text: string) => void} [options.toast]
+ * @param {(layerId: string, featureId: string) => boolean} [options.isSelected] Feature-Selektion
+ * @param {(layerId: string) => string[]} [options.selectedIds]
+ * @param {boolean} [options.register] false: ohne Pop-up, nur für `filesFor`
  */
-export function initExportDialog({ publish, saver, viewArea = () => null, areas = () => [], readCopcBox = null, toast = () => {}, fetchImpl = (...args) => globalThis.fetch(...args) }) {
+export function initExportDialog({ publish, saver, viewArea = () => null, areas = () => [], readCopcBox = null, toast = () => {}, isSelected = () => false, selectedIds = () => [], register = true, fetchImpl = (...args) => globalThis.fetch(...args) }) {
   let state = null;
   let controller = null;
 
@@ -257,17 +322,17 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
       if (state.crs === 'custom' && !lockedWgs84())
         fields.push({ id: 'customEpsg', type: 'text', label: t('EPSG code'), value: state.customEpsg, placeholder: 'z. B. 25832' });
     }
-    if (kind === 'raster' || kind === 'pointcloud')
+    if (kind === 'pointcloud' || (kind === 'raster' && d.raster.heights))
+      fields.push({ id: 'heights', type: 'select', label: t('Height system'), value: state.heights, options: heightOptions(inLv95(d.bbox)), hint: isSwiss(d.sourceEpsg) ? '' : t('Heights of other countries are taken as heights above the geoid EGM96; the result can differ by up to about 1 m.') });
+    if (kind === 'vector' && d.vector.layerId) fields.push(selectedField(state.onlySelected, selectedIds(d.vector.layerId).filter((id) => !d.vector.only || d.vector.only.includes(id)).length));
+    if (kind !== 'files')
       fields.push({
         id: 'extent',
         type: 'select',
         label: t('Extent'),
         value: state.extent,
-        options: [
-          { value: 'full', label: t('Whole layer') },
-          { value: 'view', label: t('Map view') },
-          ...areas().map((area) => ({ value: `area:${area.id}`, label: `${t('Drawn area')}: ${area.name}` })),
-        ],
+        options: extentOptions(areas()),
+        hint: kind === 'vector' && state.extent !== 'full' ? t('Features touching the extent are exported whole.') : '',
       });
     if (kind === 'raster') {
       const r = d.raster;
@@ -360,12 +425,14 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
       crs: String(descriptor.sourceEpsg || (kind === 'vector' ? (descriptor.bbox && inSwissArea(descriptor.bbox) ? 2056 : 4326) : 2056)),
       customEpsg: '',
       extent: 'full',
+      onlySelected: false,
+      heights: 'auto',
       res: 0,
       resHint: '',
       resampling: heights ? 'bilinear' : 'nearest',
       bands: 'all',
-      dataType: !descriptor.raster || heights || descriptor.raster.grid ? 'float32' : bits === 16 ? 'uint16' : 'uint8',
-      noData: !descriptor.raster || heights || descriptor.raster.grid ? -9999 : 0,
+      dataType: !descriptor.raster || heights || descriptor.raster.grid ? 'float32' : bits > 16 ? 'float32' : bits === 16 ? 'uint16' : 'uint8',
+      noData: !descriptor.raster || heights || descriptor.raster.grid || bits > 16 ? -9999 : 0,
       digits: 3,
       spacing: '0',
       destination: 'download',
@@ -374,6 +441,7 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
     };
     if (kind === 'vector' && state.crs === '4326') state.digits = 7;
     if (kind === 'raster') updateRes();
+    for (const [id, value] of Object.entries(descriptor.preset ?? {})) field(id, value);
     present();
   }
 
@@ -398,6 +466,8 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
       if (state.descriptor.kind === 'vector') state.digits = value === '4326' ? 7 : 3;
     } else if (id === 'customEpsg') state.customEpsg = String(value).replace(/\D/g, '').slice(0, 6);
     else if (id === 'extent') state.extent = value;
+    else if (id === 'heights') state.heights = value;
+    else if (id === 'onlySelected') state.onlySelected = Boolean(value);
     else if (id === 'res') state.res = Number(value);
     else if (id === 'resampling') state.resampling = value;
     else if (id === 'bands') state.bands = value;
@@ -419,6 +489,33 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
     if (state.extent === 'view') return viewArea()?.wgs84 ?? null;
     if (state.extent.startsWith('area:')) return areas().find((area) => `area:${area.id}` === state.extent)?.bbox ?? null;
     return null;
+  }
+
+  /**
+   * Umrechnung der Höhen nach der Wahl "Höhensystem", oder null (unverändert).
+   * @param {object} crs System, in dem die Punkte (x, y) übergeben werden
+   */
+  async function heightShift(crs, target) {
+    const d = state.descriptor;
+    const frame = d.kind === 'pointcloud' ? (d.pointcloud.frame ?? LV95_FRAME) : null;
+    const from = frame?.epsg ?? sourceCrs().epsg;
+    const mode = state.heights === 'auto' ? (isSwiss(target.epsg) && !isSwiss(from) && inLv95(d.bbox) ? 'ln02' : 'source') : state.heights;
+    if (mode === 'ln02' && !inLv95(d.bbox)) throw new Error(t('LN02 heights exist only in Switzerland.'));
+    if (mode === 'source' || (mode === 'ln02' && isSwiss(from))) return { apply: null, name: isSwiss(from) ? 'LN02 (EPSG:5728)' : frame?.heights || '' };
+    const toEllipsoid = frame
+      ? (lon, lat, h) => {
+          const [x, y] = frame.crs.forward(lon, lat);
+          return frame.toWgs84(x, y, h / frame.zUnit)[2];
+        }
+      : await rasterHeights(from);
+    return { apply: createHeightShift({ crs, toEllipsoid, target: mode }), name: mode === 'ln02' ? 'LN02 (EPSG:5728)' : t('Ellipsoidal (WGS 84 / ETRS89)') };
+  }
+  /** Höhen eines Rasters im Zielgitter umrechnen (am Ort). */
+  function shiftGrid(values, { originX, originY, width, res }, apply) {
+    if (apply)
+      for (let i = 0; i < values.length; i += 1)
+        if (Number.isFinite(values[i])) values[i] = apply(originX + ((i % width) + 0.5) * res, originY - (Math.floor(i / width) + 0.5) * res, values[i]);
+    return values;
   }
 
   /** Metadaten des Exports, vor dem Schreiben (das GeoTIFF trägt sie auch in sich). */
@@ -449,14 +546,22 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
     const grid = alignGrid(box, res, gridAnchor(origin, nativeRes(), res, source.epsg === target.epsg));
     const name0 = safe(state.name);
     const isTiff = state.format === 'cog' || state.format === 'tif';
+    const heights = r.heights ? await heightShift(target, target) : null;
     const meta = await describeExport(target, [grid.originX, grid.originY - grid.height * grid.res, grid.originX + grid.width * grid.res, grid.originY], [
       `${t('Cell size')}: ${formatNumber(grid.res, { maximumSignificantDigits: 6 })} ${target.geographic ? '°' : 'm'} · ${formatNumber(grid.width)} × ${formatNumber(grid.height)}`,
+      heights?.name ? `${t('Heights')}: ${heights.name}` : '',
       r.unit ? `${t('Unit')}: ${r.unit}` : r.heights ? `${t('Unit')}: m` : '',
       isTiff ? `${t('Data type')}: ${{ float32: 'Float32', uint16: 'UInt16', uint8: 'UInt8' }[state.dataType]}` : '',
       state.format !== 'png' ? `NoData: ${state.noData}` : '',
     ]);
-    // Raster-Funktion als GeoTIFF: Kachelzeile für Kachelzeile in voller Auflösung.
-    if (r.function && (state.format === 'cog' || state.format === 'tif')) {
+    // Raster-Funktionen und grosse einbandige COG als GeoTIFF: Kachelzeile für Kachelzeile in voller Auflösung.
+    const oneBand = r.cog && ((r.bands || 1) === 1 || state.bands !== 'all');
+    const stream = r.function
+      ? (block, signal2) => r.function.computeBlock(block, target, { signal: signal2 })
+      : oneBand && grid.width * grid.height > MAX_EXPORT_CELLS
+        ? (block, signal2) => cogBlock(r, source, block, target, signal2)
+        : null;
+    if (stream && isTiff) {
       if (grid.width * grid.height > MAX_STREAMED_CELLS)
         throw new Error(t('Too many cells ({n} million): choose a larger cell size or a smaller extent.', { n: formatNumber((grid.width * grid.height) / 1e6, { maximumFractionDigits: 0 }) }));
       const blob = await writeGeoTiffStreamed({
@@ -473,7 +578,10 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
         unit: r.unit || '',
         metadata: gdalItems(meta),
         signal,
-        rows: (row0, count) => r.function.computeBlock({ originX: grid.originX, originY: grid.originY - row0 * grid.res, width: grid.width, height: count, res: grid.res }, target, { signal }),
+        rows: async (row0, count) => {
+          const block = { originX: grid.originX, originY: grid.originY - row0 * grid.res, width: grid.width, height: count, res: grid.res };
+          return shiftGrid(await stream(block, signal), block, heights?.apply);
+        },
         onProgress: (share) => {
           state.progress = share;
           present();
@@ -513,6 +621,7 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
         bands.push(out.values);
       }
     }
+    if (heights?.apply) for (const band of bands) shiftGrid(band, grid, heights.apply);
     const name = safe(state.name);
     const prj = await prjFor(target.epsg, fetchImpl);
     const extras = [
@@ -546,10 +655,30 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
     ];
   }
 
+  /** Ein Block eines entfernten COG im Zielgitter; ohne Daten NaN. */
+  async function cogBlock(r, source, block, target, signal) {
+    const box = [block.originX, block.originY - block.height * block.res, block.originX + block.width * block.res, block.originY];
+    try {
+      const { values } = await gridFromBand({ cog: r.cog, crs: source, band: state.bands === 'all' ? 0 : Number(state.bands) }, target, box, block.res, { fetchImpl: r.fetchImpl, signal, resampling: state.resampling, grid: block, maxCells: MAX_EXPORT_CELLS });
+      return values;
+    } catch (error) {
+      if (error?.code !== 'no-data') throw error;
+      return new Float32Array(block.width * block.height).fill(Number.NaN);
+    }
+  }
+
   async function vectorFiles(target) {
     const d = state.descriptor;
-    const features = typeof d.vector.features === 'function' ? await d.vector.features() : d.vector.features;
-    if (!features?.length) throw new Error(t('Nothing to export.'));
+    let features = await vectorFeatures(d, { onlySelected: state.onlySelected, isSelected });
+    if (!features.length) throw new Error(state.onlySelected ? t('No feature of these layers is selected.') : t('Nothing to export.'));
+    const cut = extentWgs84();
+    if (cut) {
+      features = features.filter((feature) => {
+        const box = boxOfGeometries([feature.geometry]);
+        return box && box[0] <= cut[2] && box[2] >= cut[0] && box[1] <= cut[3] && box[3] >= cut[1];
+      });
+      if (!features.length) throw new Error(t('The layer has no data in this extent.'));
+    }
     const name = safe(state.name);
     const digits = state.digits;
     const project = (lon, lat) => target.forward(lon, lat);
@@ -596,13 +725,15 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
     if (!readCopcBox) throw new Error(t('Point clouds cannot be exported here.'));
     const cut = extentWgs84() || d.bbox;
     const [w, s, e, n] = cut;
-    const corners = [[w, s], [e, s], [w, n], [e, n]].map(([lon, lat]) => wgs84ToLv95(lon, lat));
+    const frame = d.pointcloud.frame ?? LV95_FRAME;
+    const corners = [[w, s], [e, s], [w, n], [e, n]].map(([lon, lat]) => frame.crs.forward(lon, lat));
     const box = [Math.min(...corners.map((c) => c[0])), Math.min(...corners.map((c) => c[1])), Math.max(...corners.map((c) => c[0])), Math.max(...corners.map((c) => c[1]))];
     let capacity = 1 << 20;
     let x = new Float64Array(capacity);
     let y = new Float64Array(capacity);
     let z = new Float64Array(capacity);
     let cls = new Uint8Array(capacity);
+    const heights = await heightShift(frame.crs, target);
     let count = 0;
     const grow = (need) => {
       if (need <= capacity) return;
@@ -617,9 +748,9 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
       z = copy(z, Float64Array);
       cls = copy(cls, Uint8Array);
     };
-    const toTarget = target.epsg === 2056 ? null : (east, north) => target.forward(...lv95ToWgs84(east, north).slice(0, 2));
+    const toTarget = target.epsg === frame.epsg ? null : (x0, y0) => target.forward(...frame.crs.inverse(x0, y0));
     await readCopcBox(d.pointcloud.url, box, {
-      spacing: Number(state.spacing),
+      spacing: Number(state.spacing) / frame.unit,
       maxPoints: MAX_EXPORT_POINTS,
       thin: Number(state.spacing) > 0,
       signal,
@@ -627,6 +758,10 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
       onPoints: (xs, ys, zs, cs, kept) => {
         grow(count + kept);
         for (let i = 0; i < kept; i += 1) {
+          let height = zs[i] * frame.zUnit;
+          if (heights.apply) height = heights.apply(xs[i], ys[i], height);
+          // Ausserhalb des Perimeters gibt es kein LN02.
+          if (!Number.isFinite(height)) continue;
           if (toTarget) {
             const [px, py] = toTarget(xs[i], ys[i]);
             x[count] = px;
@@ -635,7 +770,7 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
             x[count] = xs[i];
             y[count] = ys[i];
           }
-          z[count] = zs[i];
+          z[count] = height;
           cls[count] = cs[i];
           count += 1;
         }
@@ -655,42 +790,66 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
       limits[2] = Math.max(limits[2], x[i]);
       limits[3] = Math.max(limits[3], y[i]);
     }
-    const meta = await describeExport(target, limits, [`${t('Points')}: ${formatNumber(count)}`]);
+    const meta = await describeExport(target, limits, [`${t('Points')}: ${formatNumber(count)}`, heights.name ? `${t('Heights')}: ${heights.name}` : '']);
     const qmd = qmdFile(name, meta, `${name}.${state.format}`);
     if (state.format === 'las') return [{ name: `${name}.las`, bytes: writeLas(points, { epsg: target.epsg, geographic: target.geographic }), type: 'application/octet-stream' }, qmd];
     const prj = await prjFor(target.epsg, fetchImpl);
     return [{ name: `${name}.xyz`, bytes: textBytes(pointsXyzText(points, target.geographic ? 8 : 3)), type: 'text/plain' }, ...(prj ? [{ name: `${name}.prj`, bytes: textBytes(prj), type: 'text/plain' }] : []), qmd];
   }
 
-  async function run() {
+  /** Die Dateien des Exports nach den Angaben in `state`. */
+  async function build(signal) {
     const d = state.descriptor;
+    if (d.kind === 'files') {
+      const files = await d.files();
+      // Eine Datei: der Name aus dem Pop-up, die Endung bleibt.
+      if (files.length !== 1) return files;
+      return [{ ...files[0], name: `${safe(state.name)}${files[0].name.match(/\.[^.]+$/)?.[0] || ''}` }];
+    }
+    const epsg = epsgValue();
+    if (!Number.isInteger(epsg) || epsg <= 0) throw new Error(t('Please enter an EPSG code.'));
+    let target;
+    try {
+      target = await crsFor(epsg, { fetchImpl });
+    } catch {
+      throw new Error(t('Unknown coordinate system EPSG:{code}.', { code: epsg }));
+    }
+    if (d.kind === 'raster') return rasterFiles(target, signal);
+    return d.kind === 'vector' ? vectorFiles(target) : pointFiles(target, signal);
+  }
+
+  /**
+   * Ohne Pop-up exportieren (Ribbon ▸ Exportieren, mehrere Layer): `fields`
+   * wie im Pop-up; `cellSize` ist die Zellgrösse in Metern.
+   * @returns {Promise<Array<{name: string, bytes: any, type: string}>>}
+   */
+  async function filesFor(descriptor, fields = {}, { signal = new AbortController().signal } = {}) {
+    open(descriptor);
+    const { cellSize = null, ...rest } = fields;
+    // Das System muss bekannt sein, bevor die Zellgrösse umgerechnet wird.
+    if (rest.crs) {
+      try {
+        await crsFor(Number(rest.crs), { fetchImpl });
+      } catch {
+        throw new Error(t('Unknown coordinate system EPSG:{code}.', { code: rest.crs }));
+      }
+    }
+    for (const [id, value] of Object.entries(rest)) if (value !== null && value !== undefined && value !== '') field(id, value);
+    if (cellSize > 0 && descriptor.kind === 'raster') {
+      const lat = descriptor.bbox ? (descriptor.bbox[1] + descriptor.bbox[3]) / 2 : 46.8;
+      field('res', convertRes(cellSize, { geographic: false }, crsSync(epsgValue()), lat));
+    }
+    return build(signal);
+  }
+
+  async function run() {
     const own = new AbortController();
     controller = own;
     state.progress = 0;
     state.message = { kind: 'info', text: t('Exporting …') };
     present();
     try {
-      let files;
-      if (d.kind === 'files') {
-        files = await d.files();
-        // Eine Datei: der Name aus dem Pop-up, die Endung bleibt.
-        if (files.length === 1) {
-          const extension = files[0].name.match(/\.[^.]+$/)?.[0] || '';
-          files = [{ ...files[0], name: `${safe(state.name)}${extension}` }];
-        }
-      } else {
-        const epsg = epsgValue();
-        if (!Number.isInteger(epsg) || epsg <= 0) throw new Error(t('Please enter an EPSG code.'));
-        let target;
-        try {
-          target = await crsFor(epsg, { fetchImpl });
-        } catch {
-          throw new Error(t('Unknown coordinate system EPSG:{code}.', { code: epsg }));
-        }
-        if (d.kind === 'raster') files = await rasterFiles(target, own.signal);
-        else if (d.kind === 'vector') files = await vectorFiles(target);
-        else files = await pointFiles(target, own.signal);
-      }
+      const files = await build(own.signal);
       if (own.signal.aborted) return;
       let result;
       if (state.destination === 'folder' && saver?.canPickFolder) result = await saver.writeFiles(files, { overwrite: true });
@@ -743,8 +902,8 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
     present();
   }
 
-  const api = { open, field, action, close, get isOpen() { return Boolean(state); } };
-  current = api;
+  const api = { open, field, action, close, filesFor, get isOpen() { return Boolean(state); } };
+  if (register) current = api;
   present();
   return {
     ...api,

@@ -45,7 +45,7 @@ const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
             <div class="zonal-report-map-frame" :class="{ 'has-diff': report.map.diff }" :style="{ '--map-aspect': report.map.width / report.map.height }">
               <img :src="report.map.src" alt="" />
               <svg :viewBox="`0 0 ${report.map.width} ${report.map.height}`" aria-hidden="true">
-                <image v-if="report.map.diff" :href="report.map.diff.src" :x="report.map.diff.x" :y="report.map.diff.y" :width="report.map.diff.width" :height="report.map.diff.height" preserveAspectRatio="none" />
+                <image v-if="report.map.diff" :href="report.map.diff.src" :opacity="report.map.diff.opacity" :x="report.map.diff.x" :y="report.map.diff.y" :width="report.map.diff.width" :height="report.map.diff.height" preserveAspectRatio="none" />
                 <polygon class="zonal-report-map-halo" :points="report.map.points" />
                 <polygon class="zonal-report-map-area" :points="report.map.points" />
                 <g class="zonal-report-map-ticks">
@@ -56,13 +56,18 @@ const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
                   <rect :width="report.map.scaleBar.px" height="3" />
                   <text :x="report.map.scaleBar.px / 2" y="-3" text-anchor="middle">{{ report.map.scaleBar.label }}</text>
                 </g>
+                <g v-if="report.map.legend" class="zonal-report-map-legend" transform="translate(8 8)">
+                  <rect class="is-box" :width="report.map.legend.width" height="24" rx="2" />
+                  <rect class="is-sample" x="9" y="7" width="20" height="10" />
+                  <text x="37" y="16.5" translate="no">{{ report.map.legend.name }}</text>
+                </g>
               </svg>
             </div>
-            <div v-if="report.diff" class="zonal-report-legend" role="img" :aria-label="t('Height change in m (red = lower, green = higher, below ±1 m not coloured)')">
+            <div v-if="report.diff" class="zonal-report-legend" role="img" :aria-label="report.diff.note">
               <span v-for="cell in report.diff.legend.cells" :key="cell.label" :style="{ background: cell.color }" :title="cell.label"></span>
               <small v-for="(label, i) in report.diff.legend.breaks" :key="label" :style="{ left: `${((i + 1) / report.diff.legend.cells.length) * 100}%` }" translate="no">{{ label }}</small>
             </div>
-            <p v-if="report.diff" class="zonal-report-meta">{{ t('Height change in m (red = lower, green = higher, below ±1 m not coloured)') }}</p>
+            <p v-if="report.diff" class="zonal-report-meta">{{ report.diff.note }}</p>
             <figcaption>{{ report.map.caption }} · {{ t('Centre of the area') }} {{ report.map.centre }} · CH1903+ / LV95</figcaption>
           </figure>
         </div>

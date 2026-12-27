@@ -1,6 +1,7 @@
 import * as Cesium from 'cesium';
 import { formatNumber, t } from '../i18n/index.js';
 import { NO_IMAGERY_HOST, resolveImageryHost } from '../maps/imageryHost.js';
+import { FIXED_BREAKS, GREENS, REDS, defaultSymbology, diffScheme, schemeColor, schemeLegend } from './diffClasses.js';
 import { lv95ToWgs84, mercatorTileLattice } from '../data/lv95.js';
 import { crsSync, transformBox } from '../data/crsRegistry.js';
 import { SWISS_IMAGERY_RANK, addRankedImageryLayer } from '../data/swissImageryOrder.js';
@@ -13,7 +14,8 @@ import { unionBoxes, zoomToExtent } from '../ui/zoomToLayer.js';
  * @file Temporärer Layer "DSM-DIFF": das Ergebnis des Werkzeugs
  * DSM-Differenz (geoprocessing/dsmDiffTool.js), farbig über der Karte.
  *
- * Feste Klassen (gleich für jedes Ergebnis, damit Läufe vergleichbar sind):
+ * Vorgabe sind feste Klassen (gleich für jedes Ergebnis, damit Läufe
+ * vergleichbar sind; andere Stufen und Farben im Pane Symbology, diffClasses.js):
  * |Δh| < 1 m bleibt durchsichtig (wie NoData, im Rauschen der DSM), darüber
  * die Stufen 1, 2, 3, 5, 7, 10, 20 und 50 m. Rot = DSM-1 tiefer als DSM-2
  * (z.B. Abtrag, Gletscherschwund, wenn DSM-1 die jüngere Befliegung ist),
@@ -28,29 +30,8 @@ import { unionBoxes, zoomToExtent } from '../ui/zoomToLayer.js';
 export const DSM_DIFF_LAYER_ID = 'ch-dsm-diff';
 const TILE_SIZE = 256;
 
-/** Untere Grenzen der Klassen von |Δh| in m; darunter durchsichtig. */
-export const DIFF_CLASS_BREAKS = Object.freeze([1, 2, 3, 5, 7, 10, 20, 50]);
-/** Je Klasse von hell (1–2 m) bis dunkel (ab 50 m). */
-const LOWER = [
-  [254, 224, 210],
-  [252, 187, 161],
-  [252, 146, 114],
-  [251, 106, 74],
-  [239, 59, 44],
-  [203, 24, 29],
-  [165, 15, 21],
-  [103, 0, 13],
-];
-const HIGHER = [
-  [229, 245, 224],
-  [199, 233, 192],
-  [161, 217, 155],
-  [116, 196, 118],
-  [65, 171, 93],
-  [35, 139, 69],
-  [0, 109, 44],
-  [0, 68, 27],
-];
+/** Untere Grenzen der festen Stufen von |Δh| in m; darunter durchsichtig. */
+export const DIFF_CLASS_BREAKS = FIXED_BREAKS;
 
 /** Klasse von |Δh| (0 = 1–2 m … 7 = ab 50 m), oder -1 unter 1 m und für NoData. */
 export function diffClass(value) {
@@ -65,7 +46,7 @@ export function diffClass(value) {
 export function diffColor(value) {
   const k = diffClass(value);
   if (k < 0) return null;
-  return (value < 0 ? LOWER : HIGHER)[k];
+  return (value < 0 ? REDS : GREENS)[k];
 }
 
 const metres = (value, digits = 2) =>
@@ -79,8 +60,6 @@ export function formatVolume(value) {
     return `${sign}${formatNumber(abs / 1e6, { maximumFractionDigits: 3 })} Mio. m³`;
   return `${sign}${formatNumber(Math.round(abs))} m³`;
 }
-
-const toCss = ([r, g, b]) => `rgb(${r}, ${g}, ${b})`;
 
 /** System eines Rasters: LV95 als Vorgabe, ausserhalb der Schweiz UTM (Importe). */
 const crsOfGrid = (grid) => crsSync(grid.epsg || 2056);
@@ -129,25 +108,8 @@ export function dsmDiffTiff({ grid, a, b, mixed = false }, { cog = true } = {}) 
  * Legende von tief (dunkelrot) über "durchsichtig" bis hoch (dunkelgrün):
  * "≤ −50 m", "−50…−20 m", …, "−2…−1 m", "±1 m", "+1…+2 m", …, "≥ +50 m".
  */
-export function diffLegend() {
-  const n = (value) => formatNumber(value);
-  const last = DIFF_CLASS_BREAKS.length - 1;
-  const classes = DIFF_CLASS_BREAKS.map((low, k) => ({ low, high: DIFF_CLASS_BREAKS[k + 1], k }));
-  const lower = classes
-    .map(({ low, high, k }) => ({
-      color: toCss(LOWER[k]),
-      label: k === last ? `≤ −${n(low)} m` : `−${n(high)}…−${n(low)} m`,
-    }))
-    .reverse();
-  const higher = classes.map(({ low, high, k }) => ({
-    color: toCss(HIGHER[k]),
-    label: k === last ? `≥ +${n(low)} m` : `+${n(low)}…+${n(high)} m`,
-  }));
-  return [
-    ...lower,
-    { color: 'transparent', label: t('−1…+1 m: transparent'), blurb: t('Height differences between −1 and +1 m are not coloured.') },
-    ...higher,
-  ];
+export function diffLegend(scheme = diffScheme(defaultSymbology())) {
+  return schemeLegend(scheme);
 }
 
 /** Vorgabe für die Deckkraft eines neuen Ergebnisses (Transparenz 15 %). */
@@ -178,6 +140,17 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
   const usable = (collection) => collection && !collection.isDestroyed?.();
   const latest = () => results.at(-1) ?? null;
   const byId = (id) => results.find((entry) => entry.id === id) ?? null;
+  /** Herkunft, Lizenz und Rechenweg für Export und Layer-Eigenschaften. */
+  const aboutOf = async (entry) =>
+    mergeAbout(
+      {
+        abstract: t('Height difference DSM-1 minus DSM-2 ({a} − {b}); mean {mean}, net volume {volume}', { a: entry.a.date, b: entry.b.date, mean: signed(entry.stats.mean), volume: formatVolume(entry.stats.volumeNet) }),
+        source: `${entry.a.label || entry.a.date} − ${entry.b.label || entry.b.date}`,
+        keywords: ['DSM-DIFF'],
+        history: [`DSM-DIFF: ${summaryOf(entry)}`],
+      },
+      await Promise.all((entry.origin ?? []).map(resolveAbout)),
+    );
   const summaryOf = (entry) => `${entry.a.date} − ${entry.b.date} · ${formatNumber(entry.grid.res)} m`;
 
   function changed() {
@@ -224,6 +197,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
 
   function provider(entry) {
     const { originX, originY, width, height, values } = entry.grid;
+    const { scheme } = entry;
     // Rechteck in WGS84 (umschliessend).
     const [west, south, east, north] = gridBoundsWgs84(entry.grid);
     const empty = document.createElement('canvas');
@@ -268,7 +242,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
             const row = Math.floor((originY - n) / entry.grid.res);
             if (col < 0 || row < 0 || col >= width || row >= height) continue;
             // NoData (NaN) und |Δh| < 1 m bleiben durchsichtig.
-            const color = diffColor(values[row * width + col]);
+            const color = schemeColor(scheme, values[row * width + col]);
             if (!color) continue;
             const [cr, cg, cb] = color;
             const o = (py * TILE_SIZE + px) * 4;
@@ -302,7 +276,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     // Was nicht mehr gezeigt wird (aus, gelöscht, anderer Host), weg.
     for (const [id, item] of [...owned]) {
       const entry = byId(id);
-      if (!enabled || !entry?.visible || !collection || item.collection !== collection || item.grid !== entry.grid) detach(id);
+      if (!enabled || !entry?.visible || !collection || item.collection !== collection || item.grid !== entry.grid || item.scheme !== entry.scheme) detach(id);
     }
     if (collection && enabled)
       results.forEach((entry, index) => {
@@ -319,7 +293,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
           layerId: DSM_DIFF_LAYER_ID,
           offset: index / 1000,
         });
-        owned.set(entry.id, { layer, collection, grid: entry.grid });
+        owned.set(entry.id, { layer, collection, grid: entry.grid, scheme: entry.scheme });
       });
     viewer.scene?.requestRender?.();
   }
@@ -342,6 +316,8 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
         created: Date.now(),
         visible: visible !== false,
         opacity: clampOpacity(Number.isFinite(opacity) ? opacity : DEFAULT_DIFF_OPACITY),
+        symbology: defaultSymbology(),
+        scheme: diffScheme(defaultSymbology()),
       },
     ];
     sync();
@@ -358,13 +334,26 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     return true;
   }
 
-  /** Sichtbarkeit, Deckkraft oder Name eines Ergebnisses ändern. */
+  /** Farbstufen ändern (Pane Symbology); neue Stufen setzen die eigenen Farben zurück. */
+  function restyle(entry, patch) {
+    const next = { ...entry.symbology, ...patch };
+    if (!('colors' in patch) && ['method', 'count', 'threshold', 'custom', 'palette', 'invert'].some((key) => key in patch)) next.colors = {};
+    // Auf eigene Grenzen gewechselt: mit den jetzigen beginnen.
+    if (patch.method === 'custom' && !next.custom.trim()) next.custom = entry.scheme.edges.join(', ');
+    next.count = Math.min(12, Math.max(2, Math.round(Number(next.count)) || 8));
+    next.threshold = Math.max(0, Number(next.threshold) || 0);
+    entry.symbology = next;
+    entry.scheme = diffScheme(next, entry.grid.values);
+  }
+
+  /** Sichtbarkeit, Deckkraft, Name oder Farbstufen eines Ergebnisses ändern. */
   function updateResult(id, patch = {}) {
     const entry = byId(id);
     if (!entry) return false;
     if (typeof patch.visible === 'boolean') entry.visible = patch.visible;
     if (patch.opacity !== undefined && Number.isFinite(Number(patch.opacity))) entry.opacity = clampOpacity(Number(patch.opacity));
     if (typeof patch.name === 'string' && patch.name.trim()) entry.name = patch.name.trim().slice(0, 120);
+    if (patch.symbology) restyle(entry, patch.symbology);
     sync();
     changed();
     return true;
@@ -485,6 +474,31 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     setRowControlsListener(listener) {
       rowListener = typeof listener === 'function' ? listener : null;
     },
+    /** Alles für das Pop-up "Layer-Eigenschaften" (features/layerDetails.js). */
+    factsOf(id) {
+      const entry = results.find((result) => result.id === id);
+      if (!entry) return null;
+      const { grid, stats } = entry;
+      return {
+        source: [
+          { label: t('Data type'), value: t('Calculated raster of this session') },
+          { label: 'DSM-1', value: entry.a.label || entry.a.date },
+          { label: 'DSM-2', value: entry.b.label || entry.b.date },
+        ],
+        bbox: gridBoundsWgs84(grid),
+        box: [grid.originX, grid.originY - grid.height * grid.res, grid.originX + grid.width * grid.res, grid.originY],
+        epsg: grid.epsg || 2056,
+        heights: entry.mixed ? t('heights as in the input rasters') : 'LN02 (EPSG:5728)',
+        grid,
+        unit: 'm',
+        statistics: [
+          { label: t('Mean'), value: signed(stats.mean) },
+          { label: t('Net volume'), value: formatVolume(stats.volumeNet) },
+          { label: t('Area'), value: `${formatNumber(stats.area / 1e6, { maximumFractionDigits: 3 })} km²` },
+        ],
+        about: () => aboutOf(entry),
+      };
+    },
     getRowControls() {
       if (!results.length) return null;
       // Jüngstes zuoberst, wie in der Karte.
@@ -514,22 +528,18 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
           }),
           onToggle: () => updateResult(entry.id, { visible: !entry.visible }),
           onTransparency: (value) => updateResult(entry.id, { opacity: 1 - Number(value) / 100 }),
+          onRename: (name) => updateResult(entry.id, { name }),
+          // Pane Symbology: Stufen und Farben je Ergebnis.
+          symbology: { ...entry.symbology, scheme: entry.scheme },
+          legend: diffLegend(entry.scheme),
+          onSymbology: (patch) => updateResult(entry.id, { symbology: patch }),
           onRemove: () => removeResult(entry.id),
           exportLabel: t('Export {name}', { name: entry.name }),
           onZoom: () => zoomToExtent(gridBoundsWgs84(entry.grid)),
           onExport: () =>
             requestExport({
               kind: 'raster',
-              about: async () =>
-                mergeAbout(
-                  {
-                    abstract: t('Height difference DSM-1 minus DSM-2 ({a} − {b}); mean {mean}, net volume {volume}', { a: entry.a.date, b: entry.b.date, mean: signed(entry.stats.mean), volume: formatVolume(entry.stats.volumeNet) }),
-                    source: `${entry.a.label || entry.a.date} − ${entry.b.label || entry.b.date}`,
-                    keywords: ['DSM-DIFF'],
-                    history: [`DSM-DIFF: ${summaryOf(entry)}`],
-                  },
-                  await Promise.all((entry.origin ?? []).map(resolveAbout)),
-                ),
+              about: () => aboutOf(entry),
               title: entry.name,
               baseName: entry.name === 'DSM-DIFF' ? `DSM-DIFF_${entry.a.date}_${entry.b.date}` : entry.name,
               bbox: gridBoundsWgs84(entry.grid),
@@ -540,7 +550,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
       });
       return {
         sublayers,
-        legend: diffLegend(),
+        legend: diffLegend((results.findLast((entry) => entry.visible) ?? latest()).scheme),
         infoTitle: t('Red: DSM-1 lower than DSM-2 · green: higher · below ±1 m transparent'),
       };
     },

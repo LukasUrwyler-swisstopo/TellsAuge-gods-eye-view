@@ -150,10 +150,10 @@ body[data-feature-tool='move'] #cesiumContainer :is(canvas, .map2d, .ol-viewport
 .symbology-hint {
   margin: 0;
   font-size: 11px;
-  color: #9a9a9a;
+  color: var(--agp-text-dim, #9a9a9a);
 }
 .symbology-layer {
-  background: #333;
+  background: var(--agp-raised, #333);
   border: 1px solid var(--agp-line, #474747);
   border-radius: 4px;
 }
@@ -279,7 +279,7 @@ body[data-feature-tool='move'] #cesiumContainer :is(canvas, .map2d, .ol-viewport
   flex: 1 1 0;
   min-height: 26px;
   padding: 2px 6px;
-  background: #353535;
+  background: var(--agp-raised, #353535);
   border: 1px solid var(--agp-line, #474747);
   color: inherit;
   font: inherit;
@@ -300,7 +300,7 @@ body[data-feature-tool='move'] #cesiumContainer :is(canvas, .map2d, .ol-viewport
   gap: 6px;
   min-height: 26px;
   padding: 2px 10px;
-  background: #353535;
+  background: var(--agp-raised, #353535);
   border: 1px solid var(--agp-line, #474747);
   border-radius: 3px;
   color: inherit;

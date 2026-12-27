@@ -9,6 +9,8 @@ import { googleTokenUnavailablePlugin } from './google-token-unavailable.js';
 import { standaloneVoiceTools } from './voiceTools.js';
 import { unwatchedRuntimeDirsPlugin } from './unwatched-cache.js';
 import { stacBridgePlugin } from './stacBridge.js';
+import { assetProxyPlugin } from './assetProxy.js';
+import { quitPlugin } from './quit.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -32,6 +34,10 @@ export function standaloneConfig(
       localMcpPlugin(),
       // STAC-Monitor-Register: lokale Python-Brücke (TellsAuge/stac/stac_bridge.py)
       stacBridgePlugin(),
+      // Öffentliche STAC-Dateien von Servern ohne CORS (Swiss Data Cube)
+      assetProxyPlugin(),
+      // Ribbon ▸ Projekt ▸ Projekt schliessen
+      quitPlugin(),
       googleTokenUnavailablePlugin(),
       apiNotFoundPlugin(),
       unwatchedRuntimeDirsPlugin(),

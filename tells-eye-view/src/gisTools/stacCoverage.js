@@ -1,5 +1,7 @@
-import { extentOf, fetchCollections, fetchStaticCollections, layerAsset, collectionThemes, searchStaticItems, urlKey } from './stacApi.js';
+import { collectionKinds, extentOf, fetchCollections, fetchStaticCollections, layerAsset, layerAssets, collectionThemes, learnFromItems, searchStaticItems, searchText, urlKey } from './stacApi.js';
 import { boxesOverlap } from './stacKeywords.js';
+import { boxTouches, itemTouches } from './stacPerimeter.js';
+import { withKnown } from './stacKnown.js';
 
 /**
  * @file STAC-Suche ▸ was es in der Nähe gibt: welche Collections welcher
@@ -35,6 +37,17 @@ const CRAWL_EACH = 30;
 const CACHE_KEY = 'gev-stac-coverage';
 const CACHE_AGE_MS = 7 * 24 * 3600 * 1000;
 const CACHE_PERIMETERS = 4;
+/** Gezeichneter Perimeter: so viele Items je Seite und Seiten je Collection prüfen. */
+const DRAWN_LIMIT = 50;
+const DRAWN_PAGES = 3;
+const DRAWN_PARALLEL = 12;
+/** Bei Hunderten Collections zuerst geprüft: die Produkte und Befliegungen von swisstopo. */
+const MAIN_PRODUCTS = /^ch\.swisstopo\.(swiss|spezialbefliegungen)/;
+/** Abrufe je statischem Katalog, damit wirklich jede Collection geprüft wird. */
+const DRAWN_CRAWL = 1500;
+const DRAWN_CRAWL_EACH = 100;
+/** So viele Items zeigen, welche Formate eine Collection hat. */
+const KIND_SAMPLE = 10;
 
 const clampLat = (value) => Math.min(90, Math.max(-90, value));
 const areaOf = (box) => (box[2] - box[0]) * (box[3] - box[1]);
@@ -97,6 +110,9 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
   /** Anbieter-Adresse → Collections mit Daten im Umkreis. */
   let found = new Map();
   let perimeter = null;
+  /** Gezeichneter Perimeter (stacPerimeter.js) oder null: dann zählt der Umkreis der Karte. */
+  let drawn = null;
+  let learning = false;
   let abort = null;
   let asked = new Set();
   let progress = { done: 0, total: 0 };
@@ -107,14 +123,18 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     cache = {};
   }
   const cacheKey = () => perimeter.join(',');
+  // Ein gezeichneter Perimeter gilt nur einmal: nichts merken.
   const known = (id) => {
+    if (drawn) return undefined;
     const entry = cache[cacheKey()];
     return entry && now() - entry.at < CACHE_AGE_MS ? entry.has[id] : undefined;
   };
   const remember = (id, has) => {
+    if (drawn) return;
     (cache[cacheKey()] ||= { at: now(), has: {} }).has[id] = has ? 1 : 0;
   };
   function saveCache() {
+    if (drawn) return;
     const newest = Object.entries(cache).filter(([, entry]) => now() - entry.at < CACHE_AGE_MS).sort((a, b) => b[1].at - a[1].at).slice(0, CACHE_PERIMETERS);
     cache = Object.fromEntries(newest);
     try {
@@ -147,7 +167,7 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     if (!catalogs.has(provider.url)) {
       const get = timed(new AbortController().signal);
       const load = async () => {
-        if (!provider.static) return fetchCollections({ api: provider.url, fetchImpl: get });
+        if (!provider.static) return (await fetchCollections({ api: provider.url, fetchImpl: get })).map(withKnown);
         const list = await fetchStaticCollections({ api: provider.url, fetchImpl: get });
         await pool(list, 8, async (entry) => {
           try {
@@ -155,8 +175,9 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
             if (!response.ok) return;
             const doc = await response.json();
             Object.assign(entry, extentOf(doc), {
+              kinds: collectionKinds(doc),
               themes: [...new Set([...entry.themes, ...collectionThemes(doc)])],
-              text: `${(doc.keywords || []).join(' ')} ${String(doc.description || '')}`.slice(0, 200),
+              text: searchText(doc),
             });
           } catch {
             /* ohne Ausdehnung: wird durchsucht */
@@ -175,8 +196,22 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     return catalogs.get(provider.url);
   }
 
+  /** Was die Items verraten, wenn der Katalog es nicht nennt: Thema und Suchtext. */
+  function described(entry, items) {
+    const { themes, text } = learnFromItems(items);
+    return { themes: entry.themes?.length ? entry.themes : themes, text: `${entry.text || ''} ${text}` };
+  }
+
+  /** Formate, Thema und Suchtext einer Collection aus gelesenen Items ergänzen. */
+  function noteKinds(entry, items) {
+    const kinds = items.flatMap((item) => layerAssets(item).map((asset) => asset.kind));
+    if (kinds.length) entry.kinds = [...new Set([...(entry.kinds ?? []), ...kinds])];
+    Object.assign(entry, described(entry, items));
+  }
+
   /** Ein Item im Umkreis suchen: 'yes', 'no', 'locked' (nicht lesbar) oder 'error'. */
   async function check(provider, entry, budget, get, signal) {
+    if (drawn) return checkDrawn(provider, entry, budget, get, signal);
     if (provider.static) {
       if (budget.left <= 0) return 'no';
       const maxFetches = Math.min(CRAWL_EACH, budget.left);
@@ -189,6 +224,7 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     if (!response.ok) return 'error';
     const feature = (await response.json())?.features?.[0];
     if (!feature) return 'no';
+    noteKinds(entry, [feature]);
     if (provider.trusted || provider.sign) return 'yes';
     const asset = layerAsset(feature);
     if (!asset) return 'yes';
@@ -196,6 +232,44 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     if (ok === undefined) return 'error';
     access.set(`col:${urlKey(provider.url)}|${entry.id}`, ok);
     return ok ? 'yes' : 'locked';
+  }
+
+  /**
+   * Dasselbe für einen gezeichneten Perimeter: nur Items, deren Umriss ihn
+   * berührt; sie nennen auch die Formate, die es darin gibt (`kinds`).
+   */
+  async function checkDrawn(provider, entry, budget, get, signal) {
+    const area = drawn;
+    let hits = [];
+    let complete = true;
+    if (provider.static) {
+      if (budget.left <= 0) return 'unsure';
+      const maxFetches = Math.min(provider.index ? CRAWL_EACH : DRAWN_CRAWL_EACH, budget.left);
+      budget.left -= maxFetches;
+      const { items, more, partial, fetched } = await searchStaticItems({ href: entry.id, bbox: area.bbox, maxItems: DRAWN_LIMIT, maxFetches, fetchImpl: get, signal });
+      hits = items.map((item) => item.raw).filter((item) => itemTouches(area, item));
+      budget.left += Math.max(0, maxFetches - fetched);
+      complete = !more && !partial;
+    } else {
+      const params = new URLSearchParams({ collections: entry.id, bbox: area.bbox.join(','), limit: String(DRAWN_LIMIT) });
+      let url = `${provider.url.replace(/\/$/, '')}/search?${params}`;
+      for (let page = 0; url && !hits.length && page < DRAWN_PAGES; page += 1) {
+        const response = await get(url);
+        if (!response.ok) return 'error';
+        const body = await response.json();
+        hits = (body?.features || []).filter((item) => itemTouches(area, item));
+        const next = (body?.links || []).find((link) => link.rel === 'next');
+        url = next && (!next.method || next.method === 'GET') ? next.href : null;
+        complete = !next;
+      }
+    }
+    if (!hits.length) return complete ? 'no' : 'unsure';
+    const kinds = [...new Set(hits.flatMap((item) => layerAssets(item).map((asset) => asset.kind)))];
+    // Eigene Kopie: die Formate gelten nur für diesen Perimeter.
+    const own = { ...entry, ...described(entry, hits), kinds: complete || !entry.kinds ? kinds : [...new Set([...entry.kinds, ...kinds])], partial: !complete };
+    const asset = provider.static || provider.trusted || provider.sign ? null : hits.map((item) => layerAsset(item)).find(Boolean);
+    if (asset && (await access.host(asset.href)) === false) return 'locked';
+    return { hit: own };
   }
 
   async function scan(provider, signal) {
@@ -211,30 +285,43 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     if (signal.aborted) return;
     const open = [];
     for (const entry of list) {
-      const verdict = extentVerdict(entry.boxes, perimeter);
+      const boxes = drawn && entry.boxes?.length ? entry.boxes.filter((box) => boxTouches(drawn, box)) : entry.boxes;
+      const verdict = drawn && entry.boxes?.length && !boxes.length ? 'no' : extentVerdict(boxes, perimeter);
       const id = `${urlKey(provider.url)}|${entry.id}`;
       if (verdict === 'no' || access.get(`col:${id}`) === false) continue;
       const before = known(id);
       if (before === 0) continue;
-      if (before || (verdict === 'yes' && (provider.trusted || provider.static))) add(entry);
+      if (before || (!drawn && verdict === 'yes' && (provider.trusted || provider.static))) add(entry);
       else open.push({ entry, id, regional: verdict === 'yes' });
     }
-    const budget = { left: provider.index ? CRAWL_BUDGET_INDEX : CRAWL_BUDGET };
+    const budget = { left: provider.index ? CRAWL_BUDGET_INDEX : drawn ? DRAWN_CRAWL : CRAWL_BUDGET };
+    // Höhen, Orthofotos, Satelliten und Punktwolken vor den vielen übrigen Geodaten.
+    const rank = ({ entry }) => (MAIN_PRODUCTS.test(entry.id) ? 0 : entry.themes?.length ? 1 : 2);
+    if (drawn) open.sort((a, b) => rank(a) - rank(b));
     let failures = 0;
     let answers = 0;
-    await pool(open, CHECKS_PARALLEL, async ({ entry, id, regional }) => {
+    await pool(open, drawn ? DRAWN_PARALLEL : CHECKS_PARALLEL, async ({ entry, id, regional }) => {
       if (signal.aborted || (failures >= MAX_FAILURES && !answers)) return;
       let result = 'error';
-      try {
-        result = await check(provider, entry, budget, get, signal);
-      } catch {
-        /* Zeitgrenze, Netz, kein JSON */
+      // Ein Aussetzer soll keine Collection kosten: einmal wiederholen.
+      for (let attempt = 0; attempt < 2 && result === 'error' && !signal.aborted; attempt += 1) {
+        try {
+          result = await check(provider, entry, budget, get, signal);
+        } catch {
+          /* Zeitgrenze, Netz, kein JSON */
+        }
       }
       if (signal.aborted) return;
-      if (result === 'error') {
-        failures += 1;
+      if (result?.hit) {
+        answers += 1;
+        add(result.hit);
+        return;
+      }
+      if (result === 'error' || result === 'unsure') {
+        if (result === 'error') failures += 1;
         // Keine Antwort: die regionale Ausdehnung genügt, eine weltweite nicht.
-        if (regional) add(entry);
+        // Vielleicht hat es Daten (nicht alles gelesen): lieber listen als verschweigen.
+        if (regional || (result === 'unsure' && !provider.index)) add(entry);
         return;
       }
       answers += 1;
@@ -261,13 +348,15 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     /**
      * Anbieter für den Ausschnitt prüfen; schon geprüfte nur nach einem Wechsel
      * des Umkreises. Bisherige Treffer eines alten Umkreises fallen weg.
+     * @param {object|null} [area] gezeichneter Perimeter; er ersetzt den Umkreis
      */
-    async update(view, providers) {
-      if (!view) return;
-      if (!stillValid(perimeter, view)) {
+    async update(view, providers, area = null) {
+      if (!view && !area) return;
+      if (area !== drawn || !(area ? perimeter : stillValid(perimeter, view))) {
         abort?.abort();
         abort = new AbortController();
-        perimeter = perimeterOf(view);
+        drawn = area;
+        perimeter = area ? area.bbox : perimeterOf(view);
         found = new Map();
         asked = new Set();
         progress = { done: 0, total: 0 };
@@ -291,10 +380,63 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
         own.done += 1;
         if (!signal.aborted) onChange();
       };
-      // Die Schweizer Anbieter zuerst und für sich, dann alle übrigen.
-      await pool(near.filter((provider) => provider.group === 'ch'), PROVIDERS_PARALLEL, visit);
-      await pool(near.filter((provider) => provider.group !== 'ch'), PROVIDERS_PARALLEL, visit);
+      // Die Schweizer Anbieter zuerst und für sich, dann alle übrigen; im
+      // gezeichneten Perimeter (viel mehr Abfragen) gleichzeitig.
+      const swiss = near.filter((provider) => provider.group === 'ch');
+      const others = near.filter((provider) => provider.group !== 'ch');
+      if (drawn) await Promise.all([pool(swiss, PROVIDERS_PARALLEL, visit), pool(others, PROVIDERS_PARALLEL, visit)]);
+      else {
+        await pool(swiss, PROVIDERS_PARALLEL, visit);
+        await pool(others, PROVIDERS_PARALLEL, visit);
+      }
       if (!signal.aborted) saveCache();
+    },
+    /**
+     * Für die Auswahl "Datenformat": gelistete Collections, deren Katalog keine
+     * Formate nennt, an wenigen Items im Umkreis ablesen (einmal je Collection).
+     */
+    async learnKinds(providers) {
+      if (learning || drawn || !abort) return;
+      const { signal } = abort;
+      const box = perimeter.join(',');
+      const open = providers.flatMap((provider) => (found.get(provider.url) || []).filter((entry) => !entry.sampled && (!entry.kinds || !entry.themes?.length)).map((entry) => ({ provider, entry })));
+      if (!open.length) return;
+      learning = true;
+      const get = timed(signal);
+      try {
+        await pool(open, DRAWN_PARALLEL, async ({ provider, entry }) => {
+          if (signal.aborted) return;
+          try {
+            if (provider.static) {
+              const { items, more } = await searchStaticItems({ href: entry.id, bbox: null, maxItems: 1, maxFetches: KIND_SAMPLE, fetchImpl: get, signal });
+              if (!items.length) return;
+              // Nichts Zeigbares (nur Weblinks, ZIP): passt zu keinem Format.
+              if (!entry.kinds && more) entry.partial = true;
+              entry.kinds ??= [];
+              noteKinds(entry, [items[0].raw]);
+              return;
+            }
+            const params = new URLSearchParams({ collections: entry.id, bbox: box, limit: String(KIND_SAMPLE) });
+            const response = await get(`${provider.url.replace(/\/$/, '')}/search?${params}`);
+            const items = response.ok ? (await response.json())?.features || [] : null;
+            // Ohne ein einziges Item im Umkreis (nur die Ausdehnung reicht hierher): nicht listen.
+            if (items && !items.length) this.drop(provider, entry.id);
+            else if (items) {
+              entry.kinds ??= [];
+              noteKinds(entry, items);
+            }
+          } catch {
+            /* nicht erreichbar: das Thema entscheidet weiter */
+          } finally {
+            if (!signal.aborted) {
+              entry.sampled = true;
+              onChange();
+            }
+          }
+        });
+      } finally {
+        learning = false;
+      }
     },
     /** Laufende Prüfungen beenden (Werkzeug geschlossen); beim nächsten Öffnen von vorn. */
     stop() {

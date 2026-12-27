@@ -1,5 +1,6 @@
 import * as Cesium from 'cesium';
-import { rememberAssetExtent, setExtentZoom } from '../ui/zoomToLayer.js';
+import { readableUrl } from './publicCopies.js';
+import { rememberAssetExtent, setExtentZoom, setFlatMapState } from '../ui/zoomToLayer.js';
 import { viewExtent } from '../geoprocessing/assets.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
@@ -18,6 +19,10 @@ import { createFileSaver } from '../export/fileSaver.js';
 import { readCopcBox } from '../layers/swissSpecialFlights/pointCloudLayer.js';
 import { drawnAreas, lv95BoxToWgs84ForAreas } from './rasterSources.js';
 import { ringBbox } from './zonal.js';
+import { t, translateKnown } from '../i18n/index.js';
+import { pointerOwner } from '../data/inputOwnership.js';
+import { pointerOwnerName } from '../data/pointerOwnerNames.js';
+import { startSketch } from '../geoprocessing/sketch.js';
 
 /**
  * @file Die Werkzeuge nach RustGIS (Ribbon ▸ Suche ▸ STAC-Suche, Raster-
@@ -29,6 +34,9 @@ import { ringBbox } from './zonal.js';
  * "Analyse-Ergebnisse" unter "Temporäre Layer".
  * @module gisTools
  */
+
+/** Nach einer Kartenbewegung so lange warten, bis die Listen neu gelesen werden. */
+const MOVE_MS = 400;
 
 export const GIS_TOOL_IDS = Object.freeze([
   'stac-search',
@@ -57,11 +65,14 @@ export function initGisTools({
   viewer,
   dataManager,
   annotations = null,
+  featureHub = null,
   map2d = null,
   publish,
   publishExport = () => {},
   startDrawing = () => {},
   importFiles = null,
+  flashBox = null,
+  showPerimeter = null,
   connect,
   toast = () => {},
   index = sharedSpecialFlightIndex(),
@@ -69,7 +80,9 @@ export function initGisTools({
 }) {
   const imports = () => dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module ?? null;
   // Lesen wie die Importe: lokale Dateien (File.slice) und signierte Adressen.
-  const fetchImpl = (url, init) => (imports()?.fetch ? imports().fetch(url, init) : baseFetch(url, init));
+  const fetchImpl = (url, init) => (imports()?.fetch ? imports().fetch(url, init) : baseFetch(readableUrl(url), init));
+  /** Laufendes Zeichnen einer Fläche für ein Werkzeug (Such-Perimeter), oder null. */
+  let areaSketch = null;
   const ctx = {
     viewer,
     dataManager,
@@ -90,6 +103,36 @@ export function initGisTools({
     requestExport,
     /** Vektordateien wie über Daten ▸ Import laden (ui/geoFileImport.js). */
     importFiles,
+    /** Ein Rechteck in der Karte kurz aufleuchten lassen (features/flashPainter.js). */
+    flashBox,
+    /** Den Umriss des Such-Perimeters zeigen bzw. (null) wegnehmen. */
+    showPerimeter,
+    /**
+     * Eine Fläche nur für ein Werkzeug zeichnen, ohne sie als Zeichnung
+     * abzulegen. In der 2D-Karte zeichnet diese selbst und meldet sich über
+     * `sketchLonLat`; Enter und Esc gelten in beiden.
+     * @returns {null|{cancel: Function}}
+     */
+    sketchArea({ onDone, onCancel }) {
+      const end = (run) => {
+        areaSketch = null;
+        run();
+      };
+      const sketch = startSketch({
+        viewer,
+        owner: 'stac-search',
+        mode: 'polygon',
+        color: '#9ed6fa',
+        onDone: (points) => end(() => onDone(points.map(({ lon, lat }) => [lon, lat]))),
+        onCancel: () => end(onCancel),
+      });
+      if (!sketch) {
+        toast(t('{owner} is using the pointer — close it first.', { owner: translateKnown(pointerOwnerName(pointerOwner())) }));
+        return null;
+      }
+      areaSketch = { sketch, onDone };
+      return { cancel: () => sketch.cancel() };
+    },
     /** Das Werkzeug Zeichnen mit einer Form starten ('area', 'line', 'pin'). */
     startDrawing,
     /** Der Kartenausschnitt in WGS84 und LV95 (Globus oder 2D-Karte). */
@@ -102,6 +145,7 @@ export function initGisTools({
       const module = dataManager?.layers?.get(ANALYSIS_LAYER_ID)?.module;
       if (!module) return null;
       const id = module.addResult(result);
+      if (Number.isFinite(result.opacity) && result.opacity < 1) module.updateResult(id, { opacity: result.opacity });
       void dataManager.setEnabled(ANALYSIS_LAYER_ID, true, { origin: 'user' }).catch((error) => console.warn('[GIS] layer not enabled:', error));
       openLayerGroup('group:Temporary layers');
       return id;
@@ -129,6 +173,7 @@ export function initGisTools({
   };
   // Zoom auf Layer im Contents Pane fliegt wie die Werkzeuge (ui/zoomToLayer.js).
   setExtentZoom((box) => ctx.flyToBbox(box));
+  setFlatMapState(() => Boolean(map2d?.active));
   const tools = [
     createStacSearchTool(ctx),
     createContoursTool(ctx),
@@ -149,6 +194,8 @@ export function initGisTools({
     areas: () => drawnAreas(annotations?.list?.() || []).map((area) => ({ id: area.id, name: area.name, bbox: lv95BoxToWgs84ForAreas(ringBbox(area.ring)) })),
     readCopcBox,
     toast,
+    isSelected: (layerId, featureId) => Boolean(featureHub?.isSelected?.(layerId, featureId)),
+    selectedIds: (layerId) => featureHub?.selectedIds?.(layerId) ?? [],
     fetchImpl: baseFetch,
   });
   const disconnect = connect({
@@ -165,6 +212,16 @@ export function initGisTools({
       for (const tool of tools) if (tool.isOpen) tool.present?.();
     }) || (() => {});
   for (const tool of tools) tool.present();
+  // Karte bewegt: die Listen offener Werkzeuge folgen der neuen Bildmitte.
+  let moved = null;
+  const onMove = () => {
+    clearTimeout(moved);
+    moved = setTimeout(() => {
+      for (const tool of tools) if (tool.isOpen && tool.id !== 'stac-search') void tool.refresh?.();
+    }, MOVE_MS);
+  };
+  const offCamera = viewer?.camera?.moveEnd?.addEventListener?.(onMove);
+  const off2d = map2d?.onMoveEnd?.(onMove);
   // Ein neuer Import steht in offenen Werkzeugen sofort zur Wahl.
   const offImports = onImportsChange(imports(), () => {
     for (const tool of tools) if (tool.isOpen && tool.id !== 'stac-search') void tool.refresh?.();
@@ -176,9 +233,23 @@ export function initGisTools({
     refresh: (id) => byId.get(id)?.refresh?.(),
     /** 2D-Karte: Klick für die Punkt-Zeitreihe. */
     pickAt: (lonLat) => byId.get('point-series')?.pickAt?.(lonLat),
+    /** Eine Fläche nur für ein Werkzeug zeichnen (clipAreas.js). */
+    sketchArea: (options) => ctx.sketchArea(options),
+    /** 2D-Karte: die dort fertig gezeichnete Fläche ([Länge, Breite] in Grad). */
+    sketchLonLat(coordinates) {
+      const own = areaSketch;
+      if (!own) return;
+      // Zuerst übergeben: das Beenden des Globus-Zeichnens ist dann kein Abbruch mehr.
+      own.sketch.dispose();
+      areaSketch = null;
+      own.onDone(coordinates);
+    },
     destroy() {
       disconnect?.();
       offBoard();
+      clearTimeout(moved);
+      offCamera?.();
+      off2d?.();
       offImports();
       exportDialog.destroy();
       for (const tool of tools) {

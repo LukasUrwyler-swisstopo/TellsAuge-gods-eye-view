@@ -58,9 +58,14 @@ test('Quellen: Höhen zuerst, andere Werte benannt und getrennt; neue Importe we
   const off = onImportsChange(imports, () => (calls += 1));
   listener();
   assert.equal(calls, 0, 'nur Darstellung geändert');
-  rows.pop();
+  // Umbenannt wie im Contents Pane: die Liste zeigt genau diesen Namen.
+  rows[1].name = 'Mein DSM';
   listener();
   assert.equal(calls, 1);
+  assert.equal(layerRasters({ view: [8.1, 46.1, 8.2, 46.2], imports }).front[0].label, 'Mein DSM');
+  rows.pop();
+  listener();
+  assert.equal(calls, 2);
   off();
   assert.equal(listener, null);
 });

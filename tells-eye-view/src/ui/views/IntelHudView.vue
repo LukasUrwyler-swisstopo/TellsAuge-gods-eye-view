@@ -1,10 +1,11 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, onBeforeUnmount } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useHudStore } from '../stores/hud.js';
 import { useCockpitStore } from '../stores/cockpit.js';
 import { cockpitEntryFace } from '../cockpitPresentation.js';
 import { t } from '../../i18n/index.js';
+import { onMapZoom } from '../zoomToLayer.js';
 import { useWorkspaceStore } from '../stores/workspace.js';
 import { useDisplayStore } from '../stores/display.js';
 
@@ -37,6 +38,7 @@ const mapTabs = computed(
       { id: 'map-viewer-1', title: t('Map-Viewer {number}', { number: 1 }), active: true, closable: false },
     ],
 );
+onBeforeUnmount(onMapZoom(() => workspace.activate(null)));
 function openMapViewer(tab) {
   workspace.activate(null);
   if (!tab.active) display.act('activateMapViewer', tab.id);

@@ -18,7 +18,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function fixture({ intro = null, waitForView = null, onHidden = null } = {}) {
+function fixture({ land = null, waitForView = null, onHidden = null } = {}) {
   const timers = new Map();
   const events = [];
   let restored;
@@ -56,7 +56,7 @@ function fixture({ intro = null, waitForView = null, onHidden = null } = {}) {
     },
     dataManager: {},
     signal: controller.signal,
-    intro,
+    land,
     waitForView,
     onHidden,
   });
@@ -93,30 +93,46 @@ test('the start view is applied behind the cover, which hides after restoration 
   assert.equal(f.timers.size, 0);
 });
 
-test('the cover stays until the intro has played and the start view has loaded', async () => {
+test('the intro lands while the start view is still loading; the cover hides once it has landed', async () => {
   const intro = deferred();
   const view = deferred();
-  let asked = 0;
+  let loaded = null;
+  let seen = false;
   const f = fixture({
-    intro: intro.promise,
-    waitForView: () => {
-      asked += 1;
-      return view.promise;
+    land: (promise) => {
+      loaded = promise;
+      return intro.promise;
     },
+    waitForView: () => view.promise,
   });
   f.restored();
   f.fire(1000);
   await flush();
-  assert.deepEqual(f.events, ['welcome'], 'the start view is set up behind the cover');
-  assert.equal(asked, 1, 'the view is watched once the start view has begun');
-  intro.resolve();
+  assert.ok(loaded, 'the flight starts before everything has loaded');
+  void loaded.then(() => (seen = true));
+  assert.deepEqual(f.events, ['welcome']);
+  intro.resolve(true);
   await flush();
-  assert.deepEqual(f.events, ['welcome'], 'the intro alone does not hide the cover');
+  assert.deepEqual(f.events, ['welcome', 'hidden'], 'the characters cover the map');
+  assert.equal(seen, false);
+  view.resolve(true);
+  await flush();
+  assert.equal(seen, true);
+  await f.stop();
+  assert.equal(f.timers.size, 0);
+});
+
+test('an intro that did not land leaves the cover until the view has loaded', async () => {
+  const view = deferred();
+  const f = fixture({ land: async () => false, waitForView: () => view.promise });
+  f.restored();
+  f.fire(1000);
+  await flush();
+  assert.deepEqual(f.events, ['welcome']);
   view.resolve(true);
   await flush();
   assert.deepEqual(f.events, ['welcome', 'hidden']);
   await f.stop();
-  assert.equal(f.timers.size, 0);
 });
 
 test('the cover hides after the maximum wait even if the view never loads', async () => {

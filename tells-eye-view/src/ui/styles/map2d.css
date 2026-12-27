@@ -7,11 +7,15 @@
   position: absolute;
   inset: 0;
   z-index: 2;
-  background: #1e1e1e;
+  background: var(--agp-bg, #1e1e1e);
   outline: none;
 }
 .map2d[hidden] {
   display: none !important;
+}
+/* Dark Canvas: Werte wie DARK_CANVAS_TONE auf dem Globus (maps/basemapControl.js). */
+.map2d.is-dark-canvas .map2d-ground {
+  filter: grayscale(1) brightness(0.42) contrast(1.25);
 }
 .map2d .ol-viewport {
   touch-action: none;
@@ -45,9 +49,9 @@ body.gev-map2d #cursor-readout .cursor-readout-view {
   background: rgba(30, 30, 30, 0.72);
 }
 .map2d .ol-scale-line-inner {
-  border: 1px solid #e2e2e2;
+  border: 1px solid var(--agp-text, #e2e2e2);
   border-top: 0;
-  color: #e2e2e2;
+  color: var(--agp-text, #e2e2e2);
   font: 11px/1.4 var(--agp-font, system-ui, sans-serif);
   text-align: center;
   will-change: contents, width;
@@ -61,7 +65,7 @@ body.gev-map2d #cursor-readout .cursor-readout-view {
   padding: 1px 6px;
   border-radius: 2px;
   background: rgba(30, 30, 30, 0.72);
-  color: #bdbdbd;
+  color: var(--agp-text-2, #bdbdbd);
   font: 10px/1.4 var(--agp-font, system-ui, sans-serif);
 }
 .map2d .ol-attribution ul {
@@ -182,7 +186,7 @@ body.gev-map2d #cursor-readout .cursor-readout-view {
   padding: 0 10px;
   border: 1px solid var(--agp-line, #474747);
   border-radius: 2px;
-  background: #3a3a3a;
+  background: var(--agp-hover, #3a3a3a);
   color: var(--agp-text, #e2e2e2);
   font: inherit;
 }
@@ -197,5 +201,5 @@ body.gev-map2d #cursor-readout .cursor-readout-view {
   color: var(--agp-text-dim, #a8a8a8);
 }
 .map-projection-error {
-  color: #ff8a80;
+  color: var(--agp-error, #ff8a80);
 }

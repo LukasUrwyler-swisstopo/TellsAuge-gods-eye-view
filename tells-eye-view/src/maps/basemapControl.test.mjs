@@ -51,6 +51,7 @@ function fakeController(viewer, initial = 'photoreal') {
     swisstopo: 'swisstopo 3D',
     'esri-imagery': 'Esri Satellite',
     osm: 'OSM',
+    'swisstopo-lk-color': 'swisstopo Landeskarte',
     'bing-aerial': 'Bing Aerial',
     'bing-labels': 'Bing Labels',
   };
@@ -127,7 +128,7 @@ test('Vorgabe ist Google 3D; swisstopo 3D ist ausserhalb der Schweiz nicht wähl
     // Bing wird nicht angeboten, auch verfügbar nicht (Bing Labels).
     assert.equal(option('bing-aerial'), undefined);
     assert.equal(option('bing-labels'), undefined);
-    assert.deepEqual(control.getState().options.map((entry) => entry.id), ['photoreal', SWISS_STACK_ID, 'esri-imagery', 'osm']);
+    assert.deepEqual(control.getState().options.map((entry) => entry.id), ['photoreal', SWISS_STACK_ID, 'swisstopo-lk-color', 'esri-imagery', 'osm']);
     assert.equal(option(SWISS_STACK_ID).meta.startsWith('swissALTI3D + SWISSIMAGE'), true);
     assert.match(option('esri-imagery').meta, /Esri World Imagery/);
     assert.match(option('osm').meta, /OpenStreetMap/);
@@ -457,6 +458,41 @@ test('Alpen ausserhalb der Schweiz-Zone zählen nicht', async () => {
     await tick();
     await tick();
     assert.equal(controller.getActiveId(), 'photoreal');
+  } finally {
+    control.destroy();
+  }
+});
+
+test('Landeskarte: ganze Erde → Google 3D (sonst weisser Globus), über der Schweiz wieder die Landeskarte', async () => {
+  const LK = 'swisstopo-lk-color';
+  const { control, controller, tick, option } = setup({ position: BERN });
+  try {
+    await tick();
+    assert.equal(await control.select(LK), true);
+    await tick({ ...BERN, height: 12_000_000 });
+    assert.equal(controller.getActiveId(), 'photoreal');
+    assert.equal(option(LK).available, false);
+    await tick(BERN);
+    assert.equal(controller.getActiveId(), LK);
+    // Draussen von Hand gewählt: die Landeskarte kommt nicht zurück.
+    await tick(PARIS);
+    await control.select('osm');
+    await tick(BERN);
+    assert.equal(controller.getActiveId(), 'osm');
+  } finally {
+    control.destroy();
+  }
+});
+
+test('Landeskarte von Hand bleibt, auch wenn Alpen ins Bild kommen', async () => {
+  const alps = { visible: false };
+  const { control, controller, tick } = setup({ position: BERN, alps });
+  try {
+    await tick();
+    await control.select('swisstopo-lk-color');
+    alps.visible = true;
+    await tick();
+    assert.equal(controller.getActiveId(), 'swisstopo-lk-color');
   } finally {
     control.destroy();
   }

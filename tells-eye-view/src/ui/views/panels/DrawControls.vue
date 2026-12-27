@@ -2,8 +2,8 @@
 import { storeToRefs } from 'pinia';
 import { computed } from 'vue';
 import { t } from '../../../i18n/index.js';
+import CheckChoice from '../../kit/CheckChoice.vue';
 import UiButton from '../../kit/UiButton.vue';
-import UiSegmented from '../../kit/UiSegmented.vue';
 import { useDisplayStore } from '../../stores/display.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import { activateTool } from '../../toolExclusivity.js';
@@ -22,7 +22,6 @@ const workspace = useWorkspaceStore();
 const toggleDraw = () =>
   draw.value?.active ? act('toggleDraw') : activateTool('draw', () => act('toggleDraw'), { display, workspace });
 
-// Icons, named for screen readers and tooltips.
 const shapeOptions = computed(() => [
   { value: 'area', label: t('Polygon'), icon: 'pentagon', attrs: { 'data-shape': 'area' } },
   { value: 'line', label: t('Line'), icon: 'timeline', attrs: { 'data-shape': 'line' } },
@@ -37,7 +36,7 @@ const shapeOptions = computed(() => [
       <span class="pp-label">{{ t('KML-draw') }}</span>
     </UiButton>
     <div class="pp-slider-row" :class="{ visible: draw?.active }" id="draw-mode-row">
-      <UiSegmented class="pp-mode-seg draw-shape-seg" item-class="pp-mode-btn" keyboard="none" :label="t('Shape to draw')" :options="shapeOptions" :model-value="drawShape" @update:model-value="act('setDrawShape', $event)" />
+      <CheckChoice class="draw-shape-choice" :label="t('Shape to draw')" :options="shapeOptions" :model-value="drawShape" @update:model-value="act('setDrawShape', $event)" />
       <DrawSwatches id="draw-colors" :label="t('Colour of the next shape')" :model-value="draw?.color ?? 'primary'" @update:model-value="act('setDrawColor', $event)" />
     </div>
     <div class="pp-slider-row" :class="{ visible: draw?.active }" id="draw-label-row">

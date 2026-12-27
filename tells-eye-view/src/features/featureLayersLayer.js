@@ -30,7 +30,7 @@ export function createFeatureLayersLayer() {
     id: FEATURE_LAYERS_ID,
     name: 'Feature layers',
     icon: '⬡',
-    source: 'Edit Features',
+    source: 'Create/Edit Features',
     updateInterval: 0,
     get showInTogglePanel() {
       return own().length > 0;
@@ -86,6 +86,7 @@ export function createFeatureLayersLayer() {
             slider: null,
             info: '',
             onToggle: () => hub.setLayerVisible(layer.id, !layer.on),
+            onRename: (next) => hub.renameLayer(layer.id, next),
             onRemove: () => hub.removeLayer(layer.id),
             exportLabel: t('Export {name}', { name }),
             onZoom: () => zoomToExtent(padBox(hub.bbox(layer.id))),

@@ -162,6 +162,22 @@ export function initMapViewers({ viewer, dataManager, publish, connect, onActiva
     activate,
     close,
     getActiveId: () => activeId,
+    /** Alle Register (Projektdatei); der Stand des aktiven ist die Ansicht selbst. */
+    snapshot: (cleanLayers = (layers) => layers) => ({
+      activeId,
+      counter,
+      viewers: viewers.map(({ id, number, snapshot }) => ({ id, number, snapshot: snapshot && id !== activeId ? { ...snapshot, layers: cleanLayers(snapshot.layers) } : null })),
+    }),
+    /** Die Register eines Projekts, ohne die Ansicht zu ändern; ohne Angabe nur Map-Viewer 1. */
+    restore(saved) {
+      const list = (Array.isArray(saved?.viewers) ? saved.viewers : []).filter((entry) => typeof entry?.id === 'string' && Number.isInteger(entry.number));
+      viewers = list.length
+        ? list.map(({ id, number, snapshot }) => ({ id, number, snapshot: snapshot?.camera && Array.isArray(snapshot.layers) ? snapshot : null }))
+        : [{ id: FIRST_ID, number: 1, snapshot: null }];
+      counter = Math.max(...viewers.map((entry) => entry.number));
+      activeId = viewers.find((entry) => entry.id === saved?.activeId)?.id ?? viewers[0].id;
+      present();
+    },
     getViewers: () => viewers.map(({ id, number }) => ({ id, number })),
     destroy() {
       if (destroyed) return;

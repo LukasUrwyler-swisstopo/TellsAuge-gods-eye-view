@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Cesium from 'cesium';
 import { initSwipeTool } from './swipeTool.js';
+import { swipeSideOf } from './swipeSides.js';
 import { lv95ToWgs84 } from '../data/lv95.js';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -95,9 +96,20 @@ test('Swipe: nur Assets der eingeschalteten Layer, alle Jahre im Ausschnitt', as
   ]);
   const label = s.view.options.find((option) => option.id === 'kry-2016-08-26t11400000|dop').label;
   assert.match(label, /2016 · WEISSMIES · GLAMOS · kry-2016-08-26t11400000$/);
-  // Vorgabe: das jüngste Orthofoto links, SWISSIMAGE rechts.
+  // Vorgabe: die zwei obersten Layer gegeneinander.
+  const sides = () => Object.fromEntries(s.view.live.map(({ id, left, right }) => [id, [left, right]]));
+  assert.deepEqual(sides(), { 'ch-glamos-dsm': [true, false], 'ch-glamos-dop': [false, true] });
+  assert.deepEqual([s.view.left, s.view.right], ['none', 'none']);
+
+  // Beliebige Kombination je Seite; was nirgends angehakt ist, ist ausgeblendet.
+  assert.equal(swipeSideOf('ch-glamos-dsm'), 'left');
+  assert.equal(swipeSideOf('ch-glamos-dop'), 'right');
+  assert.equal(swipeSideOf('nicht-verwaltet'), 'both');
+  s.tool.update({ swap: true });
+  assert.equal(swipeSideOf('ch-glamos-dsm'), 'right');
+  s.tool.update({ rightLayer: { id: 'ch-glamos-dsm', on: false }, left: 'kry-2025-09-06t11260000|dop' });
+  assert.equal(swipeSideOf('ch-glamos-dsm'), 'none');
   assert.equal(s.view.left, 'kry-2025-09-06t11260000|dop');
-  assert.equal(s.view.right, 'swissimage');
 
   // DOP aus: seine Assets fallen weg, die linke Seite wird leer.
   s.toggle('ch-glamos-dop', false);
@@ -112,5 +124,6 @@ test('Swipe: nur Assets der eingeschalteten Layer, alle Jahre im Ausschnitt', as
   assert.match(rm.label, /2024 · WEISSMIES · RM · ram-2024-06-01t09000000$/);
 
   s.tool.destroy();
+  assert.equal(swipeSideOf('ch-glamos-dsm'), 'both', 'closing frees every layer');
   assert.equal(s.layerListeners.size, 0, 'closing unsubscribes from the layers');
 });

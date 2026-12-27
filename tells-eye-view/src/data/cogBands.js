@@ -1,4 +1,4 @@
-import { readCogRaster, readCogSamples, readCogTile } from './cogReader.js';
+import { maskImplausibleHeights, readCogRaster, readCogSamples, readCogTile } from './cogReader.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
 import { gridTransform, transformBox } from './crsRegistry.js';
 import { bilinearAt, gridAnchor, snapGridOut } from './rasterGrid.js';
@@ -58,7 +58,7 @@ export async function readBandTile(cog, levelIndex, tileX, tileY, band = 0, { fe
  * Koordinaten im System des COG (bilinear, am Rand der Daten nächster Wert;
  * `edge: 'nan'`: dort keiner, für Differenzen).
  */
-export function createBandSampler(cog, levelIndex, band = 0, { fetchImpl, signal, edge = 'nearest' } = {}) {
+export function createBandSampler(cog, levelIndex, band = 0, { fetchImpl, signal, edge = 'nearest', heights = false } = {}) {
   const level = cog.levels[levelIndex];
   const across = Math.ceil(level.width / level.tileWidth);
   const down = Math.ceil(level.height / level.tileHeight);
@@ -99,7 +99,8 @@ export function createBandSampler(cog, levelIndex, band = 0, { fetchImpl, signal
       for (let next = queue.shift(); next; next = queue.shift()) {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         const [tx, ty] = next;
-        tiles.set(ty * across + tx, await readBandTile(cog, levelIndex, tx, ty, band, { fetchImpl, signal }));
+        const tile = await readBandTile(cog, levelIndex, tx, ty, band, { fetchImpl, signal });
+        tiles.set(ty * across + tx, tile && heights ? maskImplausibleHeights(tile) : tile);
         done += 1;
         onTile(done, total);
       }
@@ -132,7 +133,9 @@ export function cogBox(cog) {
 /**
  * Kennzahlen eines Bands (für die Streckung): aus einer groben Stufe mit
  * höchstens `maxTiles` Kacheln im Rechteck `box` (System des COG; ohne:
- * das ganze Raster). Perzentile über ein Histogramm.
+ * das ganze Raster). Perzentile über ein Histogramm. Hat selbst die gröbste
+ * Stufe viel mehr Kacheln (Datei ohne Übersichtsstufen), eine gleichmässige
+ * Stichprobe von `maxTiles` Kacheln statt der ganzen Datei.
  * @returns {Promise<{min, max, mean, std, p2, p98, count}|null>}
  */
 export async function bandStats(cog, band = 0, { box = null, fetchImpl, signal, maxTiles = 16 } = {}) {
@@ -149,7 +152,6 @@ export async function bandStats(cog, band = 0, { box = null, fetchImpl, signal, 
     }
   }
   const sampler = createBandSampler(cog, levelIndex, band, { fetchImpl, signal });
-  await sampler.prefetch(area);
   const level = sampler.level;
   const sy = level.pixelSizeY ?? level.pixelSize;
   const c0 = Math.max(0, Math.floor((area[0] - cog.originX) / level.pixelSize));
@@ -157,11 +159,25 @@ export async function bandStats(cog, band = 0, { box = null, fetchImpl, signal, 
   const r0 = Math.max(0, Math.floor((cog.originY - area[3]) / sy));
   const r1 = Math.min(level.height, Math.ceil((cog.originY - area[1]) / sy));
   const values = [];
-  for (let r = r0; r < r1; r += 1)
-    for (let c = c0; c < c1; c += 1) {
-      const v = sampler.pixel(c, r);
-      if (Number.isFinite(v) && (cog.noData == null || v !== cog.noData)) values.push(v);
-    }
+  const collect = (rowFrom, rowTo, colFrom, colTo) => {
+    for (let r = rowFrom; r < rowTo; r += 1)
+      for (let c = colFrom; c < colTo; c += 1) {
+        const v = sampler.pixel(c, r);
+        if (Number.isFinite(v) && (cog.noData == null || v !== cog.noData)) values.push(v);
+      }
+  };
+  const [w, h] = [level.tileWidth, level.tileHeight];
+  const [tx0, tx1, ty0, ty1] = [Math.floor(c0 / w), Math.ceil(c1 / w), Math.floor(r0 / h), Math.ceil(r1 / h)];
+  if ((tx1 - tx0) * (ty1 - ty0) <= maxTiles * 4) {
+    await sampler.prefetch(area);
+    collect(r0, r1, c0, c1);
+    return summarize(values);
+  }
+  const side = Math.max(1, Math.floor(Math.sqrt(maxTiles)));
+  const picks = (from, to) => [...new Set(Array.from({ length: side }, (_, i) => Math.floor(from + ((i + 0.5) / side) * (to - from))))];
+  const chosen = picks(ty0, ty1).flatMap((ty) => picks(tx0, tx1).map((tx) => [tx, ty]));
+  await sampler.prefetchAt(chosen.map(([tx, ty]) => [cog.originX + (tx + 0.5) * w * level.pixelSize, cog.originY - (ty + 0.5) * h * sy]));
+  for (const [tx, ty] of chosen) collect(Math.max(r0, ty * h), Math.min(r1, (ty + 1) * h), Math.max(c0, tx * w), Math.min(c1, (tx + 1) * w));
   return summarize(values);
 }
 
@@ -203,7 +219,7 @@ export function summarize(values) {
  * @param {object} source `{cog, crs, band}`
  * @returns {Promise<{originX, originY, width, height, res, epsg, values: Float32Array}>}
  */
-export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fetchImpl, signal, onProgress = () => {}, maxCells = 9_000_000, resampling = 'bilinear', edge = 'nearest', grid: fixedGrid = null } = {}) {
+export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fetchImpl, signal, onProgress = () => {}, maxCells = 9_000_000, resampling = 'bilinear', edge = 'nearest', grid: fixedGrid = null, heights = false } = {}) {
   const sourceBox = cogBox(cog);
   const inWork = crs.epsg === work.epsg ? sourceBox : transformBox(sourceBox, crs, work);
   const box = inWork && intersect(inWork, bbox);
@@ -217,7 +233,7 @@ export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fe
   const cogArea = crs.epsg === work.epsg ? [originX, originY - height * res, originX + width * res, originY] : transformBox([originX, originY - height * res, originX + width * res, originY], work, crs);
   const cogRes = ((cogArea[2] - cogArea[0]) / width + (cogArea[3] - cogArea[1]) / height) / 2;
   const levelIndex = chooseCogLevel(cog.levels.map((level) => ({ pixelSize: level.pixelSize })), cogRes);
-  const sampler = createBandSampler(cog, levelIndex, band, { fetchImpl, signal, edge });
+  const sampler = createBandSampler(cog, levelIndex, band, { fetchImpl, signal, edge, heights });
   await sampler.prefetch(cogArea, (done, total) => onProgress(0.8 * (done / Math.max(1, total))));
   const at = gridTransform(grid, work, crs);
   const nearest = resampling === 'nearest';
@@ -265,3 +281,6 @@ export async function pixelValues(cog, x, y, { fetchImpl, signal } = {}) {
   }
   return values;
 }
+
+/** Pixeltyp als Text ("8 Bit unsigned", "32 Bit float"). */
+export const dataTypeName = ({ bits, sampleFormat }) => `${bits} Bit ${{ 2: 'signed', 3: 'float' }[sampleFormat] ?? 'unsigned'}`;

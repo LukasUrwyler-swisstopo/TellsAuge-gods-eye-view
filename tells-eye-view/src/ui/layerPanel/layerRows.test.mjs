@@ -193,3 +193,46 @@ test('"Hintergrund Modelle" zuunterst nach einer Trennlinie, mit der aktiven Kar
   assert.equal(container.querySelector('[data-basemap-id="photoreal"]').style.display, 'none');
   render(null, container);
 });
+
+test('Doppelklick auf den Namen einer Unterzeile benennt um: Enter speichert, Esc und leer verwerfen', async () => {
+  document.body.replaceChildren();
+  const container = document.body.appendChild(document.createElement('div'));
+  const calls = [];
+  const sub = (id, name, renamable = true) => ({ id, name, renamable, title: 'Info', visible: true, visibleLabel: '', removeLabel: '', slider: null, info: '' });
+  const paint = (name) =>
+    render(
+      h(LayerRows, {
+        items: [{ ...row(false), controls: { hidden: false, chips: [], segmented: null, slider: null, legend: [], info: null, list: null, sublayers: [sub('a', name), sub('b', 'Fest', false)] } }],
+        onSublayer: (...args) => calls.push(args),
+      }),
+      container,
+    );
+  const label = (id) => container.querySelector(`[data-sublayer-id="${id}"] .data-row-sublayer-name`);
+  const field = () => container.querySelector('.data-row-sublayer-rename');
+  const open = async (id) => {
+    label(id).dispatchEvent(new Event('dblclick', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  const key = async (name) => {
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  paint('DSM-DIFF');
+  await open('b');
+  assert.equal(field(), null, 'ohne onRename kein Feld');
+  await open('a');
+  assert.equal(field().value, 'DSM-DIFF');
+  field().value = ' Moosfluh ';
+  paint('DSM-DIFF');
+  assert.equal(field().value, ' Moosfluh ', 'Neuzeichnen behält den Entwurf');
+  await key('Enter');
+  assert.deepEqual(calls, [['flights', 'a', 'rename', 'Moosfluh']]);
+  assert.equal(field(), null);
+  for (const [text, end] of [['Anders', 'Escape'], ['   ', 'Enter']]) {
+    await open('a');
+    field().value = text;
+    await key(end);
+  }
+  assert.equal(calls.length, 1);
+  render(null, container);
+});

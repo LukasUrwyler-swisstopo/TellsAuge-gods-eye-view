@@ -133,6 +133,8 @@ export function createDrawingsLayer() {
         color: colorOf(mark),
         visible: !mark.hidden,
       })),
+    /** Ob nur der ausgeschaltete Layer die Form versteckt (Projektdatei). */
+    hidesMark: (id) => hiddenByLayer.has(id),
     /** Zur Form hinfliegen. */
     flyTo: (id) => board?.frame?.(id) ?? false,
     /** Zoom auf Layer: alle Zeichnungen. */
@@ -160,6 +162,7 @@ export function createDrawingsLayer() {
           slider: null,
           info: '',
           onToggle: () => board?.setHidden?.(mark.id, !mark.hidden),
+          onRename: (next) => board?.restyle?.(mark.id, { name: next }),
           onRemove: () => board?.remove?.(mark.id),
           exportLabel: t('Export {name}', { name }),
           onZoom: () => zoomToExtent(padPoint(markBox(mark))),
@@ -171,7 +174,8 @@ export function createDrawingsLayer() {
               baseName: name,
               bbox: markBox(mark),
               sourceEpsg: 4326,
-              vector: { features },
+              // Selektion: das Feature im Layer "Zeichnungen" (features/featureHub.js).
+              vector: { features, layerId: 'drawings', only: [mark.id] },
             });
           },
         };

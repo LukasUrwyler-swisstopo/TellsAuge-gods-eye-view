@@ -1,34 +1,35 @@
+import { geoidShape } from './introGeoid.js';
+import { createIntroGrid } from './introGrid.js';
+import { createIntroImagery, toneShare, toneTo, wantedLevel } from './introImagery.js';
 import { landAt } from './introLandMask.js';
+import { createIntroReveal, SUB } from './introReveal.js';
+import { STARTUP_CAMERA } from './startupDefaults.js';
 
 /**
- * @file Intro der Ladeanzeige (Tell’s Auge), nur aus den Zeichen der
- * Tell-ASCII-Art (index.html, scripts/build-tell-logo.py, Farben aus
- * public/tell-ascii-colors.png), in zwei Akten:
+ * @file Intro der Ladeanzeige (Tell’s Auge, Vorgabe von Lukas 2026-12-27), ganz
+ * in einem Raster aus gleich grossen ASCII-Zeichen (app/introGrid.js):
  *
- * 1. Orbit (`orbitMs`, 5 s): In der Mitte dreht sich ein Globus, dessen
- *    Oberfläche die Tell-Art selbst ist (um die Kugel gelegt: Farbton der
- *    Art). Er steht in einem feineren Raster mit kleineren Zeichen
- *    (`GLOBE_CELL`), die nach Dichte schattiert sind (ASCII-Schattierung mit
- *    der Rampe der Art): Kontinente (Land/Meer-Maske, app/introLandMask.js)
- *    dicht und hell, Meere locker, dunkel und bläulich, die Pole eisig,
- *    beleuchtet von links oben; die Art und ein Rauschen je Texturzelle
- *    verschieben die Stufe, so wechseln die Zeichen von Zelle zu Zelle.
- *    Satelliten aus Zeichen der Art kreisen mit Schweif auf geneigten Bahnen.
- * 2. Explosion (`morphMs`, 1.2 s, kurz): Der Globus bläht sich auf und
- *    explodiert mit Blitz und Druckwelle. Schale um Schale (vom Rand zum
- *    Kern) fliegen seine Zeichen und die der Satelliten heiss leuchtend nach
- *    aussen, schiessen etwas über ihr Ziel hinaus und setzen sich zur Art
- *    zusammen: Jede sichtbare Zelle bekommt ein Zeichen, radial abgebildet
- *    (der Rand des Globus landet aussen, der Kern in der Mitte), so dass sich
- *    das Bild aus dem Globus heraus ausdehnt.
+ * 1. Das Tell-Bild steht `artMs` seit dem ersten Bild (nie länger als 4 s; das
+ *    <pre> aus index.html).
+ * 2. Wie aus einem Blatt Papier wird daraus die Weltkugel, ohne Drehung: Es wellt
+ *    sich, die Ecken klappen nach hinten, es knittert (`sheetBend`, `sheetLift`)
+ *    und schliesst sich, bis die Ränder sich hinten treffen (`curlPoint`).
+ * 3. Die Kugel, verformt wie das Geoid (app/introGeoid.js), dreht sich mit ihren Satelliten weiter, bis die Startansicht
+ *    eingerichtet ist (`land`, app/startupChrome.js) und die Schweiz am Rand
+ *    erscheint. Geladen wird während Kugel, Flug und ASCII-Ansicht.
+ * 4. Aus dieser Drehung heraus, ohne Halt, geht der Flug zum Aletschgletscher und
+ *    legt sich in die Schrägansicht (`flightPath`, `viewSpot`). Farben aus
+ *    Luftbildern (app/introImagery.js), am Schluss aus der wirklichen Karte.
+ * 5. Angekommen, verschwindet die Ladeanzeige sofort: Ribbon und Panes stehen
+ *    richtig da, nur das Kartenfenster zeigt noch die Zeichen (eigener Canvas in
+ *    der Karte, gleiches Raster). Sie flimmern leicht, bis die Karte geladen ist;
+ *    dann nehmen sie deren Farben an.
+ * 6. `reveal`: Die Zeichen formen sich zu den echten Bildpunkten
+ *    (app/introReveal.js).
  *
- * Danach steht die Art mindestens `holdMs` (1.5 s) und bleibt, bis die
- * Startansicht geladen ist (app/startupChrome.js). Gezeichnet wird auf zwei
- * Canvas über dem Bildschirm, im Raster des <pre> (Zellen 1 em × 1 em,
- * controls.css) bzw. im feineren des Globus: oben
- * alles Bewegte (jedes Bild neu), darunter die gelandeten Zeichen (einmal).
- * Bei "Bewegung reduzieren" entfällt das Intro; bei einer Grössenänderung des
- * Fensters springt es ans Ende.
+ * Den Wechsel in die LV95-Karte danach macht app/introProjection.js. Bei
+ * "Bewegung reduzieren" oder abgeschaltetem Intro steht nur das Tell-Bild; bei
+ * einer Grössenänderung des Fensters endet das Intro sofort.
  * @module app/loaderIntro
  */
 
@@ -37,40 +38,28 @@ const FINE_CHARS = ['_', '-', '~', '!', '+', '*'];
 const SATELLITE_CHARS = ['@', '#', '%', '$', '8', 'B', 'M', 'W', 'Q', '&', '0', 'O'];
 const SATELLITE_COLORS = [[255, 196, 84], [255, 226, 150], [255, 150, 96], [200, 255, 170]];
 const FALLBACK_COLOR = [206, 202, 190];
-const GLOW = [255, 250, 235];
 const ATMOSPHERE = [120, 190, 235];
-const GLOBE_BODY = 'rgb(7, 11, 19)';
 /** Erdachse: um die Blickachse geneigt, Nordpol leicht zum Betrachter. */
 const AXIS_TILT = (23.4 * Math.PI) / 180;
 const VIEW_PITCH = (16 * Math.PI) / 180;
 const LIGHT = normalize([-0.55, 0.5, 0.68]);
-/** Drehung des Globus in rad/s (im Morph schneller). */
-const SPIN_SPEED = 0.7;
+/** Drehung des Globus in Grad/s (nach Osten, wie die Erde). */
+const SPIN_SPEED = 42;
 /** Globusradius als Anteil der kürzeren Bildschirmseite. */
-const GLOBE_SHARE = 0.26;
+const GLOBE_SHARE = 0.36;
 const SATELLITES = 11;
-const ORBIT_POINTS = 84;
-const TRAIL = 12;
+const ORBIT_POINTS = 150;
+const TRAIL = 9;
 const STARS = 170;
-/** Anteil der Zeichen, die die Satelliten abgeben (der Rest kommt vom Globus). */
-const SATELLITE_SHARE = 0.12;
-/** Explosion (Anteile des Morphs): Schalen lösen sich bis `SHELLS`, Flugdauer. */
-const SHELLS = 0.18;
-const FLIGHT_MIN = 0.45;
-const FLIGHT_SPREAD = 0.3;
-/** Aufblähen des Globus vor dem Bersten, Druckwelle. */
-const SWELL = 0.08;
-const SHOCK = 0.35;
-/** Grösse fliegender Zeichen (gross beim Bersten, dann normal). */
-const SIZES = [1, 1.25, 1.55];
-/**
- * Rasterweite und Schrift des Globus als Anteil einer Zelle der Art, nicht
- * unter `GLOBE_MIN_PX` (kleiner sind die Zeichen nicht mehr zu erkennen).
- */
-const GLOBE_CELL = 0.7;
-const GLOBE_MIN_PX = 6;
-/** Index der Globusschrift in den Schriften (nach `SIZES`). */
-const GLOBE_FONT = SIZES.length;
+const EARTH_RADIUS_KM = 6371;
+/** Halber Öffnungswinkel von Cesium (60° über die längere Seite der Karte). */
+const HALF_FOV = Math.PI / 6;
+/** Boden am Aletschgletscher (m), für den Abstand der Kamera der Startansicht. */
+const GROUND_M = 2200;
+/** So weit (Grad) vor der Mitte ist die Schweiz, wenn der Flug beginnt: am Rand sichtbar. */
+const RISE = 78;
+/** Zeichen decken nur einen Teil ihrer Zelle: Bildfarben aufhellen. */
+const PICTURE_GAIN = 1.45;
 /**
  * Dichterampe, mit der die Art gesetzt ist (scripts/build-tell-logo.py),
  * locker → dicht.
@@ -82,7 +71,10 @@ function normalize(v) {
   return v.map((value) => value / length);
 }
 
+const TO_RAD = Math.PI / 180;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
+/** Weicher Verlauf 0…1. */
+const smooth = (x) => clamp01(x) ** 2 * (3 - 2 * clamp01(x));
 const mix = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t);
 
 /** Weich beschleunigen und abbremsen (0…1 → 0…1). */
@@ -91,12 +83,6 @@ export function easeInOutCubic(x) {
   return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 }
 
-
-const easeOutBack = (x) => {
-  const t = clamp01(x);
-  const c = 1.4;
-  return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2;
-};
 
 /** Die Zeichen der Art (ohne Leerzeichen), je einmal. */
 export function artCharset(lines) {
@@ -176,9 +162,11 @@ export function globeSample(x, y, spin) {
 /**
  * Der feste Teil einer Globusstelle: Breite, Licht und Länge ohne Drehung
  * (die Drehung verschiebt nur die Länge). Null ausserhalb der Scheibe.
+ * `pitch`: Breite in der Bildmitte, `tilt`: Neigung der Erdachse bzw. Azimut,
+ * der im Bild nach oben zeigt (rad).
  * @returns {{latitude: number, longitude: number, level: number}|null}
  */
-export function globeSpot(x, y) {
+export function globeSpot(x, y, pitch = VIEW_PITCH, tilt = AXIS_TILT) {
   const d2 = x * x + y * y;
   if (d2 > 1) return null;
   // Blickraum: x rechts, y oben, z zum Betrachter.
@@ -187,12 +175,12 @@ export function globeSpot(x, y) {
   const vz = Math.sqrt(1 - d2);
   const light = Math.max(0, vx * LIGHT[0] + vy * LIGHT[1] + vz * LIGHT[2]);
   // Zurück in Erdkoordinaten: Neigung um die Blickachse, dann die Kippung.
-  const ct = Math.cos(AXIS_TILT);
-  const st = Math.sin(AXIS_TILT);
+  const ct = Math.cos(tilt);
+  const st = Math.sin(tilt);
   const ax = vx * ct + vy * st;
   const ay = -vx * st + vy * ct;
-  const cp = Math.cos(VIEW_PITCH);
-  const sp = Math.sin(VIEW_PITCH);
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
   const by = ay * cp + vz * sp;
   const bz = -ay * sp + vz * cp;
   return {
@@ -274,54 +262,225 @@ export function orbitPoint(satellite, angle) {
 export const behindGlobe = (point, radius) => point.z < 0 && point.x * point.x + point.y * point.y < radius * radius;
 
 /**
- * Woher das Zeichen einer Zelle der Art kommt: dieselbe Richtung von der
- * Mitte, der Abstand im Verhältnis (Rand des Bildes ← Rand des Globus, Mitte
- * ← Kern), mit etwas Streuung. Liefert die Stelle auf dem Globus, normiert
- * auf seinen Radius (innerhalb der Scheibe), und den Abstand `rho` 0…1.
+ * Die Tell-Fläche auf dem Weg zur Kugel. `u`, `v` (−0.5…0.5, v nach oben):
+ * Stelle der Fläche; `s` 0 (flach, `width` × `height`) … 1 (Kugel mit Radius
+ * `radius`). Die Fläche behält beim Biegen ihre Länge und schrumpft zugleich
+ * auf den Umfang der Kugel; u wird zur Länge, v zur Breite. Zugleich kippt sie
+ * in die Lage der Weltkugel. `lift` hebt die Stelle senkrecht zur Fläche ab
+ * (Wellen und Falten des Papiers).
+ * @returns {{x: number, y: number, z: number}} x rechts, y oben, z zum Betrachter
  */
-export function burstSource(target, center, maxRadius, random = Math.random) {
-  const dx = target.x - center.x;
-  const dy = target.y - center.y;
-  const rho = Math.min(0.97, (Math.hypot(dx, dy) / maxRadius) * (0.9 + 0.2 * random()));
-  const angle = Math.atan2(dy, dx) + (random() - 0.5) * 0.3;
-  return { x: Math.cos(angle) * rho, y: Math.sin(angle) * rho, rho };
+export function curlPoint(u, v, s, { width, height, radius }, lift = 0) {
+  const bend = Math.max(1e-4, s);
+  const lon = 2 * Math.PI * bend * u;
+  const lat = Math.PI * bend * v;
+  const rx = (width + (2 * Math.PI * radius - width) * s) / (2 * Math.PI * bend);
+  const ry = (height + (Math.PI * radius - height) * s) / (Math.PI * bend);
+  const cosLat = Math.cos(lat);
+  const ax = (rx * cosLat + lift * cosLat) * Math.sin(lon);
+  const by = (ry + lift) * Math.sin(lat);
+  const bz = rx * (cosLat * Math.cos(lon) - 1) + radius * s + lift * cosLat * Math.cos(lon);
+  // Umkehrung von globeSpot: Kippung, dann Neigung um die Blickachse.
+  const [cp, sp] = [Math.cos(VIEW_PITCH * s), Math.sin(VIEW_PITCH * s)];
+  const [ct, st] = [Math.cos(AXIS_TILT * s), Math.sin(AXIS_TILT * s)];
+  const ay = by * cp - bz * sp;
+  return { x: ax * ct - ay * st, y: ax * st + ay * ct, z: by * sp + bz * cp };
+}
+
+/** Wie weit sich eine Stelle des Blatts schon gebogen hat: die Ecken zuerst, die Mitte zuletzt. */
+export function sheetBend(u, v, s) {
+  const edge = Math.min(1, Math.hypot(u, v) / Math.SQRT1_2);
+  return easeInOutCubic((s - 0.1 - 0.22 * (1 - edge)) / 0.62);
+}
+
+/** Dreieckswelle −1…1: gerade Falten mit scharfen Kanten, wie in Papier. */
+const crease = (x) => 1 - 4 * Math.abs(x - Math.floor(x) - 0.5);
+
+/**
+ * Wie weit das Papier an einer Stelle aus der Fläche steht (Anteil des
+ * Kugelradius): zuerst laufen Wellen hindurch, dann knittert es, am Schluss ist
+ * es glatt gezogen.
+ */
+export function sheetLift(u, v, s) {
+  const wave = Math.sin(Math.PI * clamp01(s / 0.6)) * 0.42 * Math.sin(2 * Math.PI * (1.3 * u + 0.7 * v - 2.2 * s));
+  const folds = Math.sin(Math.PI * clamp01((s - 0.2) / 0.76)) ** 2;
+  return wave + folds * (0.13 * crease(2.6 * u + 1.7 * v) + 0.1 * crease(3.1 * v - 2.3 * u + 0.3) + 0.05 * crease(6.3 * u + 5.2 * v + 0.6));
+}
+
+/** Heller (+) oder dunkler (−) an einer Stelle des Geoids; Licht von Nordwesten. */
+function geoidLight(latitude, longitude, shape) {
+  const slope = shape - geoidShape(latitude + 4, longitude - 4);
+  return Math.max(-0.75, Math.min(0.85, 3.2 * shape - 26 * slope));
 }
 
 /**
- * Kontrollpunkt der Explosionsbahn: etwas jenseits des Ziels (von der Mitte
- * aus, Anteil `overshoot`) und seitlich versetzt (Anteil `swerve` der
- * Flugstrecke) – die Bahn schiesst nach aussen und fällt aufs Ziel zurück.
+ * Was eine Kamera über der Weltkugel an einer Bildstelle sieht: der Schnitt des
+ * Sehstrahls mit der Kugel. Mit `lean` 0 schaut sie senkrecht hinunter, sonst
+ * schräg in die Richtung, die im Bild oben liegt (`tilt`, siehe `globeSpot`).
+ * @param {number} x Zellen von der Bildmitte nach rechts
+ * @param {number} y nach unten
+ * @param {{distance: number, latitude: number, tilt: number, lean: number, focal: number}} view
+ *   `distance` km bis zur Stelle in der Bildmitte, `focal` Brennweite in Zellen;
+ *   `geoid` 0…1: wie stark die Kugel zum Geoid verformt ist (braucht `longitude`)
+ * @param {{hit: boolean, latitude: number, longitude: number, level: number, range: number, miss: number}} out
+ *   `longitude` gegenüber der Bildmitte, `range` km bis zur Stelle; ohne Treffer
+ *   `miss`: wie weit der Strahl über dem Boden vorbeigeht (Anteil des Erdradius)
  */
-export function burstControl(start, target, center, overshoot, swerve) {
-  const length = Math.hypot(target.x - start.x, target.y - start.y) || 1;
-  const nx = -(target.y - start.y) / length;
-  const ny = (target.x - start.x) / length;
+export function viewSpot(x, y, view, out) {
+  const { distance, latitude, tilt, lean, focal } = view;
+  const [cl, sl] = [Math.cos(lean), Math.sin(lean)];
+  // Raum der Bildmitte: x rechts, y Blickrichtung am Boden, z nach oben; Ursprung Erdmitte.
+  const dx = x / focal;
+  const up = -y / focal;
+  const dy = sl + up * cl;
+  const dz = -cl + up * sl;
+  const oy = -distance * sl;
+  const oz = distance * cl + EARTH_RADIUS_KM;
+  const a = dx * dx + dy * dy + dz * dz;
+  const b = oy * dy + oz * dz;
+  const c = distance * distance + 2 * distance * EARTH_RADIUS_KM * cl;
+  const [ct, st] = [Math.cos(tilt), Math.sin(tilt)];
+  const [cp, sp] = [Math.cos(latitude * TO_RAD), Math.sin(latitude * TO_RAD)];
+  const geoid = view.geoid ?? 0;
+  // Der Sehstrahl trifft die Kugel mit dem Radius, den das Geoid dort hat: in
+  // wenigen Schritten angenähert (seine Buckel sind flach und breit).
+  let radius = 1;
+  let shape = 0;
+  let way = 0;
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  for (let round = geoid > 0 ? 4 : 1; round > 0; round -= 1) {
+    const root = b * b - a * (c + EARTH_RADIUS_KM * EARTH_RADIUS_KM * (1 - radius * radius));
+    out.hit = root >= 0 && b < 0;
+    // Daneben: die nächste Stelle des Strahls, dort kann das Geoid noch vorstehen.
+    way = (-b - Math.sqrt(Math.max(0, root))) / a;
+    nx = way * dx;
+    ny = oy + way * dy;
+    nz = oz + way * dz;
+    const length = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    out.miss = b < 0 ? length / EARTH_RADIUS_KM - radius : 1;
+    nx /= length;
+    ny /= length;
+    nz /= length;
+    const ax = nx * ct + ny * st;
+    const ay = ny * ct - nx * st;
+    out.latitude = Math.asin(Math.max(-1, Math.min(1, ay * cp + nz * sp))) / TO_RAD;
+    out.longitude = Math.atan2(ax, nz * cp - ay * sp) / TO_RAD;
+    if (!geoid) break;
+    shape = geoidShape(out.latitude, out.longitude + (view.longitude ?? 0));
+    radius = 1 + geoid * shape;
+  }
+  if (!out.hit) return out;
+  out.level = 0.22 + 0.78 * Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+  // Relief sichtbar machen: Beulen heller, Dellen dunkler, die Hänge im Licht.
+  out.relief = geoid ? geoid * geoidLight(out.latitude, out.longitude + (view.longitude ?? 0), shape) : 0;
+  out.level = clamp01(out.level * (1 + out.relief));
+  out.range = way * Math.sqrt(a);
+  return out;
+}
+
+/**
+ * Der Flug von der drehenden Weltkugel in die Startansicht, in einem Zug: Die
+ * Drehung läuft mit `speed` (Grad/s, nach Westen negativ) weiter und wird erst
+ * über dem Ziel null. Der seitliche Abstand zum Ziel schrumpft mit der
+ * Entfernung, darum bleibt das Ziel immer im Bild.
+ * @param {object} from Ansicht am Anfang (`viewSpot`, dazu `longitude`, `x`, `y` der Bildmitte)
+ * @param {object} to Ansicht am Ende
+ * @param {number} speed
+ * @param {number} longest Dauer in s; kürzer, wenn die Drehung sonst zurückliefe
+ * @returns {{seconds: number, at: (second: number) => object}}
+ */
+export function flightPath(from, to, speed, longest) {
+  const sign = Math.sign(speed) || 1;
+  const way = (((to.longitude - from.longitude) * sign) % 360 + 360) % 360;
+  const seconds = Math.min(longest, (2.9 * way) / Math.max(1e-6, Math.abs(speed)));
+  const pace = way > 0 ? (Math.abs(speed) * seconds) / way : 0;
   return {
-    x: target.x + (target.x - center.x) * overshoot + nx * swerve * length,
-    y: target.y + (target.y - center.y) * overshoot + ny * swerve * length,
+    seconds,
+    at(second) {
+      const t = clamp01(second / seconds);
+      const ratio = (to.distance / from.distance) ** easeInOutCubic(t);
+      const near = ratio ** 0.9;
+      const left = (1 - t * t * (3 - 2 * t) - pace * t * (1 - t) * (1 - t)) * near;
+      const turn = easeInOutCubic((t - 0.2) / 0.8);
+      const along = easeInOutCubic(t);
+      const between = (key, e) => from[key] + (to[key] - from[key]) * e;
+      return {
+        distance: from.distance * ratio,
+        latitude: to.latitude + (from.latitude - to.latitude) * (1 - along) * near,
+        longitude: to.longitude - sign * way * left,
+        tilt: between('tilt', turn),
+        lean: between('lean', easeInOutCubic((t - 0.35) / 0.65)),
+        focal: between('focal', along),
+        // Beim Näherkommen wird aus dem überhöhten Geoid die wirkliche Erde.
+        geoid: (from.geoid ?? 0) * (1 - easeInOutCubic(t / 0.45)),
+        x: between('x', along),
+        y: between('y', along),
+      };
+    },
   };
 }
 
-const easeOutCubic = (x) => 1 - (1 - clamp01(x)) ** 3;
-
 /**
- * Lage auf der Explosionsbahn (quadratische Bézierkurve Start → Kontroll-
- * punkt → Ziel): schnell beim Bersten, abbremsend bis zur Landung. Bei 0
- * genau am Start, bei 1 genau am Ziel.
+ * Die Karte für die Zeichen aufbereiten: Die Helligkeiten auf den ganzen Bereich
+ * strecken (5 % dunkelste … 5 % hellste Stellen), sonst wäre der helle Gletscher
+ * eine einzige weisse Fläche. Ändert `data` (RGBA) und gibt es zurück.
  */
-export function burstFlight(start, control, target, progress) {
-  const e = easeOutCubic(progress);
-  const a = (1 - e) * (1 - e);
-  const b = 2 * (1 - e) * e;
-  const c = e * e;
-  return { x: a * start.x + b * control.x + c * target.x, y: a * start.y + b * control.y + c * target.y };
+export function stretchTones(data) {
+  const histogram = new Uint32Array(256);
+  let count = 0;
+  const lightOf = (at) => 0.299 * data[at] + 0.587 * data[at + 1] + 0.114 * data[at + 2];
+  for (let at = 0; at < data.length; at += 4) {
+    if (!data[at + 3]) continue;
+    histogram[Math.min(255, Math.floor(lightOf(at)))] += 1;
+    count += 1;
+  }
+  const level = (share) => {
+    let sum = 0;
+    for (let i = 0; i < 256; i += 1) if ((sum += histogram[i]) >= share * count) return i;
+    return 255;
+  };
+  const [low, high] = [level(0.05), level(0.95)];
+  if (!count || high - low < 8) return data;
+  for (let at = 0; at < data.length; at += 4) {
+    const light = Math.max(1, lightOf(at));
+    const gain = (38 + 217 * clamp01((light - low) / (high - low)) ** 1.25) / light;
+    for (let k = 0; k < 3; k += 1) data[at + k] = Math.min(255, data[at + k] * gain);
+  }
+  return data;
+}
+
+/** Ausdehnung der nicht leeren Pixel (RGBA), null wenn alles leer ist. */
+export function filledBox(data, cols, rows) {
+  const box = { x0: cols, y0: rows, x1: -1, y1: -1 };
+  for (let y = 0; y < rows; y += 1)
+    for (let x = 0; x < cols; x += 1) {
+      if (!data[(y * cols + x) * 4 + 3]) continue;
+      box.x0 = Math.min(box.x0, x);
+      box.x1 = Math.max(box.x1, x);
+      box.y0 = Math.min(box.y0, y);
+      box.y1 = Math.max(box.y1, y);
+    }
+  return box.x1 < 0 ? null : box;
+}
+
+/** Punkt in der Bildmitte der Startansicht (Erde als Ebene genügt auf 20 km). */
+export function lookTarget(camera = STARTUP_CAMERA, groundM = GROUND_M) {
+  const distanceKm = (camera.alt - groundM) / 1000 / Math.tan((-camera.pitch * Math.PI) / 180);
+  const heading = (camera.heading * Math.PI) / 180;
+  const degrees = (distanceKm / EARTH_RADIUS_KM) * (180 / Math.PI);
+  return { lat: camera.lat + degrees * Math.cos(heading), lon: camera.lon + (degrees * Math.sin(heading)) / Math.cos((camera.lat * Math.PI) / 180) };
 }
 
 let current = null;
 
-/** Wann das Intro durch ist (sofort, wenn es nie lief). */
-export function loaderIntroFinished() {
-  return current?.done ?? Promise.resolve();
+/**
+ * Das laufende Intro für app/startupChrome.js; ohne Intro tun beide nichts.
+ * @returns {{enabled: boolean, land: Function, reveal: Function}}
+ */
+export function loaderIntro() {
+  return current ?? { enabled: false, land: async () => false, reveal: async () => {} };
 }
 
 /** Farbe je Zelle aus dem Bild mit einem Pixel je Zeichen; null ohne Bild. */
@@ -345,574 +504,500 @@ async function loadCellColors(url, cols, rows) {
   }
 }
 
-/** "rgb(10, 10, 15)" → [10, 10, 15] (Hintergrund der Ladeanzeige). */
-function parseColor(text) {
-  const parts = String(text).match(/[\d.]+/g)?.map(Number) ?? [];
-  return parts.length >= 3 ? parts.slice(0, 3) : [10, 10, 15];
-}
-
-/**
- * Zeichen gesammelt zeichnen: nach Grösse und Farbe (4 Bit je Kanal)
- * gruppiert, damit Schrift und Farbe selten wechseln.
- */
-function createBatch(fonts) {
-  const sizes = fonts.map(() => new Map());
-  const css = new Array(4096);
-  return {
-    add(x, y, char, r, g, b, size = 0) {
-      const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
-      let bucket = sizes[size].get(key);
-      if (!bucket) sizes[size].set(key, (bucket = { x: [], y: [], c: [], n: 0 }));
-      const n = bucket.n;
-      bucket.x[n] = x;
-      bucket.y[n] = y;
-      bucket.c[n] = char;
-      bucket.n = n + 1;
-    },
-    flush(ctx) {
-      sizes.forEach((map, size) => {
-        let fontSet = false;
-        for (const [key, bucket] of map) {
-          if (!bucket.n) continue;
-          if (!fontSet) {
-            ctx.font = fonts[size];
-            fontSet = true;
-          }
-          ctx.fillStyle = css[key] ??= `rgb(${((key >> 8) << 4) + 8}, ${(((key >> 4) & 15) << 4) + 8}, ${((key & 15) << 4) + 8})`;
-          for (let i = 0; i < bucket.n; i += 1) ctx.fillText(bucket.c[i], bucket.x[i], bucket.y[i]);
-          bucket.n = 0;
-        }
-      });
-    },
-  };
-}
-
 /**
  * Das Intro abspielen.
  * @param {HTMLElement|null} loadingScreen #loading-screen
- * @param {{orbitMs?: number, morphMs?: number, holdMs?: number, fadeMs?: number, enabled?: boolean}} [options]
- *   `holdMs`: so lange steht die fertige Art mindestens, bevor `done` folgt.
- *   `enabled: false` (Einstellungen ▸ Allgemein): ohne Intro, gleich die Tell-Art.
- * @returns {{done: Promise<void>, stop: () => void}}
+ * @param {{artMs?: number, morphMs?: number, orbitMs?: number, flightMs?: number, revealMs?: number, enabled?: boolean}} [options]
+ *   `orbitMs`: so lange dreht sich der Globus mindestens. `enabled: false` (Einstellungen ▸
+ *   Allgemein): kein Intro, das Tell-Bild bleibt stehen.
+ * @returns {{enabled: boolean, land: Function, reveal: Function, stop: () => void}}
+ *   `land({sample, host, loaded})` führt den Globus zur Startansicht und ist fertig,
+ *   wenn sie als ASCII-Bild steht; `sample(cols, rows, box)` liefert die Karte
+ *   mit einem Pixel je Zelle, `host` nimmt den Canvas über der Karte auf.
+ *   `reveal()` formt die Zeichen zu den Bildpunkten der Karte.
  */
 export function playLoaderIntro(
   loadingScreen,
-  { orbitMs = 5000, morphMs = 1200, holdMs = 1500, fadeMs = 450, enabled = true } = {},
+  { artMs = 3500, morphMs = 2000, orbitMs = 1200, flightMs = 4200, revealMs = 1500, enabled = true } = {},
 ) {
-  // index.html verbirgt die Art von Anfang an (`is-intro`), damit sie vor dem
-  // Intro nicht aufblitzt; ohne Intro wird sie gleich gezeigt.
-  const skip = () => {
-    loadingScreen?.classList?.remove('is-intro');
-    return { done: Promise.resolve(), stop() {} };
-  };
-  const stage = loadingScreen?.querySelector?.('.loader-stage');
-  const pre = stage?.querySelector?.('.loader-ascii');
+  current = null;
+  const pre = loadingScreen?.querySelector?.('.loader-stage .loader-ascii');
+  const none = { enabled: false, land: async () => false, reveal: async () => {}, stop() {} };
   const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-  if (!enabled || !stage || !pre || reduced || typeof requestAnimationFrame !== 'function') return skip();
+  if (!enabled || !pre || reduced || typeof requestAnimationFrame !== 'function') return none;
   const lines = pre.textContent.split('\n');
   const rows = lines.length;
   const cols = Math.max(...lines.map((line) => line.length));
   const charset = artCharset(lines);
-  // Zellen 1 em × 1 em (Glyphe 0.6 em + 0.4 em Abstand, Zeilenhöhe 1, siehe
-  // controls.css), unabhängig davon, ob die Webschrift schon geladen ist.
-  const fontSize = parseFloat(getComputedStyle(pre).fontSize);
-  if (!rows || !cols || !charset.length || !(fontSize > 0)) return skip();
-  const cell = fontSize;
-  const grid = pre.getBoundingClientRect();
-  const stageBox = stage.getBoundingClientRect();
+  // Zellen 1 em × 1 em (Glyphe 0.6 em + 0.4 em Abstand, Zeilenhöhe 1, siehe controls.css).
+  const cell = parseFloat(getComputedStyle(pre).fontSize);
+  if (!rows || !cols || !charset.length || !(cell > 0)) return none;
+  const box = pre.getBoundingClientRect();
   const width = innerWidth;
   const height = innerHeight;
-  const dpr = Math.min(1.5, globalThis.devicePixelRatio || 1);
-  const globePx = Math.min(cell, Math.max(GLOBE_MIN_PX, cell * GLOBE_CELL));
-  const fonts = [...SIZES.map((size) => fontSize * size), globePx].map(
-    (px) => `${px}px 'JetBrains Mono', Consolas, monospace`,
-  );
+  const layout = { cols, rows, cell, left: box.left, top: box.top, width, height };
+  const grid = createIntroGrid({ ...layout, className: 'loader-intro' });
+  if (!grid) return none;
+  const { c0, c1, r0, r1 } = grid.visible;
 
-  /** Ein Canvas über den ganzen Bildschirm, im Bezug der Bühne. */
-  const makeLayer = (name) => {
-    const canvas = document.createElement('canvas');
-    canvas.className = `loader-intro ${name}`;
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    Object.assign(canvas.style, {
-      left: `${-stageBox.left}px`,
-      top: `${-stageBox.top}px`,
-      width: `${width}px`,
-      height: `${height}px`,
-    });
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = fonts[0];
-    ctx.textBaseline = 'top';
-    return { canvas, ctx };
+  const imagery = createIntroImagery(lookTarget());
+  let artColors = null;
+  void loadCellColors('/tell-ascii-colors.png', cols, rows).then((data) => {
+    artColors = data;
+  });
+  const fallback = [...FALLBACK_COLOR];
+  const artColor = (index, out) => {
+    for (let k = 0; k < 3; k += 1) out[k] = artColors ? artColors[index * 4 + k] : fallback[k];
+    return out;
   };
-  const pile = makeLayer('loader-intro-pile');
-  const live = makeLayer('loader-intro-live');
-  if (!pile || !live) return skip();
-  const ctx = live.ctx;
-
-  // Hintergrund der Ladeanzeige (controls.css, fest dunkel). Regelmässig
-  // nachlesen, falls ein Stil ihn doch während des Intros ändert.
-  let background = parseColor(getComputedStyle(loadingScreen).backgroundColor);
-  let backgroundReadAt = 0;
-  const currentBackground = (now) => {
-    if (now - backgroundReadAt > 400) {
-      background = parseColor(getComputedStyle(loadingScreen).backgroundColor);
-      backgroundReadAt = now;
-    }
-    return background;
-  };
-  // Deckkraft der fertigen Art (controls.css): kurz ohne `is-intro` lesen,
-  // ohne Überblendung und ohne dass dazwischen gezeichnet wird.
-  const preTransition = pre.style.transition;
-  pre.style.transition = 'none';
-  loadingScreen.classList.remove('is-intro');
-  const artOpacity = Number(getComputedStyle(pre).opacity) || 1;
-  loadingScreen.classList.add('is-intro');
-  stage.prepend(pile.canvas, live.canvas);
-
-  const random = Math.random;
+  const ramp = densityRamp(charset);
+  const rampCodes = Uint16Array.from(ramp, (char) => char.charCodeAt(0));
+  const grain = textureGrain(lines, rows, cols, ramp);
   const pickChars = (wanted) => {
     const present = wanted.filter((char) => charset.includes(char));
     return present.length ? present : charset.slice(0, 4);
   };
-  const fine = pickChars(FINE_CHARS);
-  const randomChar = () => charset[Math.floor(random() * charset.length)];
-  const center = { x: width / 2, y: height / 2 };
-  const globeRadius = Math.min(width, height) * GLOBE_SHARE;
-  const halfDiagonal = Math.hypot(width, height) / 2;
-  const satellites = createSatellites(SATELLITES, globeRadius, random, pickChars(SATELLITE_CHARS));
+  const fine = pickChars(FINE_CHARS).map((char) => char.charCodeAt(0));
+  // Bildmitte und Globus in Zellen, damit Kreise rund bleiben.
+  const cx = (width / 2 - box.left) / cell - 0.5;
+  const cy = (height / 2 - box.top) / cell - 0.5;
+  const globe = (Math.min(width, height) * GLOBE_SHARE) / cell;
+  const satellites = createSatellites(SATELLITES, globe, Math.random, pickChars(SATELLITE_CHARS));
   const stars = Array.from({ length: STARS }, () => ({
-    x: random() * width,
-    y: random() * height,
-    char: fine[Math.floor(random() * Math.min(4, fine.length))],
-    phase: random() * 2 * Math.PI,
-    speed: 0.6 + random() * 2.2,
-    level: 0.18 + random() * 0.4,
+    index: (r0 + Math.floor(Math.random() * (r1 - r0))) * cols + c0 + Math.floor(Math.random() * (c1 - c0)),
+    code: fine[Math.floor(Math.random() * Math.min(4, fine.length))],
+    phase: Math.random() * 2 * Math.PI,
+    speed: 0.6 + Math.random() * 2.2,
+    level: 0.18 + Math.random() * 0.4,
   }));
+  const depth = new Float32Array(cols * rows);
+  const artCells = [];
+  for (let r = r0; r < r1; r += 1) for (let c = c0; c < c1; c += 1) if ((lines[r]?.[c] ?? ' ') !== ' ') artCells.push(r * cols + c);
 
-  let colors = null;
-  void loadCellColors('/tell-ascii-colors.png', cols, rows).then((data) => {
-    colors = data;
-  });
-  const artColor = (row, col) => {
-    if (!colors) return FALLBACK_COLOR;
-    const i = (row * cols + col) * 4;
-    return [colors[i], colors[i + 1], colors[i + 2]];
-  };
-  // Farben der Art je Zelle für den Globus, einmal angelegt (sobald das Bild da ist).
-  const palette = new Array(rows * cols);
-  const textureColor = (index) => (colors ? (palette[index] ??= artColor(Math.floor(index / cols), index % cols)) : FALLBACK_COLOR);
-  const ramp = densityRamp(charset);
-  const grain = textureGrain(lines, rows, cols, ramp);
-
-  const batch = createBatch(fonts);
-  let bg = background;
-  const channel = (value, i, k) => Math.max(0, Math.min(255, Math.round(bg[i] + (value - bg[i]) * k)));
-  /** Ein Zeichen in die Sammlung, Deckkraft gegen den Hintergrund gemischt. */
-  const putRgb = (x, y, char, r, g, b, alpha = 1, size = 0) => {
-    if (alpha <= 0.02) return;
-    const k = Math.min(1, alpha);
-    batch.add(x, y, char, channel(r, 0, k), channel(g, 1, k), channel(b, 2, k), size);
-  };
-  const put = (x, y, char, color, alpha = 1, size = 0) => putRgb(x, y, char, color[0], color[1], color[2], alpha, size);
-
-  // Rasterzellen des Globus (mit Atmosphäre und Überschwingen beim Auftakt)
-  // in einem eigenen, feineren Raster um die Mitte (`GLOBE_CELL`), normiert
-  // auf den vollen Radius. Die Zellen der Scheibe sind bei der Explosion die
-  // Quellen der Zeichen; jede Schale (Abstand von der Mitte) birst zu ihrer
-  // Zeit `burstAt`, der Rand zuerst.
-  const reach = 1.3;
-  const pitch = globePx;
-  const span = Math.ceil((reach * globeRadius) / pitch);
-  const side = 2 * span + 1;
-  const globeCells = [];
-  /** Zelle der Scheibe je Rasterplatz ((Zeile + span) * side + Spalte + span). */
-  const diskAt = new Map();
-  for (let r = -span; r <= span; r += 1)
-    for (let c = -span; c <= span; c += 1) {
-      const x = (c * pitch) / globeRadius;
-      const y = (r * pitch) / globeRadius;
-      if (x * x + y * y > reach * reach) continue;
-      // Glyphe 0.6 em breit, 1 em hoch: ihre Mitte liegt auf dem Rasterpunkt.
-      const left = center.x + c * pitch - 0.3 * pitch;
-      const top = center.y + r * pitch - 0.5 * pitch;
-      if (left > width || top > height || left + pitch < 0 || top + pitch < 0) continue;
-      const entry = { left, top, x, y, burstAt: Number.POSITIVE_INFINITY, spot: null };
-      globeCells.push(entry);
-      if (x * x + y * y <= 1) {
-        entry.burstAt = SHELLS * (1 - Math.hypot(x, y)) + 0.03 * random();
-        diskAt.set((r + span) * side + c + span, entry);
-      }
-    }
-  const disk = [...diskAt.values()];
-  /** Die Zelle der Scheibe an einer normierten Stelle (oder eine nahe). */
-  const diskCellAt = (x, y) => {
-    const col = Math.round((x * globeRadius) / pitch) + span;
-    const row = Math.round((y * globeRadius) / pitch) + span;
-    for (const [dr, dc] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
-      const entry = diskAt.get((row + dr) * side + col + dc);
-      if (entry) return entry;
-    }
-    return disk[Math.floor(random() * disk.length)];
-  };
-
-  const toDegrees = 180 / Math.PI;
-  /**
-   * Zeichen und Farbe einer Globusstelle (`spot` aus `globeSpot`): Farbton
-   * der Art an dieser Stelle, das Zeichen nach Dichte (`shadeChar`).
-   * Die Farbe landet in `out`.
-   */
-  const globeGlyph = (spot, spin, out = [0, 0, 0]) => {
-    const longitude = spot.longitude + spin * toDegrees;
-    const kind = surfaceKind(spot.latitude, longitude);
-    const index = (spot.row ??= textureRow(spot.latitude, rows)) * cols + textureCol(longitude, cols);
-    globeColor(textureColor(index), kind, spot.level, out);
-    return shadeChar(ramp, kind, spot.level, grain[index]);
-  };
-  const glyphColor = [0, 0, 0];
-
-  /**
-   * Den Globus zeichnen: Radiusfaktor `grow` (Auftakt), Zeichen mit
-   * Wahrscheinlichkeit `scramble` zufällig, Atmosphäre mit Deckkraft `air`.
-   * Bei der Explosion (`u` ≥ 0) sind die Schalen mit `burstAt` ≤ u schon
-   * abgeflogen; der Rest ist um `swell` aufgebläht.
-   */
-  function drawGlobe(spin, grow, scramble, air = 1, u = -1, swell = 1) {
-    if (grow <= 0.01) return;
-    const core = u < 0 ? 1 : Math.max(0, 1 - u / SHELLS);
-    if (core > 0) {
-      ctx.fillStyle = GLOBE_BODY;
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, globeRadius * grow * swell * core * 0.97, 0, 2 * Math.PI);
-      ctx.fill();
-    }
-    const inv = 1 / grow;
-    for (const entry of globeCells) {
-      const x = entry.x * inv;
-      const y = entry.y * inv;
-      const d2 = x * x + y * y;
-      if (d2 > 1) {
-        // Atmosphäre: ein feiner Saum, aussen schwächer. Beide Faktoren
-        // einzeln begrenzen: zwei negative ergäben sonst einen blauen Ring
-        // ausserhalb des Saums, der nach dem Bersten immer heller würde.
-        const edge = 1 - (Math.sqrt(d2) - 1) / 0.08;
-        if (edge <= 0 || air <= 0) continue;
-        const char = fine[1 + (Math.round(entry.x * 31 + entry.y * 17) & 1)] ?? fine[0];
-        put(entry.left, entry.top, char, ATMOSPHERE, edge * Math.min(1, air) * 0.55, GLOBE_FONT);
-        continue;
-      }
-      if (u >= entry.burstAt) continue;
-      // Der feste Teil der Stelle gilt, sobald der Globus seine Grösse hat.
-      const spot = grow === 1 ? (entry.spot ??= globeSpot(x, y)) : globeSpot(x, y);
-      const shaded = globeGlyph(spot, spin, glyphColor);
-      const char = scramble > 0 && random() < scramble ? randomChar() : shaded;
-      if (swell === 1) put(entry.left, entry.top, char, glyphColor, 1, GLOBE_FONT);
-      else
-        put(
-          center.x + (entry.left - center.x) * swell,
-          center.y + (entry.top - center.y) * swell,
-          char,
-          glyphColor,
-          1,
-          GLOBE_FONT,
-        );
-    }
+  const target = lookTarget();
+  const upAzimuth = ((((STARTUP_CAMERA.heading + 180) % 360) + 360) % 360 - 180) * TO_RAD;
+  // Die Weltkugel so weit weg, dass sie im Bild den Radius `globe` hat.
+  const focal = Math.max(width, height) / 2 / Math.tan(HALF_FOV) / cell;
+  const eye = globe / Math.sin(Math.atan(globe / focal));
+  const space = { distance: EARTH_RADIUS_KM * (eye / globe - 1), latitude: VIEW_PITCH / TO_RAD, longitude: 0, tilt: AXIS_TILT, lean: 0, focal, x: cx, y: cy, geoid: 1 };
+  /** Die Startansicht: gleiche Kamera, Bildmitte in der Mitte des Kartenfensters. */
+  function startView() {
+    const map = landing?.host?.getBoundingClientRect?.();
+    const known = map?.width > 0 && map?.height > 0;
+    return {
+      distance: (STARTUP_CAMERA.alt - GROUND_M) / 1000 / Math.sin(-STARTUP_CAMERA.pitch * TO_RAD),
+      latitude: target.lat,
+      longitude: target.lon,
+      tilt: upAzimuth,
+      lean: (90 + STARTUP_CAMERA.pitch) * TO_RAD,
+      focal: known ? Math.max(map.width, map.height) / 2 / Math.tan(HALF_FOV) / cell : focal,
+      x: known ? (map.left + map.width / 2 - box.left) / cell - 0.5 : cx,
+      y: known ? (map.top + map.height / 2 - box.top) / cell - 0.5 : cy,
+    };
   }
 
-  /** Bahnen als Zeichen; `front` nur die vorderen, sonst die hinteren. */
-  function drawOrbits(front, alpha) {
-    if (alpha <= 0) return;
-    for (const satellite of satellites)
-      for (let i = 0; i < ORBIT_POINTS; i += 1) {
-        const point = orbitPoint(satellite, (i / ORBIT_POINTS) * 2 * Math.PI);
-        if (point.z >= 0 !== front || behindGlobe(point, globeRadius)) continue;
-        put(center.x + point.x, center.y - point.y, fine[0], [120, 200, 255], alpha * (front ? 0.3 : 0.13));
-      }
-  }
-
-  /** Satelliten mit Schweif; `front` wie bei den Bahnen, `left` je Satellit Zeichen übrig. */
-  function drawSatellites(seconds, elapsedMs, front, left = null) {
-    satellites.forEach((satellite, s) => {
-      const appear = clamp01((elapsedMs - satellite.appearMs) / 500);
-      if (appear <= 0 || (left && left[s] <= 0)) return;
-      const angle = satellite.phase + satellite.speed * seconds;
-      for (let k = TRAIL; k >= 0; k -= 1) {
-        const point = orbitPoint(satellite, angle - Math.sign(satellite.speed) * k * 0.065);
-        if (point.z >= 0 !== front || behindGlobe(point, globeRadius)) continue;
-        const depth = 0.65 + 0.35 * (point.z / satellite.a);
-        const char = k ? fine[Math.max(0, fine.length - 1 - Math.floor((k / (TRAIL + 1)) * fine.length))] : satellite.char;
-        const color = k ? mix(satellite.color, [120, 200, 255], 0.5) : satellite.color;
-        put(center.x + point.x, center.y - point.y, char, color, appear * depth * (k ? (1 - k / (TRAIL + 1)) * 0.65 : 1));
-      }
-    });
-  }
+  const a = [0, 0, 0];
+  const b = [0, 0, 0, 0];
+  const put = (index, code, color, alpha = 1) => grid.set(index, code, color[0], color[1], color[2], alpha);
+  const cellAt = (x, y) => {
+    const c = Math.round(cx + x);
+    const r = Math.round(cy - y);
+    return c < c0 || c >= c1 || r < r0 || r >= r1 ? -1 : r * cols + c;
+  };
+  /** Zeichen nach Helligkeit eines Bildpunkts, mit etwas Körnung. */
+  const pictureCode = (color, index) => {
+    const light = (0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]) / 255;
+    return rampCodes[Math.round(clamp01(0.12 + 0.95 * light + 0.12 * grain[index]) * (rampCodes.length - 1))];
+  };
+  const brighten = (color) => {
+    for (let k = 0; k < 3; k += 1) color[k] = Math.min(255, color[k] * PICTURE_GAIN + 8);
+    return color;
+  };
 
   function drawStars(seconds, alpha) {
     if (alpha <= 0) return;
-    for (const star of stars)
-      put(star.x, star.y, star.char, [190, 215, 255], alpha * star.level * (0.55 + 0.45 * Math.sin(seconds * star.speed + star.phase)));
+    for (const star of stars) grid.set(star.index, star.code, 190, 215, 255, alpha * star.level * (0.55 + 0.45 * Math.sin(seconds * star.speed + star.phase)));
   }
 
-  // ── Morph: Zeichen als Felder (je Zelle der Art ein Zeichen) ──
-  let morph = null;
-
-  function startMorph() {
-    // Ziele: die sichtbaren Zeichen der Art.
-    const targets = [];
-    for (let r = 0; r < rows; r += 1) {
-      const y = grid.top + r * cell;
-      if (y > height || y + cell < 0) continue;
-      for (let c = 0; c < cols; c += 1) {
-        const x = grid.left + c * cell;
-        if (x > width || x + cell < 0) continue;
-        const char = lines[r]?.[c];
-        if (char && char !== ' ') targets.push({ x, y, char, color: artColor(r, c) });
+  const spot = { relief: 0, hit: false, latitude: 0, longitude: 0, level: 0, range: 0, miss: 0 };
+  /**
+   * Der Globus (oder im Flug sein Ausschnitt): je Zelle Ort, Zeichen, Farbe.
+   * `picture` 0…1: von der gezeichneten Erde zum Luftbild.
+   */
+  function drawGlobe(view, picture = 0, share = 1) {
+    // Von weit weg nur die Umgebung der Kugel, im Flug das ganze Bild.
+    const reach = view.distance > EARTH_RADIUS_KM && !view.lean ? ((1.1 + 0.17 * (view.geoid ?? 0)) * view.focal * EARTH_RADIUS_KM) / Math.sqrt(view.distance * (view.distance + 2 * EARTH_RADIUS_KM)) + 2 : Infinity;
+    for (let r = Math.max(r0, Math.floor(view.y - reach)); r < Math.min(r1, view.y + reach); r += 1)
+      for (let c = Math.max(c0, Math.floor(view.x - reach)); c < Math.min(c1, view.x + reach); c += 1) {
+        const index = r * cols + c;
+        if (share < 1 && hash01(index) > share) continue;
+        viewSpot(c - view.x, r - view.y, view, spot);
+        if (!spot.hit) {
+          // Atmosphäre: ein feiner Saum, aussen schwächer.
+          const edge = 1 - spot.miss / 0.08;
+          if (edge > 0) put(index, fine[1 + (index & 1)] ?? fine[0], ATMOSPHERE, edge * 0.55);
+          continue;
+        }
+        const lon = spot.longitude + view.longitude;
+        const degrees = spot.range / view.focal / EARTH_RADIUS_KM / TO_RAD;
+        const cover = picture > 0 ? picture * imagery.sample(spot.latitude, lon, wantedLevel(degrees), b) : 0;
+        let code = 0;
+        // Die gezeichnete Erde nur, solange noch etwas von ihr zu sehen ist.
+        if (cover < 0.99) {
+          const kind = surfaceKind(spot.latitude, lon);
+          const cellIndex = textureRow(spot.latitude, rows) * cols + textureCol(lon, cols);
+          globeColor(artColor(cellIndex, a), kind, spot.level, a);
+          if (spot.relief) for (let k = 0; k < 3; k += 1) a[k] = Math.min(255, a[k] * (1 + 0.8 * spot.relief) + Math.max(0, spot.relief) * 26);
+          code = shadeChar(ramp, kind, spot.level, grain[cellIndex]).charCodeAt(0);
+        }
+        if (cover > 0) {
+          // Farben wie der drehende Geoid, näher dann die von SWISSIMAGE.
+          toneTo(brighten(b), toneShare(b[3], degrees));
+          // Das Licht der Kugel verschwindet, je näher man kommt.
+          const light = Math.max(spot.level, picture);
+          const share = cover < 0.99 ? cover : 1;
+          for (let k = 0; k < 3; k += 1) a[k] += (b[k] * light - a[k]) * share;
+          if (!code || hash01(index + 7) < cover) code = pictureCode(a, index);
+        }
+        put(index, code, a);
       }
-    }
-    const n = targets.length;
-    // Quelle je Zelle: ein Satellit (Anteil SATELLITE_SHARE, sie bersten
-    // zuerst) oder die Zelle des Globus in derselben Richtung und im selben
-    // Abstandsverhältnis (burstSource); abgeflogen wird mit ihrer Schale.
-    const source = new Array(n);
-    const depart = new Float64Array(n);
-    const land = new Float64Array(n);
-    const left = new Int32Array(satellites.length);
-    for (let i = 0; i < n; i += 1) {
-      if (satellites.length && random() < SATELLITE_SHARE) {
-        const s = Math.floor(random() * satellites.length);
-        source[i] = -(s + 1);
-        left[s] += 1;
-        depart[i] = 0.02 + 0.08 * random();
-      } else {
-        const spot = burstSource(targets[i], center, halfDiagonal, random);
-        const entry = diskCellAt(spot.x, spot.y);
-        source[i] = entry;
-        depart[i] = Math.min(SHELLS + 0.03, entry.burstAt);
-      }
-      land[i] = Math.min(1, depart[i] + FLIGHT_MIN + FLIGHT_SPREAD * random());
-    }
-    const order = Int32Array.from({ length: n }, (_, i) => i).sort((a, b) => depart[a] - depart[b]);
-    morph = {
-      targets,
-      n,
-      land,
-      depart,
-      order,
-      source,
-      left,
-      next: 0,
-      active: [],
-      // Je fliegendes Zeichen: Start, Kontrollpunkt der Bahn, Farbe beim
-      // Abflug, aktuelles Zeichen.
-      sx: new Float64Array(n),
-      sy: new Float64Array(n),
-      cx: new Float64Array(n),
-      cy: new Float64Array(n),
-      color: new Array(n),
-      char: new Array(n),
-    };
   }
 
-  /** Druckwelle und Blitz beim Bersten (direkt auf den Canvas). */
-  function drawShock(u, swell) {
-    if (u >= SHOCK) return;
-    const k = u / SHOCK;
-    ctx.save();
-    if (u < 0.12) {
-      // Blitz: ein heller Kern, der rasch verglüht.
-      const flash = ctx.createRadialGradient(center.x, center.y, 0, center.x, center.y, globeRadius * swell * 1.3);
-      flash.addColorStop(0, `rgba(230, 245, 255, ${0.45 * (1 - u / 0.12)})`);
-      flash.addColorStop(1, 'rgba(120, 200, 255, 0)');
-      ctx.fillStyle = flash;
-      ctx.fillRect(0, 0, width, height);
-    }
-    ctx.strokeStyle = `rgba(140, 215, 255, ${0.6 * (1 - k)})`;
-    ctx.shadowColor = 'rgba(60, 180, 255, 0.9)';
-    ctx.shadowBlur = 28 * (1 - k);
-    ctx.lineWidth = 2 + 16 * (1 - k);
-    ctx.beginPath();
-    ctx.arc(center.x, center.y, globeRadius * (1.05 + 2.8 * easeOutCubic(k)), 0, 2 * Math.PI);
-    ctx.stroke();
-    ctx.restore();
+  /**
+   * Die wirkliche Karte (ein Pixel je Zelle) über den Flug legen: `scale` 2 → 1
+   * beim Näherkommen, sie wächst also mit und wird dabei deckend. Solange sie
+   * kleiner ist als ihr Fenster (`soft`), läuft sie gegen den Rand weich aus.
+   */
+  function drawMap(view, scale, share, soft = false) {
+    if (!picture || share <= 0) return;
+    const { x0, y0, x1, y1 } = pictureBox;
+    const margin = (Math.min(x1 - x0, y1 - y0) / 2) * Math.min(0.8, Math.max(0.15, 5 * (scale - 1)));
+    for (let r = r0; r < r1; r += 1)
+      for (let c = c0; c < c1; c += 1) {
+        const sc = Math.round(view.x + (c - view.x) * scale);
+        const sr = Math.round(view.y + (r - view.y) * scale);
+        if (sc < x0 || sr < y0 || sc > x1 || sr > y1) continue;
+        const from = (sr * cols + sc) * 4;
+        if (!picture[from + 3]) continue;
+        const part = soft ? share * smooth(Math.min(sc - x0, x1 - sc, sr - y0, y1 - sr) / margin) : share;
+        const index = r * cols + c;
+        for (let k = 0; k < 3; k += 1) b[k] = picture[from + k];
+        for (let k = 0; k < 3; k += 1) a[k] = grid.colors[index * 4 + k] + (b[k] - grid.colors[index * 4 + k]) * part;
+        put(index, hash01(index + 7) < part ? pictureCode(b, index) : grid.codes[index], a);
+      }
   }
 
-  function drawMorph(u, seconds, elapsed, spin) {
-    const m = morph;
-    // Der Globus bläht sich beim Bersten etwas auf.
-    const swell = 1 + 0.08 * easeInOutCubic(u / SWELL);
-    // Abflüge: Zeichen und Farbe der Quelle in diesem Augenblick.
-    while (m.next < m.n && m.depart[m.order[m.next]] <= u) {
-      const i = m.order[m.next++];
-      const from = m.source[i];
-      let x;
-      let y;
-      if (typeof from === 'object') {
-        const color = [0, 0, 0];
-        m.char[i] = globeGlyph((from.spot ??= globeSpot(from.x, from.y)), spin, color);
-        m.color[i] = color;
-        x = center.x + (from.left - center.x) * swell;
-        y = center.y + (from.top - center.y) * swell;
-      } else {
-        const satellite = satellites[-from - 1];
-        const point = orbitPoint(satellite, satellite.phase + satellite.speed * seconds);
-        x = center.x + point.x;
-        y = center.y - point.y;
-        m.color[i] = satellite.color;
-        m.char[i] = satellite.char;
-        m.left[-from - 1] -= 1;
-      }
-      const target = m.targets[i];
-      const control = burstControl({ x, y }, target, center, 0.06 + 0.16 * random(), (random() - 0.5) * 0.5);
-      m.sx[i] = x;
-      m.sy[i] = y;
-      m.cx[i] = control.x;
-      m.cy[i] = control.y;
-      m.active.push(i);
-    }
-    drawStars(seconds, 1 - u / 0.3);
-    drawOrbits(false, 1 - u / 0.15);
-    drawSatellites(seconds, elapsed, false, m.left);
-    // Das Hintere zuerst, dann deckt der Körper des Globus es ab.
-    batch.flush(ctx);
-    drawShock(u, swell);
-    drawGlobe(spin, 1, 0, 1 - u / 0.1, u, swell);
-    batch.flush(ctx);
-    drawOrbits(true, 1 - u / 0.15);
-    drawSatellites(seconds, elapsed, true, m.left);
-    // Fliegende Zeichen; gelandete einmal auf den unteren Canvas.
-    const landed = pile.ctx;
-    for (let a = m.active.length - 1; a >= 0; a -= 1) {
-      const i = m.active[a];
-      const target = m.targets[i];
-      const progress = clamp01((u - m.depart[i]) / Math.max(1e-6, m.land[i] - m.depart[i]));
-      if (progress >= 1) {
-        landed.fillStyle = `rgba(${target.color[0]}, ${target.color[1]}, ${target.color[2]}, ${artOpacity})`;
-        landed.fillText(target.char, target.x, target.y);
-        m.active[a] = m.active[m.active.length - 1];
-        m.active.pop();
-        continue;
-      }
-      // Explosionsbahn wie `burstFlight`: schnell hinaus, abbremsend aufs Ziel.
-      const e = easeOutCubic(progress);
-      const wa = (1 - e) * (1 - e);
-      const wb = 2 * (1 - e) * e;
-      const wc = e * e;
-      const x = wa * m.sx[i] + wb * m.cx[i] + wc * target.x;
-      const y = wa * m.sy[i] + wb * m.cy[i] + wc * target.y;
-      if (x < -2 * cell || x > width + cell || y < -2 * cell || y > height + cell) continue;
-      if (progress >= 0.8) m.char[i] = target.char;
-      else if (random() < 0.12) m.char[i] = randomChar();
-      // Heiss beim Bersten (hell, gross), rasch abkühlend: nach der ersten
-      // Hälfte des Flugs trägt das Zeichen schon die Farbe der Tell-Art.
-      const heat = 0.6 * Math.max(0, 1 - 2 * progress) ** 2;
-      const toArt = easeOutCubic(Math.min(1, progress * 2));
-      const size = progress < 0.15 ? 2 : progress < 0.4 ? 1 : 0;
-      const grown = (SIZES[size] - 1) * cell;
-      const from = m.color[i];
-      const to = target.color;
-      const tone = (k) => {
-        const base = from[k] + (to[k] - from[k]) * toArt;
-        return base + (GLOW[k] - base) * heat;
+  /** `scale`: Grösse der Bahnen gegenüber der Kugel mit Radius `globe`. */
+  function drawOrbits(seconds, front, alpha, scale = 1) {
+    if (alpha <= 0) return;
+    for (const satellite of satellites) {
+      const at = (angle) => {
+        const point = orbitPoint(satellite, angle);
+        return { x: point.x * scale, y: point.y * scale, z: point.z * scale };
       };
-      putRgb(x - grown * 0.3, y - grown * 0.5, m.char[i], tone(0), tone(1), tone(2), 1, size);
-    }
-  }
-
-  let resolveDone;
-  const done = new Promise((resolve) => {
-    resolveDone = resolve;
-  });
-  let frame = 0;
-  // Die Uhr läuft ab dem ersten Bild: solange die App noch Module lädt, ist
-  // der Hauptthread blockiert, und der Auftakt soll trotzdem zu sehen sein.
-  let start = null;
-  let finished = false;
-  let spin = 0;
-  let last = 0;
-  // Uhr der Explosion: rückt je Bild höchstens 100 ms vor. Hängt der
-  // Hauptthread (App-Start), fällt die kurze Explosion so nicht aus, sie
-  // dehnt sich nur etwas.
-  let morphClock = 0;
-
-  /** Die echte Art zeigen; `early` (Abbruch): sanft statt nahtlos. */
-  function finish(early = true) {
-    if (finished) return;
-    finished = true;
-    cancelAnimationFrame(frame);
-    removeEventListener('resize', onResize);
-    const remove = () => {
-      pile.canvas.remove();
-      live.canvas.remove();
-      pre.style.transition = preTransition;
-    };
-    if (early) {
-      pre.style.transition = preTransition;
-      loadingScreen.classList.remove('is-intro');
-      for (const layer of [pile, live]) {
-        layer.canvas.style.transition = `opacity ${fadeMs}ms ease`;
-        layer.canvas.style.opacity = '0';
+      for (let i = 0; i < ORBIT_POINTS; i += 1) {
+        const point = at((i / ORBIT_POINTS) * 2 * Math.PI);
+        // Vor dem Globus keine Bahnlinie: Ein schwaches Zeichen stünde dort wie ein Loch.
+        if (point.z >= 0 !== front || Math.hypot(point.x, point.y) < globe * Math.max(1, scale)) continue;
+        const index = cellAt(point.x, point.y);
+        if (index >= 0) grid.set(index, fine[0], 120, 200, 255, alpha * (front ? 0.32 : 0.15));
       }
-      setTimeout(() => {
-        remove();
-        resolveDone();
-      }, fadeMs);
-      return;
+      const angle = satellite.phase + satellite.speed * seconds;
+      for (let k = TRAIL; k >= 0; k -= 1) {
+        const point = at(angle - Math.sign(satellite.speed) * k * 0.065);
+        if (point.z >= 0 !== front || behindGlobe(point, globe * Math.max(1, scale))) continue;
+        const index = cellAt(point.x, point.y);
+        if (index < 0) continue;
+        const code = k ? fine[Math.max(0, fine.length - 1 - Math.floor((k / (TRAIL + 1)) * fine.length))] : satellite.char.charCodeAt(0);
+        put(index, code, k ? mix(satellite.color, [120, 200, 255], 0.5) : satellite.color, alpha * (0.65 + (0.35 * point.z) / (satellite.a * scale)) * (k ? (1 - k / (TRAIL + 1)) * 0.65 : 1));
+      }
     }
-    // Alles gelandet: die Art liegt Zeichen für Zeichen unter dem Canvas.
-    // Sie steht mindestens `holdMs`, bevor die Ladeanzeige gehen darf.
-    loadingScreen.classList.remove('is-intro');
-    requestAnimationFrame(() => requestAnimationFrame(remove));
-    setTimeout(resolveDone, holdMs);
   }
-  const onResize = () => finish(true);
 
-  function tick(now) {
-    if (finished) return;
-    if (start === null) {
-      start = now;
-      last = now;
+  /**
+   * Aus dem Tell-Bild wird wie aus einem Blatt Papier eine Kugel, `s` 0…1: Es
+   * hebt ab, wellt sich, die Ecken klappen nach hinten, es knittert, zieht sich
+   * glatt und schnappt zur Kugel zusammen. Es dreht sich dabei nicht (Vorgabe von
+   * Lukas); erst die fertige Kugel kommt in Drehung.
+   */
+  function drawMorph(s, seconds) {
+    if (s > 0) grid.fade(0.6);
+    else grid.clear();
+    drawStars(seconds, s);
+    depth.fill(-Infinity);
+    const lens = easeInOutCubic(s / 0.3);
+    const settled = clamp01((s - 0.86) / 0.14);
+    const shape = { width: cols, height: rows, radius: globe };
+    // Das Blatt kommt zuerst näher und nickt nach vorn, die Kugel federt zuletzt.
+    const near = 0.3 * eye * Math.sin(Math.PI * clamp01(s / 0.7)) ** 2;
+    const nod = 0.5 * Math.sin(2 * Math.PI * clamp01(s / 0.85)) * (1 - s);
+    const [cn, sn] = [Math.cos(nod), Math.sin(nod)];
+    // Kurz vor dem Schluss fest zusammengedrückt.
+    const squeeze = 1 - 0.14 * Math.sin(Math.PI * clamp01((s - 0.62) / 0.38)) ** 2;
+    const relief = clamp01(s / 0.15) * (1 - settled);
+    // Von der Mitte des Rasters zur Mitte des Bildschirms.
+    const ox = (cols - 1) / 2 - cx;
+    const oy = (rows - 1) / 2 - cy;
+    const centred = 1 - easeInOutCubic(s / 0.8);
+    for (const index of artCells) {
+      const r = Math.floor(index / cols);
+      const c = index - r * cols;
+      const u = (c + 0.5) / cols - 0.5;
+      const v = 0.5 - (r + 0.5) / rows;
+      const bend = sheetBend(u, v, s);
+      const lift = sheetLift(u, v, s);
+      // Es wird gleich das Geoid daraus, keine runde Kugel.
+      const swelling = bend * geoidShape(v * 180, u * 360);
+      const point = curlPoint(u, v, bend, shape, (lift + swelling) * globe);
+      const y = (point.y * cn - point.z * sn) * squeeze;
+      const z = (point.y * sn + point.z * cn) * squeeze + near;
+      if (z > 0.8 * eye) continue;
+      const scale = 1 + (focal / (eye - z) - 1) * lens;
+      const to = cellAt(point.x * squeeze * scale + ox * centred, y * scale - oy * centred);
+      if (to < 0 || z <= depth[to]) continue;
+      depth[to] = z;
+      artColor(index, a);
+      let code = lines[r].charCodeAt(c);
+      if (s > 0) {
+        const [latitude, longitude] = [v * 180, u * 360];
+        const kind = surfaceKind(latitude, longitude);
+        const level = 0.35 + 0.65 * clamp01(point.z / globe);
+        globeColor(a, kind, level, b);
+        const earth = clamp01((bend - 0.35) / 0.65);
+        for (let k = 0; k < 3; k += 1) a[k] += (b[k] - a[k]) * earth;
+        // Licht von links oben: Jede Falte hat eine helle und eine dunkle Seite.
+        const slope = (sheetLift(u - 0.012, v + 0.012, s) - lift) * 7;
+        const light = 1 - relief * Math.max(-0.75, Math.min(0.6, slope));
+        for (let k = 0; k < 3; k += 1) a[k] = Math.min(255, a[k] * light + Math.max(0, light - 1) * 45);
+        if (hash01(index) < earth) code = shadeChar(ramp, kind, clamp01(level * light), grain[index]).charCodeAt(0);
+      }
+      put(to, code, a);
     }
-    const elapsed = now - start;
-    const seconds = elapsed / 1000;
-    const dt = Math.min(0.1, (now - last) / 1000);
-    last = now;
-    bg = currentBackground(now);
-    ctx.clearRect(0, 0, width, height);
-    if (elapsed < orbitMs) {
-      spin += SPIN_SPEED * dt;
-      // Auftakt: der Globus wächst aus der Mitte, die Zeichen "entschlüsseln" sich.
-      const intro = clamp01(elapsed / 900);
-      drawStars(seconds, clamp01(elapsed / 1000));
-      drawOrbits(false, clamp01((elapsed - 200) / 800));
-      drawSatellites(seconds, elapsed, false);
-      batch.flush(ctx);
-      drawGlobe(spin, easeOutBack(intro), 1 - intro);
-      // Den Globus zuerst, damit die vorderen Satelliten darüber liegen.
-      batch.flush(ctx);
-      drawOrbits(true, clamp01((elapsed - 200) / 800));
-      drawSatellites(seconds, elapsed, true);
-      batch.flush(ctx);
-    } else {
-      morphClock += dt * 1000;
-      const u = clamp01(morphClock / morphMs);
-      spin += SPIN_SPEED * (1 + 2.5 * u) * dt;
-      if (!morph) startMorph();
-      drawMorph(u, seconds, elapsed, spin);
-      batch.flush(ctx);
-      if (u >= 1 && !morph.active.length) {
-        finish(false);
+    if (settled > 0) drawGlobe(space, 0, settled);
+    return 0;
+  }
+
+  let stopped = false;
+  let frame = 0;
+  let overlay = null;
+  let phase = 'art';
+  let phaseSeconds = 0;
+  let clock = 0;
+  let longitude = 0;
+  let speed = 0;
+  let flight = null;
+  let detail = null;
+  let sampled = null;
+  let reveal = null;
+  let picture = null;
+  /** Ausdehnung der Karte im Bild (Zellen) und wie weit sie schon eingeblendet ist. */
+  let pictureBox = null;
+  let pictureShown = 0;
+  let landing = null;
+  let resolveLanding = null;
+  let resolveReveal = null;
+  let blended = 0;
+  let shimmer = 0;
+  let landed = false;
+  const enter = (next) => {
+    phase = next;
+    phaseSeconds = 0;
+  };
+
+  function finish() {
+    if (stopped) return;
+    stopped = true;
+    cancelAnimationFrame(frame);
+    imagery.stop();
+    landing?.pace?.(null);
+    globalThis.removeEventListener('resize', finish);
+    grid.canvas.remove();
+    overlay?.canvas.remove();
+    loadingScreen.classList.remove('is-intro', 'is-zoom', 'is-landed');
+    resolveLanding?.(landed);
+    resolveReveal?.();
+  }
+
+  /** Die Startansicht lesen: ein Pixel je Zelle für den Flug, fein für `reveal`. */
+  function readStartView() {
+    const read = (factor) => Promise.resolve(landing.sample?.(cols * factor, rows * factor, { ...layout, cell: cell / factor })).catch(() => null);
+    return Promise.all([read(1), read(SUB)]).then((images) => {
+      pictureBox = images[0] ? filledBox(images[0], cols, rows) : null;
+      picture = pictureBox ? stretchTones(images[0]) : null;
+      // Gelesen: Bis zur Ankunft braucht es den verdeckten Globus kaum mehr.
+      if (picture && !landed) landing.pace?.(4);
+      detail = images[1] ?? null;
+    });
+  }
+
+  const steps = {
+    art() {
+      // Ab dem ersten Bild gezählt, nicht erst ab dem Start dieses Skripts.
+      const shown = performance.getEntriesByName?.('first-contentful-paint')[0]?.startTime ?? 0;
+      if (performance.now() - shown < artMs) return;
+      loadingScreen.append(grid.canvas);
+      drawMorph(0, 0);
+      grid.draw();
+      loadingScreen.classList.add('is-intro');
+      enter('morph');
+    },
+    morph() {
+      const s = clamp01((phaseSeconds * 1000) / morphMs);
+      longitude = drawMorph(s, clock);
+      grid.draw();
+      if (s >= 1) enter('orbit');
+    },
+    orbit() {
+      const begin = easeInOutCubic(phaseSeconds / 0.7);
+      // Grad, bis die Schweiz am Rand erscheint (die Länge der Bildmitte nimmt ab).
+      const ahead = (((longitude - target.lon - RISE) % 360) + 360) % 360;
+      const ready = landing && phaseSeconds * 1000 >= orbitMs;
+      // Ist alles geladen, dreht sie bis dahin schneller.
+      const wanted = ready ? -Math.min(130, SPIN_SPEED + 0.9 * ahead) : -SPIN_SPEED;
+      speed += (wanted - speed) * Math.min(1, step * 4);
+      const next = longitude + speed * step;
+      // Die eben geformte Kugel federt nach, die Satelliten schiessen heraus.
+      const bounce = 1 + 0.16 * Math.exp(-4.5 * phaseSeconds) * Math.sin(10 * phaseSeconds);
+      grid.clear();
+      drawStars(clock, 1);
+      drawOrbits(clock, false, begin, 0.4 + 0.6 * begin);
+      drawGlobe({ ...space, longitude: next, distance: space.distance / bounce });
+      drawOrbits(clock, true, begin, 0.4 + 0.6 * begin);
+      grid.draw();
+      if (ready && ahead <= -speed * step) {
+        sampled = Promise.resolve(landing.loaded).then(() => (stopped ? null : readStartView()));
+        flight = flightPath({ ...space, longitude: next }, startView(), speed, flightMs / 1000);
+        loadingScreen.classList.add('is-zoom');
+        enter('flight');
+      }
+      longitude = next;
+    },
+    flight() {
+      const t = clamp01(phaseSeconds / flight.seconds);
+      const view = flight.at(phaseSeconds);
+      const away = 1 - clamp01(t / 0.3);
+      const scale = space.distance / view.distance;
+      grid.clear();
+      drawStars(clock, away);
+      drawOrbits(clock, false, away, scale);
+      drawGlobe(view, smooth((t - 0.1) / 0.32));
+      drawOrbits(clock, true, away, scale);
+      if (picture) pictureShown = Math.min(1, pictureShown + step / 0.8);
+      const zoom = view.distance / flight.at(flight.seconds).distance;
+      drawMap(view, zoom, smooth(2 - zoom) * pictureShown, true);
+      grid.draw();
+      if (t < 1) return;
+      enter('arrive');
+    },
+    arrive() {
+      const view = flight.at(flight.seconds);
+      // Ist die Karte noch nicht geladen, vorerst das Luftbild.
+      blended = picture ? pictureShown : 0;
+      drawMap(view, 1, blended);
+      grid.draw();
+      // Dasselbe Bild in die Karte legen: Die Ladeanzeige kann verschwinden.
+      const host = landing.host;
+      overlay = host ? createIntroGrid({ ...layout, className: 'ascii-view', opaque: true }) : null;
+      if (overlay) {
+        overlay.codes.set(grid.codes);
+        overlay.colors.set(grid.colors);
+        // Auch leere Zellen decken die Karte noch zu.
+        for (let i = 3; i < overlay.colors.length; i += 4) overlay.colors[i] = 255;
+        overlay.draw();
+        host.append(overlay.canvas);
+      }
+      loadingScreen.classList.add('is-landed');
+      landed = Boolean(overlay);
+      landing.pace?.(null);
+      enter('waiting');
+      resolveLanding?.(landed);
+      resolveLanding = null;
+    },
+    waiting() {
+      if (!overlay) return;
+      if (picture && blended < 1) {
+        blended = Math.min(1, blended + step / 0.6);
+        const view = flight.at(flight.seconds);
+        grid.clear();
+        drawGlobe(view, 1);
+        drawMap(view, 1, blended);
+        overlay.codes.set(grid.codes);
+        overlay.colors.set(grid.colors);
+        for (let i = 3; i < overlay.colors.length; i += 4) overlay.colors[i] = 255;
+        overlay.draw();
         return;
       }
+      // Leichtes Flimmern: einige Zeichen wechseln, die Farben bleiben.
+      if (picture || (shimmer += step) < 0.12) return;
+      shimmer = 0;
+      for (let i = 0; i < (cols * rows) / 60; i += 1) {
+        const index = Math.floor(Math.random() * cols * rows);
+        const level = rampCodes.indexOf(grid.codes[index]);
+        if (level >= 0) overlay.codes[index] = rampCodes[Math.min(rampCodes.length - 1, Math.max(0, level + Math.round(Math.random() * 12 - 6)))];
+      }
+      overlay.draw();
+    },
+    reveal() {
+      const t = clamp01((phaseSeconds * 1000) / revealMs);
+      reveal.draw(t);
+      if (t >= 1) finish();
+    },
+  };
+
+  let last = performance.now();
+  let step = 0;
+  function tick(now) {
+    if (stopped) return;
+    // Während die Karte lädt, stockt der Browser: höchstens 0.1 s je Bild weiter.
+    step = Math.min(0.1, Math.max(0, (now - last) / 1000));
+    last = now;
+    clock += step;
+    phaseSeconds += step;
+    try {
+      imagery.frame(now);
+      steps[phase]();
+    } catch (error) {
+      console.warn('[Intro] stopped:', error);
+      finish();
+      return;
     }
-    frame = requestAnimationFrame(tick);
+    if (!stopped) frame = requestAnimationFrame(tick);
   }
   frame = requestAnimationFrame(tick);
-  // Neues Fenstermass: das Raster stimmt nicht mehr, ans Ende springen.
-  addEventListener('resize', onResize);
+  globalThis.addEventListener('resize', finish);
 
-  const intro = { done, stop: () => finish(true) };
-  current = intro;
-  return intro;
+  current = {
+    enabled: true,
+    land(options = {}) {
+      if (stopped) return Promise.resolve(false);
+      landing = options;
+      // Der Globus lädt verdeckt: seltener zeichnen, damit der Flug flüssig bleibt.
+      landing.pace?.(20);
+      return new Promise((resolve) => {
+        resolveLanding = resolve;
+      });
+    },
+    async reveal() {
+      // Die Karte lesen, dann die Zeichen in ihre Farben überblenden.
+      await sampled;
+      while (!stopped && overlay && picture && blended < 1) await new Promise((resolve) => setTimeout(resolve, 30));
+      if (stopped) return undefined;
+      const { x, y } = startView();
+      const map = landing?.host?.getBoundingClientRect?.();
+      const centre = { x, y, halfWidth: (map?.width || width) / 2 / cell + 1, halfHeight: (map?.height || height) / 2 / cell + 1 };
+      reveal = overlay ? createIntroReveal({ grid: overlay, detail, random: (index) => hash01(index + 29), centre }) : null;
+      if (!reveal) {
+        finish();
+        return undefined;
+      }
+      // Die Ladeanzeige ist weg: Ihr Canvas wird nicht mehr gebraucht.
+      grid.canvas.remove();
+      return new Promise((resolve) => {
+        resolveReveal = resolve;
+        enter('reveal');
+      });
+    },
+    stop: finish,
+  };
+  return current;
 }

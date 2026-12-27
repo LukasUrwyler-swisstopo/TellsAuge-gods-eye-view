@@ -381,6 +381,8 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       kind: next.kind === 'lines' ? 'lines' : next.kind === 'function' ? 'function' : 'grid',
       // Dynamische Raster-Funktion (gisTools/rasterFunction.js): je Kachel gerechnet.
       fn: next.fn || null,
+      // Rechenrezept der Funktion (Projektdatei): Eingang, Angaben, Ausdehnung.
+      recipe: next.recipe || null,
       name: String(next.name || `${t('Result')} ${counter}`).slice(0, 120),
       info: next.info || '',
       source: next.source || '',
@@ -431,6 +433,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     if (typeof patch.visible === 'boolean') entry.visible = patch.visible;
     if (Number.isFinite(Number(patch.opacity)) && patch.opacity !== undefined)
       entry.opacity = Math.min(1, Math.max(0.05, Number(patch.opacity)));
+    if (typeof patch.name === 'string' && patch.name.trim()) entry.name = patch.name.trim().slice(0, 120);
     // Symbolisierung (Raster-Darstellung ▸ Symbolisierung): Verlauf, Bereich, umkehren.
     let restyle = false;
     if (typeof patch.ramp === 'string' && (COLOR_RAMPS[patch.ramp] || RAMPS[patch.ramp])) {
@@ -532,9 +535,12 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       bbox,
       sourceEpsg: entry.epsg || 2056,
       vector: {
+        layerId: entry.id,
         // Höhenlinien in WGS 84 mit der Höhe als Z (DXF/Shapefile/GeoJSON).
         features: () =>
-          entry.lines.map((line) => ({
+          // Dieselben Kennungen wie `lineResults` (Selektion).
+          entry.lines.filter((line) => line.coords.length > 1).map((line, i) => ({
+            id: `l${i + 1}`,
             name: `${formatNumber(line.level)} m`,
             kind: 'line',
             color: 'primary',
@@ -658,6 +664,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     addResult,
     removeResult,
     updateResult,
+    getResultById: (id) => byId(id),
     /** Für die Werkzeuge: Ergebnisse mit Raster (Zonenstatistik), ohne Rohdaten zu kopieren. */
     getResults: () =>
       results.map((entry) => ({ id: entry.id, name: entry.name, kind: entry.kind, grid: entry.grid, ramp: entry.ramp, dataDate: entry.dataDate, origin: entry.origin, visible: entry.visible, unit: entry.unit, info: entry.info })),
@@ -718,6 +725,27 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     setRowControlsListener(listener) {
       rowListener = typeof listener === 'function' ? listener : null;
     },
+    /** Alles für das Pop-up "Layer-Eigenschaften" (features/layerDetails.js). */
+    factsOf(id) {
+      const entry = results.find((result) => result.id === id);
+      if (!entry) return null;
+      const { grid, fn } = entry;
+      return {
+        source: [
+          { label: t('Data type'), value: entry.kind === 'lines' ? t('Calculated lines of this session') : t('Calculated raster of this session') },
+          { label: t('Input'), value: entry.source },
+          { label: t('Information'), value: entry.info },
+          { label: t('Method'), value: entry.method },
+        ].filter(({ value }) => value),
+        bbox: bboxOf(entry),
+        box: grid ? [grid.originX, grid.originY - grid.height * grid.res, grid.originX + grid.width * grid.res, grid.originY] : (fn?.box ?? null),
+        epsg: fn?.crs.epsg ?? grid?.epsg ?? entry.epsg,
+        grid: entry.kind === 'grid' ? grid : null,
+        res: fn?.nativeRes ?? null,
+        unit: entry.unit,
+        about: () => aboutOf(entry),
+      };
+    },
     getRowControls() {
       if (!results.length) return null;
       const sublayers = [...results].reverse().map((entry) => {
@@ -742,6 +770,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           info: entry.info,
           onToggle: () => updateResult(entry.id, { visible: !entry.visible }),
           onTransparency: (value) => updateResult(entry.id, { opacity: 1 - Number(value) / 100 }),
+          onRename: (name) => updateResult(entry.id, { name }),
           onRemove: () => removeResult(entry.id),
           exportLabel: t('Export {name}', { name: entry.name }),
           onExport: () => requestExport(exportDescriptor(entry)),

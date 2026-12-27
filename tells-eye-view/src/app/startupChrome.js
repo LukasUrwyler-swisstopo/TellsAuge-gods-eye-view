@@ -3,12 +3,14 @@ import { initFirstRunExperience } from '../firstRunExperience.js';
 /**
  * Die Startansicht (Tell’s Auge, firstRunExperience.js) hinter der
  * Ladeanzeige herstellen – swisstopo 3D am Aletschgletscher – und die
- * Ladeanzeige erst ausblenden, wenn das Intro (app/loaderIntro.js) durch ist
- * und die Ansicht geladen ist (`waitForView`, app/startViewReady.js). So sieht
- * man nie das grobe, bläuliche Modell während des Ladens. Spätestens nach
- * `maxWaitMs` geht die Anzeige trotzdem weg (z.B. ohne Netz). `onHidden`
- * folgt, wenn sie ganz ausgeblendet ist (`fadeMs`, die Überblendung in
- * controls.css dauert 0.8 s).
+ * Ladeanzeige erst ausblenden, wenn die Ansicht geladen ist (`waitForView`,
+ * app/startViewReady.js) oder das Intro sie mit seinen Zeichen zudeckt: `land`
+ * (app/loaderIntro.js) bekommt das Versprechen "geladen" und meldet true, wenn
+ * es gelandet ist. So sieht man nie das grobe, bläuliche Modell während des
+ * Ladens, wartet aber nicht vor der Weltkugel. Spätestens nach `maxWaitMs` geht es trotzdem weiter (z.B. ohne Netz).
+ * `onHidden(loaded)` folgt, wenn sie ganz ausgeblendet ist (`fadeMs`, die Überblendung
+ * in controls.css dauert 0.8 s). Nach dem Intro verschwindet sie sofort (Klasse
+ * `is-landed`); `onHidden` folgt dann nach `landedMs`.
  */
 export function startApplicationChrome({
   loadingScreen,
@@ -17,11 +19,12 @@ export function startApplicationChrome({
   signal,
   initializeWelcome = initFirstRunExperience,
   initializeSettings,
-  intro = null,
+  land = null,
   waitForView = null,
   onHidden = null,
   maxWaitMs = 60000,
   fadeMs = 1000,
+  landedMs = 600,
 }) {
   let disposed = false;
   let fadeTimer = null;
@@ -41,28 +44,32 @@ export function startApplicationChrome({
       if (disposed || signal.aborted) return;
       // Startansicht hinter der Ladeanzeige herstellen.
       firstRun = initializeWelcome?.({ styleManager, dataManager });
-      const ready = Promise.all([
-        Promise.resolve(intro).catch(() => null),
-        Promise.resolve(firstRun?.ready)
-          .catch(() => null)
-          .then(() => (disposed || signal.aborted ? null : waitForView?.())),
-      ]).catch(() => null);
+      const ready = Promise.resolve(firstRun?.ready)
+        .catch(() => null)
+        .then(() => (disposed || signal.aborted ? null : waitForView?.()))
+        .catch(() => null);
       const limit = new Promise((resolve) => {
         resolveMax = resolve;
         maxTimer = setTimeout(resolve, maxWaitMs);
       });
-      await Promise.race([ready, limit]);
-      clearTimeout(maxTimer);
+      const loaded = Promise.race([ready, limit]).then(() => clearTimeout(maxTimer));
+      try {
+        // Das Intro landet schon während des Ladens; ohne Intro warten.
+        if (!(await land?.(loaded))) await loaded;
+      } catch (error) {
+        console.warn('[Start] intro:', error);
+        await loaded;
+      }
       if (disposed || signal.aborted) return;
       loadingScreen.classList.add('hidden');
       fadeTimer = setTimeout(() => {
         if (disposed || signal.aborted) return;
         try {
-          onHidden?.();
+          onHidden?.(loaded);
         } catch (error) {
           console.warn('[Start] after hiding the loading screen:', error);
         }
-      }, fadeMs);
+      }, loadingScreen.classList.contains?.('is-landed') ? landedMs : fadeMs);
     });
   const keySetup = Promise.resolve(
     signal.aborted ? null : initializeSettings?.({ signal }),

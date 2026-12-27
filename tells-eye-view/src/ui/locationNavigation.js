@@ -3,6 +3,7 @@ import { t } from '../i18n/index.js';
 import { createStateChannel } from '../app/stateChannel.js';
 import { LocationControls } from './location.js';
 import { presetCityIds } from '../data/swissRegions.js';
+import { announceMapZoom, zoomFlatMapTo, zoomFlatMapToBox } from './zoomToLayer.js';
 
 /** Own destination selection, lookup, orbit and world-jump lifetime. */
 export class LocationNavigation {
@@ -84,6 +85,7 @@ export class LocationNavigation {
       this._activeLocationSearchGeneration = change.generation;
       this._setLocationSearchError(null);
     } else if (change.type === 'found') {
+      announceMapZoom();
       this._searchedLocationLabel = state.destination.label || state.query;
       this._setActiveLocation(null);
       this._currentPoi = null;
@@ -132,6 +134,8 @@ export class LocationNavigation {
         searchAndFlyTo(this.viewer, query, {
           placeSearch: this.placeSearch,
           ...options,
+          fitFlatMap: ({ lat, lon, box, radiusM }) =>
+            (box && zoomFlatMapToBox([box.southwest.lng, box.southwest.lat, box.northeast.lng, box.northeast.lat])) || zoomFlatMapTo(lat, lon, radiusM),
         }),
       onResult: (destination) => {
         if (destination.outlineUnavailable)
@@ -214,6 +218,7 @@ export class LocationNavigation {
     const isCityChanged =
       this._activeLocationId && this._activeLocationId !== cityId;
     const result = this._flyWithTransition(!!isCityChanged, (hooks) =>
+      zoomFlatMapTo(CITY_POIS[cityId].pois[0].lat, CITY_POIS[cityId].pois[0].lon, CITY_POIS[cityId].pois[0].alt) ? null :
       flyToPresetLocation(this.viewer, cityId, hooks),
     );
     if (result === false) return;
@@ -235,6 +240,7 @@ export class LocationNavigation {
     const isCityChanged =
       this._activeLocationId && this._activeLocationId !== cityId;
     const result = this._flyWithTransition(!!isCityChanged, (hooks) =>
+      zoomFlatMapTo(CITY_POIS[cityId].pois[poiIndex].lat, CITY_POIS[cityId].pois[poiIndex].lon, CITY_POIS[cityId].pois[poiIndex].alt) ? null :
       flyToPOI(this.viewer, cityId, poiIndex, hooks),
     );
     if (result === false) return;

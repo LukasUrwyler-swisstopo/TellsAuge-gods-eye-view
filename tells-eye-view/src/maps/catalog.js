@@ -25,8 +25,8 @@ export const XYZ_BASEMAPS = Object.freeze([
   { id: 'osm-ch', label: 'OSM Schweiz', url: 'https://tile.osm.ch/switzerland/{z}/{x}/{y}.png', credit: '© OpenStreetMap contributors · osm.ch', maxZoom: 18 }, // i18n-ignore: product name
   { id: 'osm-hot', label: 'OSM Humanitarian', url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', subdomains: 'abc', credit: '© OpenStreetMap contributors · HOT · OSM France', maxZoom: 19 }, // i18n-ignore: product name
   { id: 'opentopomap', label: 'OpenTopoMap', url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', subdomains: 'abc', credit: '© OpenStreetMap contributors, SRTM · © OpenTopoMap (CC-BY-SA)', maxZoom: 17 }, // i18n-ignore: product name
-  { id: 'swisstopo-lk-color', label: 'swisstopo Landeskarte', url: 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg', credit: '© swisstopo', maxZoom: 18 }, // i18n-ignore: product name
-  { id: 'swisstopo-lk-gray', label: 'swisstopo Landeskarte grau', url: 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-grau/default/current/3857/{z}/{x}/{y}.jpeg', credit: '© swisstopo', maxZoom: 18 }, // i18n-ignore: product name
+  { id: 'swisstopo-lk-color', label: 'swisstopo Landeskarte', url: 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg', credit: '© swisstopo', maxZoom: 18, globeTile: 128 }, // i18n-ignore: product name
+  { id: 'swisstopo-lk-gray', label: 'swisstopo Landeskarte grau', url: 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-grau/default/current/3857/{z}/{x}/{y}.jpeg', credit: '© swisstopo', maxZoom: 18, globeTile: 128 }, // i18n-ignore: product name
   { id: 'swissimage-2d', label: 'SWISSIMAGE', url: 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg', credit: '© swisstopo', maxZoom: 20 }, // i18n-ignore: product name
 ]);
 export const XYZ_BASEMAP_BY_ID = Object.freeze(Object.fromEntries(XYZ_BASEMAPS.map((entry) => [entry.id, entry])));

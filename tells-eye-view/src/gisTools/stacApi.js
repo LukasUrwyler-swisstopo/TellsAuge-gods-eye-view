@@ -1,3 +1,4 @@
+import { withPublicCopies } from './publicCopies.js';
 import { msg, t } from '../i18n/index.js';
 import { rasterMeasure } from '../import/heightRaster.js';
 import { boxesOverlap } from './stacKeywords.js';
@@ -22,6 +23,9 @@ const MAX_TEXT = 200;
 const MAX_STATIC_FETCHES = 400;
 const STATIC_PARALLEL = 8;
 const clip = (text) => String(text ?? '').slice(0, MAX_TEXT);
+/** Text für die Stichwortsuche: ganze Beschreibungen, sonst fände sie Wörter weiter hinten nicht. */
+const MAX_SEARCH_TEXT = 4000;
+export const searchText = (doc) => `${(Array.isArray(doc?.keywords) ? doc.keywords : []).join(' ')} ${String(doc?.description || '')}`.slice(0, MAX_SEARCH_TEXT);
 
 /** Gruppen der Anbieterliste (Dropdown), in dieser Reihenfolge. */
 export const PROVIDER_GROUPS = Object.freeze({
@@ -84,21 +88,55 @@ export const urlKey = (url) => String(url || '').trim().replace(/\/+$/, '').toLo
 
 export const THEMES = Object.freeze({
   all: msg('All'),
-  heights: msg('Heights (DSM/DTM)'),
-  ortho: msg('Orthophotos'),
-  eo: msg('Satellite / EO'),
-  pointcloud: msg('Point clouds'),
+  heights: msg('Height rasters (DSM/DTM)'),
+  pointcloud: msg('Height point clouds (DSM/DTM)'),
+  ortho: msg('Orthophoto (DOP)'),
+  eo: msg('Satellite (EO)'),
 });
+
+/**
+ * Datenformate je Thema (Vorgabe von Lukas, 2026-12-27): Raster nur als COG,
+ * Punktwolken nur als COPC. Zu Satellitendaten gibt es neben Bildern auch
+ * abgeleitete Vektordaten (z.B. Überflutungsflächen), aber keine Punktwolken.
+ */
+const THEME_FORMATS = Object.freeze({ heights: ['cog'], ortho: ['cog'], eo: ['all', 'cog', 'shapefile', 'geojson', 'kml'], pointcloud: ['copc'] });
+export const formatsOf = (theme) => THEME_FORMATS[theme] ?? Object.keys(FORMATS);
 
 /** Themen einer Collection aus Id, Titel, Stichworten und Beschreibung. */
 export function collectionThemes(entry) {
-  const text = `${entry?.id || ''} ${entry?.title || ''} ${(entry?.keywords || []).join(' ')} ${String(entry?.description || '').slice(0, 400)}`.toLowerCase();
+  const name = `${entry?.id || ''} ${entry?.title || ''} ${(entry?.keywords || []).join(' ')}`;
+  const about = String(entry?.description || '').slice(0, 400);
+  const text = `${name} ${about}`.toLowerCase();
   const themes = [];
-  if (/(dem\b|dsm|dtm|elevation|height|höhe|hoehe|alti3d|surface3d|terrain|relief|arcticdem|rema\b|nasadem|cop-dem|geländemodell|gelaendemodell)/.test(text)) themes.push('heights');
-  if (/(ortho|aerial|swissimage|\bdop\b|naip|luftbild|drone|uav|imagery)/.test(text)) themes.push('ortho');
-  if (/(sentinel|landsat|modis|satellite|\bhls\b|spot|cbers|planet|swisseo|aster|viirs|\bsar\b|radar)/.test(text)) themes.push('eo');
+  // "DEM" gross oder in der Id: klein ist es im Deutschen der Artikel "dem". In der
+  // Beschreibung zählen nur eindeutige Wörter ("in der Höhe von …" ist kein Höhenmodell).
+  if (
+    /(dsm|dtm|elevation|height|höhe|hoehe|alti3d|surface3d|terrain|relief|arcticdem|rema\b|nasadem|cop-dem|geländemodell|gelaendemodell)/i.test(name) ||
+    /dem\b/i.test(entry?.id || '') ||
+    /DEM\b/.test(`${name} ${about}`) ||
+    /(\bdsm\b|\bdtm\b|elevation|height (model|raster)|höhenmodell|höhenraster|terrainmodell|oberflächenmodell|geländemodell|alti3d|surface3d)/i.test(about)
+  )
+    themes.push('heights');
+  if (/(ortho|aerial|swissimage|\bq?dop\b|naip|luftbild|drone|uav|imagery)/.test(text)) themes.push('ortho');
+  if (/(sentinel|landsat|modis|satellite|\bhls\b|\bspot\b|cbers|planet|swisseo|\baster|viirs|\bsar\b|radar)/.test(text)) themes.push('eo');
   if (/(point ?cloud|punktwolke|lidar|\blaz\b|copc)/.test(text)) themes.push('pointcloud');
+  // Heisst die Collection selbst Punktwolke, ist sie kein Höhen-Raster, auch
+  // wenn "Höhenmodell" im Namen steht (Rohdaten LIDAR des Kantons Bern).
+  if (entry?.id && /(point ?cloud|punktwolke|\blaz\b|copc)/i.test(`${entry.id} ${entry.title || ''}`)) return themes.filter((theme) => theme !== 'heights');
   return themes;
+}
+
+/**
+ * Themen und Suchtext aus gelesenen Items: viele Collections beschreiben sich
+ * nur knapp ("Special flights"), ihre Dateien heissen aber "DOP-RGB-MOSAIC".
+ * Für die Themen zählt nur der Name der Dateien; die Beschreibung nennt auch
+ * Zutaten (Geländemodell eines Orthofotos).
+ */
+export function learnFromItems(items) {
+  const assets = (items || []).flatMap((item) => Object.entries(item?.assets || {})).filter(([key, asset]) => !/thumb|preview|metadata/i.test(`${key} ${asset?.roles || ''}`));
+  const names = [...new Set(assets.map(([key, asset]) => `${key} ${asset?.title || ''}`.replace(/_/g, ' ')))].join(' ');
+  const notes = [...new Set(assets.map(([, asset]) => String(asset?.description || '').slice(0, 300)).filter(Boolean))].slice(0, 20).join(' ');
+  return { themes: collectionThemes({ title: names }), text: `${names} ${notes}`.slice(0, MAX_SEARCH_TEXT) };
 }
 
 /** `s3://bucket/key` → HTTPS-Adresse (öffentliche AWS-Buckets). */
@@ -126,6 +164,41 @@ export function assetKind(asset) {
 const VECTOR_KINDS = ['shapefile', 'geojson', 'kml', 'kmz'];
 export const isVectorKind = (kind) => VECTOR_KINDS.includes(kind);
 
+/** Datenformate zur Auswahl in der Suche: alles, was Tell’s Auge als Layer zeigen kann. */
+export const FORMATS = Object.freeze({
+  all: { label: msg('All'), kinds: null },
+  cog: { label: msg('COG (GeoTIFF)'), kinds: ['cog'] },
+  copc: { label: msg('COPC (point cloud)'), kinds: ['copc'] },
+  shapefile: { label: 'Shapefile', kinds: ['shapefile'] },
+  geojson: { label: 'GeoJSON', kinds: ['geojson'] },
+  kml: { label: 'KML / KMZ', kinds: ['kml', 'kmz'] },
+});
+const fits = (kind, format) => FORMATS[format]?.kinds?.includes(kind) ?? true;
+/** Ob ein Item ein Asset im gewählten Format hat. */
+export const hasFormat = (item, format) => !FORMATS[format]?.kinds || layerAssets(item).some((asset) => fits(asset.kind, format));
+
+/** Formate einer Collection aus `item_assets`, oder null, wenn sie keine nennt. */
+export function collectionKinds(doc) {
+  const kinds = Object.values(doc?.item_assets ?? {})
+    .map((asset) => assetKind(asset) ?? (/geotiff|image\/tiff/i.test(asset?.type || '') ? 'cog' : null))
+    .filter(Boolean);
+  return kinds.length ? [...new Set(kinds)] : null;
+}
+
+/**
+ * Ob eine Collection das Format haben kann. Nennt der Katalog keine Formate,
+ * entscheidet das Thema: COPC bei Punktwolken, COG nicht bei reinen Punktwolken.
+ */
+export function collectionFits({ kinds = null, themes = [], partial = false }, format) {
+  if (!FORMATS[format]?.kinds) return true;
+  if (kinds?.some((kind) => fits(kind, format))) return true;
+  // Nur ein Teil der Items gelesen: das Thema lässt das Format noch zu.
+  if (kinds) return partial && ((format === 'copc' && themes.includes('pointcloud')) || (format === 'cog' && themes.some((theme) => theme !== 'pointcloud')));
+  if (format === 'copc') return themes.includes('pointcloud');
+  if (format === 'cog') return !(themes.length === 1 && themes[0] === 'pointcloud');
+  return true;
+}
+
 /**
  * Was ein Item ohne zeigbares Asset anbietet: die Datei bzw. Seite mit den
  * Daten (ohne Vorschau und Metadaten), `page` für eine Webseite; null ohne.
@@ -142,7 +215,7 @@ const PREFERRED = ['visual', 'data', 'dsm', 'dtm', 'image', 'cog', 'rgb'];
 
 /** Alle zeigbaren Assets eines Items (COG, COPC, Vektor; http(s) bzw. öffentliches S3). */
 export function layerAssets(item) {
-  return Object.entries(item?.assets || {})
+  return Object.entries(withPublicCopies(item)?.assets || {})
     .map(([key, asset]) => ({ key, ...asset, href: s3ToHttps(asset?.href), kind: assetKind(asset) }))
     .filter((asset) => asset.kind && typeof asset.href === 'string' && /^https?:\/\//.test(asset.href));
 }
@@ -151,8 +224,8 @@ export function layerAssets(item) {
  * Das Asset eines Items für "Als Layer": mit `key` dieses, sonst bevorzugt
  * visual/data/dsm …, dann die feinste Auflösung (`eo:gsd`); null, wenn keines taugt.
  */
-export function layerAsset(item, key = null) {
-  const assets = layerAssets(item);
+export function layerAsset(item, key = null, format = 'all') {
+  const assets = layerAssets(item).filter((asset) => fits(asset.kind, format));
   if (!assets.length) return null;
   const derived = (asset) => Boolean(rasterMeasure(`${asset.key} ${asset.title ?? ''}`));
   if (key) return assets.find((asset) => asset.key === key) ?? null;
@@ -208,8 +281,9 @@ export async function fetchCollections({ api = STAC_API, fetchImpl, signal } = {
           themes: collectionThemes(entry),
           cloud: Boolean(entry?.summaries?.['eo:cloud_cover'] || /sentinel-2|landsat|s2/i.test(entry.id)),
           ...extentOf(entry),
+          kinds: collectionKinds(entry),
           // Für die Stichwortsuche: Stichworte und Anfang der Beschreibung.
-          text: clip(`${(Array.isArray(entry.keywords) ? entry.keywords : []).join(' ')} ${String(entry.description || '')}`),
+          text: searchText(entry),
         });
     url = (page.links || []).find((link) => link.rel === 'next')?.href || null;
   }
@@ -337,7 +411,7 @@ export async function searchStaticItems({ href, bbox, from = '', to = '', maxClo
       }
     }
   }
-  return { items, more: items.length >= maxItems, partial: queue.length > 0 };
+  return { items, more: items.length >= maxItems, partial: queue.length > 0, fetched };
 }
 
 /** Ein Datum als 2023-03-13; liest 13.03.2023, 13.3.23, 13032023 und ISO, sonst ''. */
@@ -411,7 +485,8 @@ export async function fetchIndexProviders({ fetchImpl, signal } = {}) {
     .sort((a, b) => a.title.localeCompare(b.title));
 }
 
-const ACCESS_KEY = 'gev-stac-access';
+// v2: Server ohne CORS liest jetzt der lokale Server (publicCopies.js), alte Absagen gelten nicht mehr.
+const ACCESS_KEY = 'gev-stac-access-2';
 const ACCESS_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const ACCESS_PARALLEL = 6;
 const ACCESS_MAX_PROBES = 400;

@@ -3,8 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Cesium from 'cesium';
 import { createDsmDiffLayer } from './dsmDiffLayer.js';
-import { initAssetExport, temporaryExports } from './assetExport.js';
+import { clipCommands, contentsExports, initAssetExport } from './assetExport.js';
 import { lv95ToWgs84 } from '../data/lv95.js';
+import { requestExport } from '../export/exportDialog.js';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -54,59 +55,116 @@ test('Info-XYZ: Δh von DSM-DIFF als Sektion, nur eingeschaltet und im Raster', 
   layer.destroy();
 });
 
-test('Export: temporäre Layer im Ausschnitt zuoberst, auch ausgeschaltet; Datei als COG', async () => {
-  const layer = diffLayer();
-  const dataManager = {
-    layers: new Map([
-      ['ch-dsm-diff', { module: layer }],
-      ['flights', { module: {} }],
-    ]),
-    isEnabled: () => false,
-  };
-  assert.equal(temporaryExports(dataManager, extentAround(2600050, 1200050, 500)).length, 1);
-  assert.equal(temporaryExports(dataManager, extentAround(2650000, 1250000, 500)).length, 0, 'outside the view');
+/** Zwei Zeichnungen; "p2" ist selektiert. */
+const drawings = {
+  getRowControls: () => ({
+    sublayers: ['p1', 'p2'].map((id, i) => ({
+      id,
+      name: `Punkt ${i + 1}`,
+      visible: true,
+      onExport: () => requestExport({ kind: 'vector', title: `Punkt ${i + 1}`, baseName: 'Punkt', bbox: [7.4, 46.9, 7.5, 47], sourceEpsg: 4326, vector: { layerId: 'drawings', only: [id], features: [{ id, name: id, kind: 'point', geometry: { type: 'Point', coordinates: [7.43864, 46.95108] }, properties: {} }] } }),
+    })),
+  }),
+};
 
-  const [west, south] = lv95ToWgs84(2599500, 1199500);
-  const [east, north] = lv95ToWgs84(2600600, 1200600);
+function setup({ layer, enabled = () => false, entries = [], extra = [], half = 500 }) {
+  const dataManager = { layers: new Map([['ch-dsm-diff', { module: layer }], ['drawings', { module: drawings }], ...extra]), isEnabled: enabled };
+  const [west, south] = lv95ToWgs84(2600050 - half, 1200050 - half);
+  const [east, north] = lv95ToWgs84(2600050 + half, 1200050 + half);
   const viewer = { camera: { computeViewRectangle: () => Cesium.Rectangle.fromDegrees(west, south, east, north) }, scene: {} };
   const written = [];
+  const loaded = [];
   const saver = {
     canPickFolder: true,
     ensureFolder: async () => ({ name: 'Export' }),
     existing: async () => [],
     writeFiles: async (files) => (written.push(...files), { status: 'saved', folder: 'Export', names: files.map((f) => f.name) }),
-    saveUrl: async () => assert.fail('no STAC download'),
+    saveUrl: async (_dir, name) => loaded.push(name),
     folderName: () => 'Export',
   };
-  let view = null;
-  let actions = null;
-  const tool = initAssetExport({
+  const out = { written, loaded, view: null, actions: null };
+  out.tool = initAssetExport({
     viewer,
     dataManager,
-    publish: (next) => (view = next),
-    connect: (next) => ((actions = next), () => {}),
-    index: { ensure: async () => {}, entries: () => [] },
+    hub: { selectedIds: (id) => (id === 'drawings' ? ['p2'] : []), isSelected: (id, feature) => id === 'drawings' && feature === 'p2' },
+    publish: (next) => (out.view = next),
+    connect: (next) => ((out.actions = next), () => {}),
+    index: { ensure: async () => {}, entries: () => entries },
+    fetchImpl: async () => { throw new Error('offline'); },
     saver,
   });
-  await tool.open();
-  assert.equal(view.temps.length, 1);
-  assert.equal(view.temps[0].title, 'DSM-DIFF');
-  assert.equal(view.temps[0].file, 'DSM-DIFF_2026-08-13_2025-09-18.tif');
-  assert.ok(!view.message, 'no "no assets" warning when a temporary layer is listed');
-  actions.setAssetExport({ all: true });
-  assert.equal(view.count, 1);
-  // Nur temporäre Layer gewählt: keine GDAL-Befehle, aber ein Hinweis.
-  actions.showClipCommands();
-  assert.equal(view.commands, '');
-  assert.match(view.message, /Temporary layers are not part of the commands/);
-  actions.downloadAssets();
-  await settle();
-  await settle();
-  assert.equal(written.length, 1);
-  assert.equal(written[0].name, 'DSM-DIFF_2026-08-13_2025-09-18.tif');
-  // GeoTIFF (little endian, "II*\0").
-  assert.deepEqual([...written[0].bytes.slice(0, 4)], [0x49, 0x49, 0x2a, 0x00]);
-  assert.equal(view.temps[0].progress, 1);
-  tool.destroy();
+  out.dataManager = dataManager;
+  return out;
+}
+const idle = async (out) => {
+  for (let i = 0; i < 200 && out.view?.busy; i += 1) await settle();
+};
+
+test('Export: nur Layer aus dem Contents Pane, mit KBS, Format und nur selektierten Features', async () => {
+  const layer = diffLayer();
+  const out = setup({ layer });
+  await out.tool.open();
+  assert.deepEqual(contentsExports(out.dataManager).map((item) => item.name), ['DSM-DIFF', 'Punkt 1', 'Punkt 2']);
+  assert.deepEqual(out.view.layers.map((item) => [item.name, item.visible]), [['DSM-DIFF', false], ['Punkt 1', false], ['Punkt 2', false]]);
+  const ids = out.view.fields.map((field) => field.id);
+  for (const id of ['crs', 'extent', 'onlySelected', 'rasterFormat', 'vectorFormat']) assert.ok(ids.includes(id), id);
+  assert.ok(!ids.includes('mode') && !ids.includes('pointFormat'), 'nur Einstellungen der aufgeführten Arten');
+  out.actions.setAssetExport({ all: true });
+  out.actions.setAssetExport({ field: 'crs', value: '21781' });
+  out.actions.setAssetExport({ field: 'onlySelected', value: true });
+  out.actions.downloadAssets();
+  await idle(out);
+  // Punkt 1 ist nicht selektiert: gemeldet, die übrigen sind geschrieben.
+  assert.match(out.view.message, /Not exported: Punkt 1/);
+  assert.deepEqual(out.written.map((file) => file.name), ['DSM-DIFF_2026-08-13_2025-09-18.tif', 'DSM-DIFF_2026-08-13_2025-09-18.qmd', 'Punkt_2.geojson', 'Punkt_2.qmd']);
+  assert.match(new TextDecoder().decode(out.written[1].bytes), /EPSG:21781/);
+  assert.match(new TextDecoder().decode(out.written[2].bytes), /EPSG::21781/);
+  // Nur eigene Layer: keine GDAL-Befehle, aber ein Hinweis.
+  out.actions.showClipCommands();
+  assert.equal(out.view.commands, '');
+  assert.match(out.view.message, /Own layers are not part/);
+  out.tool.destroy();
   layer.destroy();
+});
+
+test('Export: von den Befliegungen nur, was eingeschaltet und gezeigt ist', async () => {
+  const layer = diffLayer();
+  const [lon, lat] = lv95ToWgs84(2600050, 1200050);
+  const ring = [lon - 0.01, lat - 0.01, lon + 0.01, lat - 0.01, lon + 0.01, lat + 0.01, lon - 0.01, lat + 0.01, lon - 0.01, lat - 0.01];
+  const entry = (id, year) => ({ id, group: 'kry', time: Date.UTC(year, 7, 1), bbox: [lon - 0.01, lat - 0.01, lon + 0.01, lat + 0.01], footprint: [ring], hillshade: `https://x.test/${id}-hs.tif`, dop: `https://x.test/${id}-dop.tif` });
+  const out = setup({
+    layer,
+    enabled: (id) => id === 'ch-glamos-dsm',
+    entries: [entry('kry-25', 2025), entry('kry-20', 2020)],
+    extra: [['ch-glamos-dsm', { module: { shownFlights: () => ['kry-25'] } }], ['ch-glamos-dop', { module: { shownFlights: () => ['kry-25'] } }]],
+  });
+  await out.tool.open();
+  const flights = out.view.layers.filter((item) => item.info.endsWith('.tif'));
+  assert.deepEqual(flights.map((item) => item.info), ['kry-25-hs.tif'], 'weder das andere Jahr noch der ausgeschaltete DOP');
+  out.actions.setAssetExport({ toggle: flights[0].id });
+  assert.equal(out.view.fields.find((field) => field.id === 'mode').value, 'original');
+  out.actions.downloadAssets();
+  await idle(out);
+  assert.deepEqual(out.loaded, ['kry-25-hs.tif']);
+  out.actions.setAssetExport({ field: 'crs', value: '4326' });
+  assert.equal(out.view.fields.find((field) => field.id === 'mode').value, 'settings', 'Umrechnen geht nicht mit Originaldateien');
+  out.actions.showClipCommands();
+  assert.match(out.view.commands, /gdalwarp .* -te_srs EPSG:2056 -t_srs EPSG:4326/);
+  assert.match(clipCommands([{ href: 'https://x.test/a.copc.laz', kind: 'pointcloud' }], [0, 0, 1, 1], 21781), /filters\.reprojection\.out_srs="EPSG:21781"/);
+  out.tool.destroy();
+  layer.destroy();
+});
+
+test('Export Data (Rechtsklick): der Layer ist vorausgewählt, bei einer Selektion nur die selektierten Features', async () => {
+  const out = setup({ layer: diffLayer() });
+  out.actions.openAssetExport({ layerId: 'drawings', subId: 'p2', onlySelected: true });
+  await settle();
+  const checked = () => out.view.layers.filter((item) => item.checked).map((item) => item.name);
+  assert.deepEqual(checked(), ['Punkt 2']);
+  assert.equal(out.view.fields.find((field) => field.id === 'onlySelected').value, true);
+  // Ein anderer Layer, während das Werkzeug offen ist: ersetzt die Wahl.
+  out.actions.openAssetExport({ layerId: 'drawings' });
+  await settle();
+  assert.deepEqual(checked(), ['Punkt 1', 'Punkt 2']);
+  assert.equal(out.view.fields.find((field) => field.id === 'onlySelected').value, false);
 });

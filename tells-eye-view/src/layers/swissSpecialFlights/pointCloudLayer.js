@@ -2,11 +2,7 @@ import { unionBoxes } from '../../ui/zoomToLayer.js';
 import * as Cesium from 'cesium';
 import { t } from '../../i18n/index.js';
 import { worldClock } from '../../time/worldClock.js';
-import {
-  ellipsoidalToLn02,
-  lv95Ln02ToWgs84,
-  wgs84ToLv95,
-} from '../../data/lv95.js';
+import { LV95_FRAME } from '../../data/cloudFrame.js';
 import {
   formatMetres,
   formatUtc,
@@ -14,6 +10,7 @@ import {
   stacItemApiUrl,
   stacItemBrowserUrl,
 } from '../../probe/probeModel.js';
+import { swipeShaderSide } from '../../geoprocessing/swipeSides.js';
 import { sharedSpecialFlightIndex } from './flightIndex.js';
 import { flightMarks } from './flightMarks.js';
 import { assetInfoRows, fetchAssetInfo } from './itemInfo.js';
@@ -29,7 +26,8 @@ import {
 } from './model.js';
 
 /**
- * @file Punktwolken-Ebenen der Spezialbefliegungen (COPC, LV95 + LN02).
+ * @file Punktwolken-Ebenen der Spezialbefliegungen (COPC, LV95 + LN02) und der
+ * importierten COPC (jedes projizierte System, data/cloudFrame.js).
  *
  * COPC ist ein LAZ mit eingebautem Oktree: jede Stufe halbiert den
  * Punktabstand. Geladen wird nur, was die Kamera braucht (HTTP-Range):
@@ -98,8 +96,11 @@ void main() {
 // Helligkeit und Sättigung bleiben ungefähr; 0 lässt die Farben unverändert.
 const FRAGMENT_SHADER = `
 uniform float u_hue;
+uniform float u_split;
 in vec4 v_color;
 void main() {
+  // Swipe: nur die eigene Seite der Trennlinie (geoprocessing/swipeSides.js).
+  if (u_split > 1.5 || u_split * (gl_FragCoord.x - czm_splitPosition) < 0.0) discard;
   // Runde Punkte wie im COPC-Viewer des STAC-Monitors.
   vec2 d = gl_PointCoord - vec2(0.5);
   if (dot(d, d) > 0.25) discard;
@@ -330,14 +331,14 @@ export function copcDepthLimit(nodes, maxPoints) {
   return { depth, total };
 }
 
-/** LV95 + Gebrauchshöhe -> ECEF (WGS84). */
-function lv95ToCartesian(east, north, height, result) {
-  const [lon, lat, ellipsoidal] = lv95Ln02ToWgs84(east, north, height);
+/** Koordinaten der Datei -> ECEF (WGS84); `frame`: ihr Bezugssystem (data/cloudFrame.js). */
+function toCartesian(frame, x, y, z, result) {
+  const [lon, lat, ellipsoidal] = frame.toWgs84(x, y, z);
   return Cesium.Cartesian3.fromDegrees(lon, lat, ellipsoidal, undefined, result);
 }
 
 /** Eine geöffnete COPC-Datei: Kopf, Oktree und die geladenen Knoten. */
-async function openFlightCloud(flight, fetchImpl) {
+async function openFlightCloud(flight, fetchImpl, frame) {
   const { Copc, lazPerf } = await loadToolkit();
   const getter = rangeGetter(flight.pointcloud, fetchImpl);
   const copc = await Copc.create(getter);
@@ -345,6 +346,7 @@ async function openFlightCloud(flight, fetchImpl) {
   const [x0, y0, z0, x1] = copc.info.cube;
   return {
     flight,
+    frame,
     getter,
     copc,
     lazPerf,
@@ -395,12 +397,13 @@ function nodeSphere(cloud, key) {
   if (sphere) return sphere;
   const [depth, x, y, z] = key.split('-').map(Number);
   const size = cloud.cubeSize / 2 ** depth;
-  const centre = lv95ToCartesian(
+  const centre = toCartesian(
+    cloud.frame,
     cloud.cubeMin[0] + (x + 0.5) * size,
     cloud.cubeMin[1] + (y + 0.5) * size,
     cloud.cubeMin[2] + (z + 0.5) * size,
   );
-  sphere = new Cesium.BoundingSphere(centre, size * 0.87);
+  sphere = new Cesium.BoundingSphere(centre, size * 0.87 * Math.max(cloud.frame.unit, cloud.frame.zUnit));
   cloud.spheres.set(key, sphere);
   return sphere;
 }
@@ -502,26 +505,25 @@ async function nodesAlongRay(cloud, ray, maxDistance, radius) {
   return found;
 }
 
-/** Ein Punkt des Strahls (ECEF) in LV95 / LN02. */
-function rayPointLv95(ray, t) {
+/** Ein Punkt des Strahls (ECEF) im Bezugssystem der Datei. */
+function rayPointIn(frame, ray, t) {
   const point = Cesium.Cartesian3.add(
     ray.origin,
     Cesium.Cartesian3.multiplyByScalar(ray.direction, t, new Cesium.Cartesian3()),
     new Cesium.Cartesian3(),
   );
   const carto = Cesium.Cartographic.fromCartesian(point);
-  const [east, north] = wgs84ToLv95(
+  return frame.fromWgs84(
     Cesium.Math.toDegrees(carto.longitude),
     Cesium.Math.toDegrees(carto.latitude),
     carto.height,
   );
-  return [east, north, ellipsoidalToLn02(east, north, carto.height)];
 }
 
 /**
  * Den Punkt der Datei suchen, der dem Klick am nächsten liegt.
  *  1. Knoten aller Stufen im Zylinder um den Strahl lesen (Originaldaten).
- *  2. Vorauswahl je Knoten in LV95: Abstand zur Strahlstrecke, die dort im
+ *  2. Vorauswahl je Knoten im System der Datei (LV95 …), in Metern: Abstand zur Strahlstrecke, die dort im
  *     Kartensystem als Gerade gilt (Zuschlag für die Erdkrümmung).
  *  3. Genau in ECEF: Abstand zum Strahl und Lage entlang des Strahls.
  *  4. Vom vordersten Punkt, der den Klick bedeckt, an gilt die sichtbare
@@ -531,28 +533,30 @@ async function nearestPointOnRay(cloud, ray, { maxDistance, pixelAngle }) {
   const nodes = await nodesAlongRay(cloud, ray, maxDistance, QUERY_RADIUS_M);
   if (!nodes.length) return null;
   const candidates = [];
+  const { frame } = cloud;
+  const { unit, zUnit } = frame;
   const scratch = new Cesium.Cartesian3();
   for (let i = 0; i < nodes.length; i += QUERY_PARALLEL_LOADS) {
     const batch = nodes.slice(i, i + QUERY_PARALLEL_LOADS);
     const loaded = await Promise.all(batch.map(({ key }) => readFullNode(cloud, key)));
     batch.forEach(({ key, from, to }, b) => {
       const data = loaded[b];
-      const a = rayPointLv95(ray, from);
-      const c = rayPointLv95(ray, to);
-      const ab = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      const a = rayPointIn(frame, ray, from);
+      const c = rayPointIn(frame, ray, to);
+      const ab = [(c[0] - a[0]) * unit, (c[1] - a[1]) * unit, (c[2] - a[2]) * zUnit];
       const length2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2] || 1;
       const sagitta = ((to - from) * (to - from)) / (8 * EARTH_RADIUS_M);
       const limit = QUERY_RADIUS_M + sagitta + 0.05;
       for (let p = 0; p < data.count; p += 1) {
-        const px = data.x[p] - a[0];
-        const py = data.y[p] - a[1];
-        const pz = data.z[p] - a[2];
+        const px = (data.x[p] - a[0]) * unit;
+        const py = (data.y[p] - a[1]) * unit;
+        const pz = (data.z[p] - a[2]) * zUnit;
         const u = Math.min(1, Math.max(0, (px * ab[0] + py * ab[1] + pz * ab[2]) / length2));
         const dx = px - u * ab[0];
         const dy = py - u * ab[1];
         const dz = pz - u * ab[2];
         if (dx * dx + dy * dy + dz * dz > limit * limit) continue;
-        const position = lv95ToCartesian(data.x[p], data.y[p], data.z[p], scratch);
+        const position = toCartesian(frame, data.x[p], data.y[p], data.z[p], scratch);
         const rx = position.x - ray.origin.x;
         const ry = position.y - ray.origin.y;
         const rz = position.z - ray.origin.z;
@@ -615,7 +619,7 @@ async function buildNodePrimitive(cloud, key, shading, layerId) {
     colored = any;
   }
   for (let i = 0; i < count; i += 1) {
-    lv95ToCartesian(getX(i), getY(i), getZ(i), scratch);
+    toCartesian(cloud.frame, getX(i), getY(i), getZ(i), scratch);
     positions[i * 3] = scratch.x;
     positions[i * 3 + 1] = scratch.y;
     positions[i * 3 + 2] = scratch.z;
@@ -711,6 +715,8 @@ export function createSpecialFlightPointCloudLayer(
     index = sharedSpecialFlightIndex(),
     clock = worldClock,
     fetchImpl = (...args) => globalThis.fetch(...args),
+    // Bezugssystem der Dateien (importierte Punktwolken, data/cloudFrame.js).
+    frame = LV95_FRAME,
   } = {},
 ) {
   let viewer = null;
@@ -725,7 +731,7 @@ export function createSpecialFlightPointCloudLayer(
   function openCloud(flight) {
     let pending = clouds.get(flight.id);
     if (!pending) {
-      pending = openFlightCloud(flight, fetchImpl).catch((error) => {
+      pending = openFlightCloud(flight, fetchImpl, frame).catch((error) => {
         noteError(error);
         setTimeout(() => clouds.delete(flight.id), 30_000);
         return null;
@@ -752,7 +758,14 @@ export function createSpecialFlightPointCloudLayer(
   let pointSize = POINT_SIZE;
   let thinning = SPACING_PIXELS;
   let edl = 1;
-  const shading = { u_hue: 0, u_pointSize: POINT_SIZE };
+  const shading = {
+    u_hue: 0,
+    u_pointSize: POINT_SIZE,
+    // Importierte Punktwolken gehören zum Layer "Importierte Layer".
+    get u_split() {
+      return swipeShaderSide(frame === LV95_FRAME ? descriptor.id : 'imported-layers') || swipeShaderSide(descriptor.id);
+    },
+  };
   let timer = null;
   let refining = false;
   let releaseFollow = null;
@@ -926,7 +939,7 @@ export function createSpecialFlightPointCloudLayer(
             Cesium.Cartesian3.distance(camera.positionWC, sphere.center) - sphere.radius,
           );
           const spacingPixels =
-            cloud.copc.info.spacing / 2 ** depth / (distance * pixelAngle);
+            (cloud.copc.info.spacing * cloud.frame.unit) / 2 ** depth / (distance * pixelAngle);
           if (cloud.nodes[key].pointCount > 0)
             wanted.push({ id: `${flight.id}|${key}`, cloud, key, depth, distance });
           if (spacingPixels > thinning) {
@@ -1062,7 +1075,7 @@ export function createSpecialFlightPointCloudLayer(
       if (!enabled) return [];
       return yearFlights
         .filter((flight) => typeof flight.pointcloud === 'string')
-        .map((flight) => ({ id: `${descriptor.id}|${flight.id}`, href: flight.pointcloud, bbox: flight.bbox, fetchImpl }));
+        .map((flight) => ({ id: `${descriptor.id}|${flight.id}`, href: flight.pointcloud, bbox: flight.bbox, fetchImpl, frame }));
     },
     getParams() {
       return { hue, pointSize, thinning, edl };
@@ -1146,6 +1159,8 @@ export function createSpecialFlightPointCloudLayer(
       const opened = await Promise.all(near.map(openCloud));
       return near.filter((_, i) => opened[i] && cloudCoversPoint(opened[i], point.east, point.north)).map((flight) => `${flight.id}|pointcloud`);
     },
+    /** Kennungen der gezeigten Befliegungen (Export: nur, was im Contents Pane an ist). */
+    shownFlights: () => (enabled ? yearFlights.map((flight) => flight.id) : []),
     async describeAt(point) {
       if (!enabled || !yearFlights.length || !Number.isFinite(point?.east))
         return [];
@@ -1249,8 +1264,8 @@ export function createSpecialFlightPointCloudLayer(
       if (!best) return null;
       const { hit, flight } = best;
       return {
-        position: lv95ToCartesian(hit.x, hit.y, hit.z),
-        original: { east: hit.x, north: hit.y, height: hit.z },
+        position: toCartesian(best.cloud.frame, hit.x, hit.y, hit.z),
+        original: { east: hit.x, north: hit.y, height: hit.z, epsg: best.cloud.frame.epsg, heights: best.cloud.frame.heights },
         across: hit.across,
         distance: hit.t,
         nodesRead: hit.nodesRead,

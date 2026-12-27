@@ -83,7 +83,9 @@ export function initRightPaneSync({ setPanelCollapsed, doc = globalThis.document
       }
       // Keins offen: weg (Layer abgewählt) → Anzeige; nur geschlossen → so lassen.
       const previous = lastOpen && right.find((panel) => panel.id === lastOpen);
-      const vanished = lastOpen && (!previous || !previous.available);
+      // Nach links verschoben (ui/paneArrangement.js) ist nicht verschwunden.
+      const moved = panels.sides.left.some((panel) => panel.id === lastOpen);
+      const vanished = lastOpen && !moved && (!previous || !previous.available);
       lastOpen = null;
       if (vanished) setPanelCollapsed(FALLBACK_PANEL_ID, false, { explicit: true });
     },

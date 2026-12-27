@@ -88,7 +88,11 @@ export function createVpcTool(ctx) {
   async function refresh() {
     state.loading = true;
     present();
-    state.clouds = await cloudSources(ctx);
+    const own = state;
+    const clouds = await cloudSources(ctx);
+    if (state !== own) return;
+    // VPC mit LV95-Angaben (proj:epsg 2056): Punktwolken in anderen Systemen bleiben weg.
+    state.clouds = clouds.filter((cloud) => cloud.frame.epsg === 2056);
     state.loading = false;
     present();
   }
@@ -137,6 +141,7 @@ export function createVpcTool(ctx) {
 
   return {
     id: 'vpc',
+    refresh: () => (state && !controller ? refresh() : undefined),
     open() {
       state ||= { clouds: [], off: new Set(), name: '', progress: null, message: null, rows: null, loading: false };
       present();

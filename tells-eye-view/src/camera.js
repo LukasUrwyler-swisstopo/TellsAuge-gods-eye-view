@@ -1,6 +1,6 @@
 import * as Cesium from 'cesium';
 import { STARTUP_CAMERA } from './app/startupDefaults.js';
-import { parseSharePath } from './share/shareLinkPath.js';
+import { startupCameraPose, startupHasSharedView, startWithStartView } from './app/startupPose.js';
 
 /**
  * Die Pose der Startansicht (Grad und Höhe wie im Share-Link) für Cesium.
@@ -17,31 +17,7 @@ export function startView(camera = STARTUP_CAMERA) {
   };
 }
 
-/**
- * Die Kamerapose beim Laden: aus dem Hash eines geteilten Blicks (`lat`,
- * `lon`, `alt`), sonst die Startansicht. null bei einem Share-Pfad: dessen
- * Pose ist erst nach dem Auflösen bekannt.
- * @param {{pathname?: string, hash?: string}|null} [location]
- * @returns {{lat: number, lon: number, alt: number}|null}
- */
-export function startupCameraPose(location = globalThis.location) {
-  if (!location) return STARTUP_CAMERA;
-  if (parseSharePath(location.pathname)) return null;
-  const params = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
-  const lat = parseFloat(params.get('lat'));
-  const lon = parseFloat(params.get('lon'));
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return STARTUP_CAMERA;
-  return { lat, lon, alt: parseFloat(params.get('alt')) };
-}
-
-/**
- * Bringt die Adresse einen geteilten Blick mit (Share-Pfad oder `lat`/`lon`
- * im Hash)? Dann gilt dessen Kamera, nicht die Startansicht.
- * @param {{pathname?: string, hash?: string}} [location]
- */
-export function startupHasSharedView(location = globalThis.location) {
-  return startupCameraPose(location) !== STARTUP_CAMERA;
-}
+export { startupCameraPose, startupHasSharedView, startWithStartView };
 
 /**
  * Beim Laden ohne Share-Link: die Kamera sofort auf die Startansicht von

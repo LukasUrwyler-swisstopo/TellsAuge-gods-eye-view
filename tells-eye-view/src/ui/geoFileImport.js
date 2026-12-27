@@ -1,4 +1,5 @@
 /** Session-local file controls, serial loading and application-owned navigation. */
+import { announceMapZoom } from './zoomToLayer.js';
 import {
   GeoImportError,
   MAX_IMPORTED_FILES,
@@ -182,6 +183,16 @@ export function initGeoFileImport({
     return true;
   }
 
+  /** Eine importierte Datei umbenennen (nur die Anzeige, nicht die Datei). */
+  function rename(id, name) {
+    const item = find(id);
+    const text = String(name || '').trim().slice(0, 120);
+    if (!item || !text) return false;
+    item.name = text;
+    present();
+    return true;
+  }
+
   // Not viewer.flyTo: it frames ground-clamped points underground until the
   // destination's terrain has loaded (see ./flyToDataSource.js).
   const fly = (item) => {
@@ -195,6 +206,7 @@ export function initGeoFileImport({
    * can refuse it and the current follow/track owner is released first.
    */
   function flyTo(id) {
+    announceMapZoom();
     const item = find(id);
     if (!item) return false;
     if (typeof navigation?.runImmediateNavigation === 'function')
@@ -236,12 +248,12 @@ export function initGeoFileImport({
    * @returns {Promise<Array<{name: string, ok: boolean, id?: string,
    *   removed?: number, error?: string}>>}
    */
-  function importFiles(files) {
+  function importFiles(files, { fly: mayFly = true } = {}) {
     const list = [...(files || [])];
     if (destroyed || !list.length) return Promise.resolve([]);
     // Capture the user's intent when the files are chosen, including time
     // spent waiting for an earlier batch. Later navigation must still win.
-    const generation = beginAutoFly();
+    const generation = mayFly ? beginAutoFly() : false;
     const intent = ++cameraIntent;
     const run = queue.then(() => importBatch(list, generation, intent));
     queue = run.catch(() => {});
@@ -306,6 +318,7 @@ export function initGeoFileImport({
       const item = {
         id: `import-${seq}`,
         name: loaded.name || fileName,
+        file,
         format: loaded.format,
         ownStyles: loaded.format === 'kml' || loaded.format === 'kmz',
         entityCount: loaded.entityCount,
@@ -318,6 +331,7 @@ export function initGeoFileImport({
         vector: loaded.vector,
         replaced: false,
       };
+      item.dataSource.gevLayerId = 'imported-layers';
       await viewer.dataSources.add(item.dataSource);
       if (destroyed) {
         viewer.dataSources.remove?.(item.dataSource, true);
@@ -410,6 +424,13 @@ export function initGeoFileImport({
         visible,
       })),
     setVisible,
+    rename,
+    /** Die Originaldatei (Projektdatei). */
+    fileOf: (id) => find(id)?.file ?? null,
+    replaceFile(id, file) {
+      const item = find(id);
+      if (item) item.file = file;
+    },
     /** Objekte einer Datei für Symbologie und Editieren (features/featureHub.js). */
     vector: (id) => find(id)?.vector?.() || [],
     colorOf: (id) => find(id)?.color || null,

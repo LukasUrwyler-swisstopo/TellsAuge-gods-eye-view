@@ -1,10 +1,11 @@
 <script setup>
 import { storeToRefs } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { t } from '../../../i18n/index.js';
 import UiSegmented from '../../kit/UiSegmented.vue';
 import UiSlider from '../../kit/UiSlider.js';
 import { useDisplayStore } from '../../stores/display.js';
+import { contents } from '../../layerPanel/contentsState.js';
 
 // Register "Symbology" (rechts neben "Kontext"): die Darstellung aller
 // eingeschalteten Layer, je Layer aufklappbar. Beschreibt und setzt die
@@ -27,10 +28,20 @@ const groups = computed(() => {
 });
 // Von Hand auf- oder zugeklappt; sonst sind temporäre und wenige Layer offen.
 const toggled = ref({});
-const isOpen = (item) => toggled.value[item.key] ?? (items.value.length <= 3 || ['vector', 'result'].includes(item.kind));
+const isOpen = (item) => toggled.value[item.key] ?? (items.value.length <= 3 || ['vector', 'result', 'sub'].includes(item.kind));
 function onToggle(item, event) {
   if (event.target.open !== isOpen(item)) toggled.value = { ...toggled.value, [item.key]: event.target.open };
 }
+// Rechte Maustaste ▸ Symbology: nur dieser Layer offen, im Bild.
+watch(
+  () => contents.symbology,
+  async (next) => {
+    if (!next) return;
+    toggled.value = Object.fromEntries(items.value.map((item) => [item.key, item.key === next.key]));
+    await nextTick();
+    document.querySelector(`[data-layer-setting="${CSS.escape(next.key)}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  },
+);
 const set = (item, control, value) => display.act('setActiveLayerParam', item.key, control.param, value);
 const nameOf = (item, control) => `${item.name} · ${control.label}`;
 </script>
@@ -72,6 +83,10 @@ const nameOf = (item, control) => `${item.name} · ${control.label}`;
             <label v-else-if="control.type === 'number'" class="symbology-row" :title="control.title || undefined">
               <span class="symbology-label">{{ control.label }}</span>
               <input class="symbology-wide" type="number" :value="control.value" :step="control.step" :min="control.min" :max="control.max" @change="set(item, control, $event.target.value)" />
+            </label>
+            <label v-else-if="control.type === 'text'" class="symbology-row" :title="control.title || undefined">
+              <span class="symbology-label">{{ control.label }}</span>
+              <input class="symbology-wide" type="text" spellcheck="false" :value="control.value" @change="set(item, control, $event.target.value)" />
             </label>
             <label v-else-if="control.type === 'check'" class="symbology-check" :title="control.title || undefined">
               <input type="checkbox" :checked="control.value" :disabled="control.disabled" @change="set(item, control, $event.target.checked)" />

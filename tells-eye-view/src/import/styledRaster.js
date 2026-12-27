@@ -99,8 +99,22 @@ export function toneValue(value, lo, hi, { gamma = 1, brightness = 0, contrast =
   return gamma !== 1 ? t ** (1 / gamma) : t;
 }
 
+/** So viele Kacheln bleiben je Import geladen. */
+const TILE_CACHE = 384;
+
+/**
+ * Grosse Datei ohne (genügend) Übersichtsstufen: Schon die gröbste Stufe hat
+ * mehr Kacheln, als Platz haben. Ganz herausgezoomt läse der Browser die ganze
+ * Datei, immer wieder, und bliebe hängen; sie erscheint darum erst beim
+ * Hineinzoomen. Beispiel: swissALTI3D des Swiss Data Cube (14848 × 14848 Pixel).
+ */
+export function needsZoom(cog) {
+  const last = cog?.levels?.at(-1);
+  return Boolean(last) && Math.ceil(last.width / last.tileWidth) * Math.ceil(last.height / last.tileHeight) > TILE_CACHE;
+}
+
 /** Kacheln je Band, einmal geladen (über alle Darstellungen eines Imports). */
-export function createBandTileCache(cog, fetchImpl, limit = 384) {
+export function createBandTileCache(cog, fetchImpl, limit = TILE_CACHE) {
   const tiles = new Map();
   return (levelIndex, tx, ty, band) => {
     const key = `${levelIndex}|${tx}|${ty}|${band}`;
@@ -145,6 +159,7 @@ export async function paintStyledTile({ cog, crs, style, tiles, bbox }, x, y, le
   }
   const { stage, sy, tx0, tx1, ty0, ty1 } = window;
   if (tx1 < tx0 || ty1 < ty0) return null;
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > MAX_COG_TILES && needsZoom(cog)) return null;
   const bands = styleBands(style);
   const across = tx1 - tx0 + 1;
   const loaded = await Promise.all(

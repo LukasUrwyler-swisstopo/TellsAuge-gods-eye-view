@@ -376,7 +376,7 @@ html:not([lang='en']):not(:lang(zh)):not(:lang(ja))
 
 /* ── Loading Screen ───────────────────────────── */
 /* Eigener, fester Hintergrund statt var(--bg-dark): das Layout "ArcGIS Pro"
-   legt --bg-dark während des Starts auf sein Grau (#1e1e1e), der Ladebildschirm
+   legt --bg-dark während des Starts auf sein Grau (var(--agp-bg, #1e1e1e)), der Ladebildschirm
    bleibt aber vom ersten Bild bis zum Ausblenden dunkel (Vorgabe von Lukas,
    2026-12-01). Titelfeld und Zeichenfarben des Intros sind darauf abgestimmt. */
 #loading-screen {
@@ -397,6 +397,12 @@ html:not([lang='en']):not(:lang(zh)):not(:lang(ja))
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+}
+
+/* Das Intro ist in der Startansicht angekommen (app/loaderIntro.js): Ribbon und
+   Panes erscheinen sofort, die Karte zeigt noch dieselben Zeichen. */
+#loading-screen.is-landed {
+  transition: none;
 }
 
 .loader-content {
@@ -474,10 +480,10 @@ html:not([lang='en']):not(:lang(zh)):not(:lang(ja))
   z-index: 2;
 }
 
-/* Intro (app/loaderIntro.js): ASCII-Globus mit Satelliten, dann der Morph
-   zur Art, auf einem Canvas über dem ganzen Bildschirm (Lage und Grösse
-   setzt das Skript) im selben Raster wie die ASCII-Art. Der Canvas liegt
-   über der Art (die sich im Morph dreht), der Titel darüber. */
+/* Intro (app/loaderIntro.js): ein Canvas über dem ganzen Bildschirm, im selben
+   Raster wie die ASCII-Art. Zuerst steht die Art (4 s), dann übernimmt der
+   Canvas mit denselben Zeichen an derselben Stelle; der Titel liegt darüber
+   und verschwindet beim Flug. */
 .loader-intro {
   position: absolute;
   top: 0;
@@ -485,11 +491,22 @@ html:not([lang='en']):not(:lang(zh)):not(:lang(ja))
   z-index: 1;
   pointer-events: none;
 }
-#loading-screen .loader-ascii {
-  transition: opacity 0.45s ease;
-}
 #loading-screen.is-intro .loader-ascii {
+  visibility: hidden;
+}
+#loading-screen .loader-content {
+  transition: opacity 0.6s ease;
+}
+#loading-screen.is-zoom .loader-content {
   opacity: 0;
+}
+/* Startansicht als ASCII-Bild in der Karte, unter Ribbon und Panes. */
+.ascii-view {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  pointer-events: none;
 }
 
 @keyframes logo-pulse {
@@ -998,18 +1015,6 @@ html:not([lang='en']) .pp-slider-row > .pp-slider-mini-label {
   flex-wrap: wrap;
   row-gap: 6px;
   column-gap: 10px;
-}
-#draw-mode-row .draw-shape-seg {
-  flex: 0 0 auto;
-}
-#draw-mode-row .draw-shape-seg .gev-segment {
-  min-width: 30px;
-  padding: 3px 6px;
-}
-.draw-shape-seg .material-symbols-outlined {
-  display: block;
-  font-size: 16px;
-  line-height: 1;
 }
 .draw-colors {
   display: flex;

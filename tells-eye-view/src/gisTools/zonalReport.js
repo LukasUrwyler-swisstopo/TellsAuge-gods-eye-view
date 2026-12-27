@@ -1,5 +1,5 @@
 import { formatNumber, t } from '../i18n/index.js';
-import { diffLegendStrip } from './diffRaster.js';
+import { ZONAL_DIFF_OPACITY, diffLegendStrip } from './diffRaster.js';
 import { rampRgb } from '../data/colorRamps.js';
 import { createPdfDocument } from '../export/pdfWriter.js';
 import { drawMapFurniture, mapExtent, niceScaleLength, overviewCaption, overviewLayer, wmsMapUrl } from '../geoprocessing/profilePdf.js';
@@ -75,7 +75,7 @@ export function buildZonalReport(stats, info) {
       { label: t('Volume above the reference'), value: volume(stats.volume), strong: true },
     );
   }
-  const diff = info.diff && validPolygon(info.polygon) ? { ...info.diff, legend: diffLegendStrip() } : null;
+  const diff = info.diff && validPolygon(info.polygon) ? { ...info.diff, opacity: ZONAL_DIFF_OPACITY, legend: diffLegendStrip(info.diff.scheme), note: legendNote(info.diff.scheme) } : null;
   return {
     title: `${t('Zonal statistics')} · ${info.areaName}`,
     meta: `${info.rasterLabel} · ${formatNumber(info.res, { maximumFractionDigits: 3 })} m · ${info.crsText} · ${new Date().toLocaleString('de-CH')}`,
@@ -88,10 +88,19 @@ export function buildZonalReport(stats, info) {
     cells: stats.count,
     // Fläche in LV95 (nur in der Schweiz: dort gibt es die Landeskarte).
     polygon: validPolygon(info.polygon) ? info.polygon.map(([east, north]) => [east, north]) : null,
-    map: validPolygon(info.polygon) ? zonalMap(info.polygon, { diff }) : null,
+    areaName: info.areaName,
+    map: validPolygon(info.polygon) ? zonalMap(info.polygon, { diff, name: info.areaName }) : null,
     diff,
   };
 }
+
+/** Text unter dem Farbstreifen, mit dem Bereich ohne Farbe. */
+function legendNote(scheme) {
+  const limit = scheme ? scheme.edges.find((edge) => edge > 0) : 1;
+  return t('Height change in m (yellow-red-violet = lower, green = higher, below ±{limit} m not coloured)', { limit: formatNumber(limit ?? 0) });
+}
+/** Name der Fläche in der Kartenlegende, gekürzt. */
+const legendName = (name) => (String(name).length > 42 ? `${String(name).slice(0, 41)}…` : String(name));
 
 const validPolygon = (ring) => Array.isArray(ring) && ring.length >= 3 && ring.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
 const lv95 = (value) => formatNumber(Math.round(value));
@@ -136,7 +145,7 @@ export function lv95Ticks(min, max, step) {
  * Karte im Pop-up: WMS-Bild der Landeskarte (`scale`-fache Pixeldichte)
  * und die Fläche, Marken, Massstab in Anzeigepixeln für ein SVG darüber.
  */
-export function zonalMap(polygon, { width = 760, height = 600, scale = 2, diff = null } = {}) {
+export function zonalMap(polygon, { width = 760, height = 600, scale = 2, diff = null, name = '' } = {}) {
   const bbox = zonalMapExtent(polygon, width / height, { close: Boolean(diff) });
   const layer = overviewLayer(bbox, width * scale);
   const [e0, n0, e1, n1] = bbox;
@@ -150,7 +159,9 @@ export function zonalMap(polygon, { width = 760, height = 600, scale = 2, diff =
     src: wmsMapUrl(bbox, width * scale, height * scale, layer),
     caption: overviewCaption(layer),
     // DSM-DIFF: Lage des Bilds in Anzeigepixeln.
-    diff: diff ? { src: diff.src, x: x(diff.bbox[0]), y: y(diff.bbox[3]), width: x(diff.bbox[2]) - x(diff.bbox[0]), height: y(diff.bbox[1]) - y(diff.bbox[3]) } : null,
+    diff: diff ? { src: diff.src, opacity: diff.opacity, x: x(diff.bbox[0]), y: y(diff.bbox[3]), width: x(diff.bbox[2]) - x(diff.bbox[0]), height: y(diff.bbox[1]) - y(diff.bbox[3]) } : null,
+    // Legende in der Karte: Umriss mit dem Namen der Fläche.
+    legend: name ? { name: legendName(name), width: Math.round(48 + legendName(name).length * 7.2) } : null,
     width,
     height,
     points: polygon.map(([east, north]) => `${x(east).toFixed(1)},${y(north).toFixed(1)}`).join(' '),
@@ -162,7 +173,7 @@ export function zonalMap(polygon, { width = 760, height = 600, scale = 2, diff =
 }
 
 /** Kartenbild mit der Fläche als JPEG (Browser), für das PDF. */
-export async function renderZonalMap(polygon, { widthPx, heightPx, unit, diff = null, fetchImpl = (...a) => globalThis.fetch(...a) }) {
+export async function renderZonalMap(polygon, { widthPx, heightPx, unit, diff = null, name = '', fetchImpl = (...a) => globalThis.fetch(...a) }) {
   const bbox = zonalMapExtent(polygon, widthPx / heightPx, { close: Boolean(diff) });
   const layer = overviewLayer(bbox, widthPx);
   const response = await fetchImpl(wmsMapUrl(bbox, widthPx, heightPx, layer), { mode: 'cors' });
@@ -185,7 +196,9 @@ export async function renderZonalMap(polygon, { widthPx, heightPx, unit, diff = 
     const [de0, dn0, de1, dn1] = diff.bbox;
     const sx = canvas.width / (e1 - e0);
     const sy = canvas.height / (n1 - n0);
+    ctx.globalAlpha = diff.opacity;
     ctx.drawImage(image, (de0 - e0) * sx, (n1 - dn1) * sy, (de1 - de0) * sx, (dn1 - dn0) * sy);
+    ctx.globalAlpha = 1;
   }
   ctx.beginPath();
   polygon.forEach(([east, north], i) => {
@@ -207,6 +220,23 @@ export async function renderZonalMap(polygon, { widthPx, heightPx, unit, diff = 
   ctx.lineWidth = 2.2 * unit;
   ctx.stroke();
   drawMapFurniture(ctx, bbox, canvas.width, canvas.height, { unit });
+  if (name) {
+    const label = legendName(name);
+    ctx.font = `${10 * unit}px sans-serif`;
+    const [x, y, h] = [8 * unit, 8 * unit, 20 * unit];
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fillRect(x, y, ctx.measureText(label).width + 40 * unit, h);
+    ctx.strokeStyle = '#8a919c';
+    ctx.lineWidth = 0.6 * unit;
+    ctx.strokeRect(x, y, ctx.measureText(label).width + 40 * unit, h);
+    ctx.strokeStyle = '#ff8a1e';
+    ctx.lineWidth = 2.2 * unit;
+    ctx.strokeRect(x + 7 * unit, y + 5.5 * unit, 18 * unit, 9 * unit);
+    ctx.fillStyle = '#181e26';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + 32 * unit, y + h / 2);
+  }
   const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('JPEG export failed'))), 'image/jpeg', 0.9));
   return { bytes: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height, layer, bbox };
 }
@@ -345,7 +375,7 @@ async function addMapToPdf(pdf, firstPage, report, { top, M, W, ink, dim, render
   page.text(report.diff ? t('DSM-DIFF in the area') : t('Location of the area'), M, top, { size: 11, bold: true, color: ink });
   const mapTop = top + 10;
   try {
-    const map = await renderMap(report.polygon, { widthPx: mw * MAP_PX_PER_PT, heightPx: mh * MAP_PX_PER_PT, unit: MAP_UNIT, diff: report.diff, fetchImpl });
+    const map = await renderMap(report.polygon, { widthPx: mw * MAP_PX_PER_PT, heightPx: mh * MAP_PX_PER_PT, unit: MAP_UNIT, diff: report.diff, name: report.areaName, fetchImpl });
     const image = pdf.addImage({ bytes: map.bytes, width: map.width, height: map.height, filter: 'DCTDecode' });
     page.image(image, left, mapTop, mw, mh);
     page.rect(left, mapTop, mw, mh, { stroke: dim, width: 0.6 });
@@ -374,7 +404,7 @@ async function addMapToPdf(pdf, firstPage, report, { top, M, W, ink, dim, render
         page.rect(left + i * cw, ly, cw, 8, { fill: rgb ? rgb.slice(1).map(Number) : [255, 255, 255], stroke: [150, 156, 166], width: 0.4 });
       });
       breaks.forEach((label, i) => page.text(label, left + (i + 1) * cw, ly + 16, { size: 6.5, color: dim, align: 'center' }));
-      page.text(t('Height change in m (red = lower, green = higher, below ±1 m not coloured)'), left, ly + 27, { size: 7.5, color: dim });
+      page.text(report.diff.note, left, ly + 27, { size: 7.5, color: dim });
     }
   } catch (error) {
     console.warn('[Zonal] map for the PDF failed:', error);

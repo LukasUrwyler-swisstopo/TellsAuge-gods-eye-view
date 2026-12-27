@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia';
 import { computed } from 'vue';
 import { t } from '../../../i18n/index.js';
+import CheckChoice from '../../kit/CheckChoice.vue';
 import { useDisplayStore } from '../../stores/display.js';
 
 // Werkzeuge ▸ Zeichnen ▸ Exportieren (export/drawExport.js): Formen, Format,
@@ -40,10 +41,7 @@ const KIND_NAMES = computed(() => ({
         </fieldset>
         <fieldset>
           <legend>{{ t('Format') }}</legend>
-          <div class="draw-export-formats" role="radiogroup" :aria-label="t('Format')">
-            <label><input type="radio" name="draw-export-format" value="shp" :checked="view.format === 'shp'" :disabled="view.busy" @change="act('setDrawExport', { format: 'shp' })" /> Shapefile</label>
-            <label><input type="radio" name="draw-export-format" value="kml" :checked="view.format === 'kml'" :disabled="view.busy" @change="act('setDrawExport', { format: 'kml' })" /> KML</label>
-          </div>
+          <CheckChoice :label="t('Format')" :options="[{ value: 'shp', label: 'Shapefile' }, { value: 'kml', label: 'KML' }]" :model-value="view.format" :disabled="Boolean(view.busy)" @update:model-value="act('setDrawExport', { format: $event })" />
         </fieldset>
         <label class="draw-export-field">
           <span>{{ t('Coordinate system') }}</span>

@@ -231,7 +231,8 @@ export function initAssetPick({
     }
     if (!pickField(display, target)) return;
     if (!state) {
-      lease = claimPointer(ASSET_PICK_OWNER);
+      // Beginnt ein Werkzeug zu zeichnen (Perimeter, Linie), schaltet sich die Auswahl ab.
+      lease = claimPointer(ASSET_PICK_OWNER, { onYield: stop });
       if (!lease) {
         toast(t('Another tool is using the pointer: close it first.'));
         return;

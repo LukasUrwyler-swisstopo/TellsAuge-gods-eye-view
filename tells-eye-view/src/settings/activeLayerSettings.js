@@ -2,6 +2,7 @@ import { formatNumber, msg, t } from '../i18n/index.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { createEyeDomeLighting } from '../layers/swissSpecialFlights/eyeDomeLighting.js';
 import { rampCss } from '../data/colorRamps.js';
+import { cssColor, rgbHex, schemeLegend } from '../geoprocessing/diffClasses.js';
 import { styleFromControl, vectorItems } from '../features/symbologyItems.js';
 import { layerNameForId, localizeLayerName } from '../ui/layerNames.js';
 
@@ -173,6 +174,49 @@ function genericControls(module) {
 
 const subSlider = (slider) => ({ param: '@slider', type: 'slider', label: slider.label, title: '', min: slider.min, max: slider.max, step: slider.step ?? 1, value: slider.value, text: slider.valueText || '' });
 
+/** DSM-DIFF: welche und wie viele Farbstufen, und ihre Farben (geoprocessing/diffClasses.js). */
+function diffControls({ method, count, threshold, custom, palette, invert, scheme }) {
+  const adaptive = method === 'quantile' || method === 'equal';
+  return [
+    {
+      param: 'sym:method',
+      type: 'select',
+      label: t('Classes'),
+      value: method,
+      options: [
+        { value: 'fixed', label: t('Fixed (1, 2, 3, 5, 7, 10, 20, 50 m)') },
+        { value: 'quantile', label: t('Adapted to the values (equal area)') },
+        { value: 'equal', label: t('Equal intervals') },
+        { value: 'custom', label: t('Own class limits') },
+      ],
+    },
+    ...(adaptive
+      ? [
+          { param: 'sym:count', type: 'slider', label: t('Classes per side'), title: t('Classes for lower and for higher each'), min: 2, max: 12, step: 1, value: count, text: String(count) },
+          { param: 'sym:threshold', type: 'number', label: t('Transparent below ± (m)'), value: threshold, min: 0, step: 0.1 },
+        ]
+      : []),
+    ...(method === 'custom' ? [{ param: 'sym:custom', type: 'text', label: t('Class limits (m)'), title: t('E.g. -30, -25, -20, -15, -1, 1, 5; the class around 0 stays transparent'), value: custom }] : []),
+    {
+      param: 'sym:palette',
+      type: 'select',
+      label: t('Colours'),
+      value: palette,
+      options: [
+        { value: 'red-green', label: t('Red – green') },
+        { value: 'red-blue', label: t('Red – blue') },
+        { value: 'heat-green', label: t('Yellow-red-violet – green') },
+        { value: 'heat-blue', label: t('Yellow-red-violet – blue') },
+        { value: 'orange-purple', label: t('Orange – violet') },
+      ],
+      preview: `linear-gradient(90deg, ${scheme.colors.map((color, i, all) => `${cssColor(color)} ${(100 * i) / all.length}% ${(100 * (i + 1)) / all.length}%`).join(', ')})`,
+    },
+    { param: 'sym:invert', type: 'check', label: t('Invert colours'), value: Boolean(invert) },
+    { type: 'heading', label: t('Colour per class') },
+    ...schemeLegend(scheme).flatMap(({ label }, i) => (scheme.colors[i] ? [{ param: `sym:color:${i}`, type: 'color', label, value: rgbHex(scheme.colors[i]) }] : [])),
+  ];
+}
+
 /** Die eingeschalteten Layer mit Reglern. */
 export function activeLayerItems(dataManager, { hub = null, scopes = new Map() } = {}) {
   const items = [...vectorItems(hub, scopes, rampOptions()), ...resultItems(dataManager?.layers?.get(ANALYSIS_ID)?.module)];
@@ -187,7 +231,7 @@ export function activeLayerItems(dataManager, { hub = null, scopes = new Map() }
     // Unterzeilen mit Regler (DSM-DIFF: je Ergebnis die Transparenz).
     for (const sub of rowControls(module)?.sublayers || [])
       if (sub.visible && sub.slider)
-        items.push({ key: `sub:${id}|${sub.id}`, kind: 'sub', name: sub.name, group: t('Temporary layers'), icon: 'difference', controls: [subSlider(sub.slider)], legend: legend.length ? legend : [] });
+        items.push({ key: `sub:${id}|${sub.id}`, kind: 'sub', name: sub.name, group: t('Temporary layers'), icon: 'difference', controls: [...(sub.symbology ? diffControls(sub.symbology) : []), subSlider(sub.slider)], legend: sub.legend ?? legend });
   }
   const imports = dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module;
   if (imports && dataManager.isEnabled?.(IMPORTED_LAYERS_ID)) {
@@ -254,7 +298,10 @@ export function initActiveLayerSettings({ viewer = null, dataManager, hub = null
     }
     if (key.startsWith('sub:')) {
       const [id, subId] = key.slice(4).split('|');
-      rowControls(moduleOf(id))?.sublayers?.find((entry) => entry.id === subId)?.onTransparency?.(Number(value));
+      const sub = rowControls(moduleOf(id))?.sublayers?.find((entry) => entry.id === subId);
+      if (param.startsWith('sym:color:')) sub?.onSymbology?.({ colors: { ...sub.symbology.colors, [param.slice(10)]: value } });
+      else if (param.startsWith('sym:')) sub?.onSymbology?.({ [param.slice(4)]: value });
+      else sub?.onTransparency?.(Number(value));
       return true;
     }
     if (key.startsWith('raster:') && param === 'opacity') {

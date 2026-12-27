@@ -61,11 +61,11 @@ test('LV95-Rechteck → WGS84 umschliessend (Bern), Kachelstufe aus der Pixelgr�
   assert.ok(maximumLevelFor(10, 46.9) < maximumLevelFor(0.25, 46.9));
 });
 
-test('Online-COG: jedes System mit EPSG-Code und 8/16/32 Bit, als Unterzeile mit Export; ohne EPSG abgelehnt', async () => {
+test('Online-COG: jedes System mit EPSG-Code und 8/16/32 Bit, als Unterzeile mit Export; ohne EPSG gefragt', async () => {
   const cogs = {
     'https://x/ok.tif': cogDouble(),
     'https://x/lv03.tif': cogDouble({ epsg: 21781 }),
-    'https://x/none.tif': cogDouble({ epsg: null }),
+    'https://x/none.tif': cogDouble({ epsg: null, originX: 500, originY: 900 }),
     'https://x/wide.tif': cogDouble({ samples: 4, bits: 16 }),
     'https://x/dsm.tif': cogDouble({ samples: 1, bits: 32 }),
   };
@@ -84,6 +84,14 @@ test('Online-COG: jedes System mit EPSG-Code und 8/16/32 Bit, als Unterzeile mit
   assert.equal(layers.showInTogglePanel, true);
   assert.equal((await layers.importUrl({ url: 'https://x/lv03.tif' })).kind, 'cog', 'LV03 (proj4)');
   await assert.rejects(layers.importUrl({ url: 'https://x/none.tif' }), /no coordinate system/);
+  // Mit Pop-up: der Benutzer nennt den Code; er steht auch in der Projektdatei.
+  layers.setCrsAsker(async ({ name }) => (name === 'none.tif' ? 21781 : null));
+  const asked = await layers.importUrl({ url: 'https://x/none.tif' });
+  assert.equal(layers.sourceOf(asked.id).epsg, 21781);
+  assert.equal(layers.projectEntries().at(-1).epsg, 21781);
+  assert.match(layers.list().at(-1).info, /not stated in the file/);
+  layers.remove(asked.id);
+  layers.setCrsAsker(null);
   await assert.rejects(layers.importUrl({ url: 'https://x/missing.tif' }), /404/);
   assert.equal((await layers.importUrl({ url: 'https://x/wide.tif' })).kind, 'cog', '16 Bit, 4 Bänder');
   const heights = await layers.importUrl({ url: 'https://x/dsm.tif' });
@@ -99,16 +107,19 @@ test('Online-COG: jedes System mit EPSG-Code und 8/16/32 Bit, als Unterzeile mit
   assert.ok(rows[3].slider, 'Transparenz für Raster');
   rows[3].onToggle();
   assert.equal(layers.list().find((entry) => entry.name === 'Mein DOP').visible, false);
+  rows[0].onRename('DSM Aletsch');
+  assert.equal(layers.getRowControls().sublayers[0].name, 'DSM Aletsch');
+  rows[0].onRename('dsm.tif');
   rows[3].onRemove();
   assert.deepEqual(layers.list().map((entry) => entry.name), ['lv03.tif', 'wide.tif', 'dsm.tif']);
 });
 
-test('Online-COPC: LV95 laut WKT als Punktwolke, ohne WKT abgelehnt', async () => {
+test('Online-COPC: LV95 laut WKT als Punktwolke, ohne WKT an den Koordinaten erkannt', async () => {
   const created = [];
   const layers = createImportedLayers({
     readCopc: async (url) =>
       url.includes('nowkt')
-        ? { min: [2_600_000, 1_200_000, 500], max: [2_601_000, 1_201_000, 900], wkt: null, points: 10 }
+        ? { min: [url.includes('utm') ? 400_000 : 2_600_000, 1_200_000, 500], max: [url.includes('utm') ? 401_000 : 2_601_000, 1_201_000, 900], wkt: null, points: 10 }
         : { min: [2_600_000, 1_200_000, 500], max: [2_601_000, 1_201_000, 900], wkt: LV95_WKT, points: 1234567 },
     createPointCloud: (descriptor, { index }) => {
       const module = { descriptor, entries: index.entries(), init() {}, enable() {}, disable() {}, destroy() {} };
@@ -123,7 +134,9 @@ test('Online-COPC: LV95 laut WKT als Punktwolke, ohne WKT abgelehnt', async () =
   assert.equal(created[0].descriptor.product, 'pointcloud');
   assert.equal(created[0].entries[0].pointcloud, 'https://x/cloud.copc.laz');
   assert.match(layers.getRowControls().sublayers[0].info, /COPC/);
-  await assert.rejects(layers.importUrl({ url: 'https://x/nowkt.copc.laz' }), /no coordinate system/);
+  const plain = await layers.importUrl({ url: 'https://x/nowkt.copc.laz' });
+  assert.equal(layers.sourceOf(plain.id).epsg, 2056);
+  await assert.rejects(layers.importUrl({ url: 'https://x/utm-nowkt.copc.laz' }), /no coordinate system/);
 });
 
 test('Lokale Dateien stehen mit darunter; Ausschalten versteckt sie, Einschalten zeigt sie wieder', () => {
@@ -131,7 +144,9 @@ test('Lokale Dateien stehen mit darunter; Ausschalten versteckt sie, Einschalten
   const api = {
     setVisible: (id, on) => visible.set(id, on),
     remove: (id) => visible.delete(id),
+    rename: (id, name) => renamed.push([id, name]),
   };
+  const renamed = [];
   const row = (id) => ({
     id,
     name: `${id}.geojson`,
@@ -150,6 +165,8 @@ test('Lokale Dateien stehen mit darunter; Ausschalten versteckt sie, Einschalten
   layers.setLocalFiles([row('f1')], api);
   layers.enable();
   assert.equal(visible.get('f1'), true, 'beim Einschalten wieder gezeigt');
+  sub.onRename('Gletscherrand');
+  assert.deepEqual(renamed, [['f1', 'Gletscherrand']]);
   sub.onRemove();
   assert.equal(visible.has('f1'), false);
 });
@@ -241,7 +258,7 @@ test('Lokaler COG: gelesen über File.slice, steht als "Lokale Datei", ohne Pseu
   assert.equal(layers.list()[0].origin, 'local');
   await assert.rejects(layers.importFile(new File(['x'], 'notiz.txt')), ImportError);
   await assert.rejects(
-    createImportedLayers({ open: async () => cogDouble({ epsg: null }), marks: marksDouble() }).importFile(local),
+    createImportedLayers({ open: async () => cogDouble({ epsg: null, originX: 500, originY: 900 }), marks: marksDouble() }).importFile(local),
     /no coordinate system/,
   );
 });

@@ -234,6 +234,15 @@ export function createDrawOrder({
       notify();
       return true;
     },
+    /** Die eigene Reihenfolge als Wert (Projektdatei). */
+    snapshot: () => structuredClone(user),
+    restore(saved) {
+      const clean = {};
+      for (const [parent, list] of Object.entries(saved ?? {})) if (Array.isArray(list)) clean[parent] = list.map(String);
+      user = migrate(clean);
+      persist();
+      notify();
+    },
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {};
       listeners.add(listener);

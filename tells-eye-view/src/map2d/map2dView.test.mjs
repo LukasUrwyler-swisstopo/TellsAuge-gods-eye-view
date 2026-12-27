@@ -13,6 +13,7 @@ import {
   swissShare,
   worldOutline,
 } from './map2dView.js';
+import { DARK_CANVAS_TONE } from '../maps/basemapControl.js';
 import { ensureProjection, resolveProjection, transformerFor } from './projections.js';
 
 test('Statuszeile: zuerst die Projektion der Karte (kurz), dann WGS 84', () => {
@@ -82,4 +83,10 @@ test('die Anwendung hängt die 2D-Karte an Navigieren und hält den Globus dabei
   assert.match(globe, /<ProjectionControl \/>/);
   const style = readFileSync(new URL('../../style.css', import.meta.url), 'utf8');
   assert.match(style, /@import '\.\/src\/ui\/styles\/map2d\.css';/);
+});
+
+test('Dark Canvas der 2D-Karte dunkelt gleich stark ab wie der Globus', () => {
+  const css = readFileSync(new URL('../ui/styles/map2d.css', import.meta.url), 'utf8');
+  const filter = /is-dark-canvas \.map2d-ground \{\s*filter: ([^;]+);/.exec(css)?.[1];
+  assert.equal(filter, `grayscale(${1 - DARK_CANVAS_TONE.saturation}) brightness(${DARK_CANVAS_TONE.brightness}) contrast(${DARK_CANVAS_TONE.contrast})`);
 });

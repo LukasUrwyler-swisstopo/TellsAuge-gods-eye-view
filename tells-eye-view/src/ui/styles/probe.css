@@ -7,14 +7,13 @@
 #analysis-ribbon,
 #heights-ribbon,
 #pointcloud-ribbon,
+#project-ribbon,
 #view-ribbon,
 #selection-ribbon,
 #create-features-ribbon,
-#edit-ribbon,
 #attributes-ribbon,
 #create-ribbon,
-#data-ribbon,
-#share-ribbon {
+#data-ribbon {
   display: none;
 }
 

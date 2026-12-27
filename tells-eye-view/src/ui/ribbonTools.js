@@ -28,7 +28,6 @@ export const PANE_TOOLS = Object.freeze(
     'profile',
     'dsm-diff',
     'map-layout',
-    'draw',
     // Nach RustGIS (gisTools/): STAC-Suche, Raster-Darstellung, Gelände,
     // Veränderung & Statistik, Punktwolken.
     'stac-search',
@@ -60,21 +59,19 @@ export const PANE_TOOLS = Object.freeze(
 export const toolTip = ({ label, title }) => (title && title !== label ? `${label}\n${title}` : label);
 
 /**
- * Suche-Werkzeuge: Im Ribbon gewählt, bleibt das Contents Pane aktiv (kein
- * Wechsel ins Pane "Werkzeuge"); "Koordinaten" erscheint dann als Pop-up
+ * Such-Werkzeuge: Im Ribbon gewählt, bleibt das Contents Pane aktiv (kein
+ * Wechsel ins Pane "Werkzeuge"); "Ort / Koordinaten" erscheint dann als Pop-up
  * unter dem Ribbon (CommandDockView.vue), "STAC - Item/Asset" als Register.
  */
 export const STAY_IN_CONTENTS = Object.freeze(new Set(['stac-monitor', 'coordinate-entry']));
 
 /**
- * Reihenfolge der Gruppen wie im Ribbon: Ansicht (vor "Viewer"), Daten,
- * Suche, Selection, Create Features, Edit Features (Vorgabe von Lukas,
- * 2026-12-26: rechts neben Suche), Attributtabelle, Analyse, dann nach Datenart (Vorgabe von Lukas): Raster-DSM/DTM Functions
- * (Höhenraster), DSM/DTM-PointCloud Functions (Punktwolken); Erstellen,
- * Teilen. Raster-DOP Functions (Radiometrie, Spektralindex) sind wieder
- * entfernt (Vorgabe von Lukas, 2026-12-25).
+ * Reihenfolge der Gruppen wie im Ribbon (Vorgabe von Lukas, 2026-12-27):
+ * Projekt, Ansicht, (Projektion/Modell, Viewer), Daten mit den
+ * STAC-Werkzeugen, Analyse, Selection, Create/Edit Features, Attributtabelle,
+ * DSM/DTM-Raster Tools, DSM/DTM-PointCloud Tools, Karte generieren.
  */
-export const TOOL_GROUPS = Object.freeze(['view', 'data', 'search', 'selection', 'createFeatures', 'edit', 'attributes', 'analysis', 'heights', 'pointcloud', 'create', 'share']);
+export const TOOL_GROUPS = Object.freeze(['project', 'view', 'data', 'analysis', 'selection', 'createFeatures', 'attributes', 'heights', 'pointcloud', 'create']);
 
 /**
  * Die Werkzeuge je Ribbon-Gruppe, als Vue-`computed` (Beschriftung in der
@@ -86,7 +83,7 @@ export function useRibbonTools() {
   const display = useDisplayStore();
   const workspace = useWorkspaceStore();
   const globe = useGlobeActionsStore();
-  const { probe, dsmDiff, profileTool, measure, swipe, assetExport, coordinateEntry, mapLayout, gisTools, features, viewHistory } = storeToRefs(display);
+  const { probe, dsmDiff, profileTool, measure, swipe, assetExport, coordinateEntry, mapLayout, gisTools, features, viewHistory, project } = storeToRefs(display);
   const { active, tabs } = storeToRefs(workspace);
   // Ein Register "STAC - Item/Asset 1, 2 …" ist vorne.
   const stacActive = computed(() => tabs.value.find((tab) => tab.id === active.value)?.kind === 'stac-monitor');
@@ -112,35 +109,6 @@ export function useRibbonTools() {
     pressed: gisOpen(id),
     run: () => toggle(id, gisOpen(id), 'openGisTool', 'closeGisTool', id),
   });
-
-  // Suche: "STAC - Item/Asset" zuerst, vor "Ort / Suche" (Vorgabe von Lukas;
-  // im Ribbon steht der Knopf in CommandDockView.vue); die STAC-Suche
-  // (alle Collections von data.geo.admin.ch) gleich daneben.
-  const search = computed(() => [
-    {
-      id: 'stac-monitor',
-      icon: 'monitoring',
-      label: t('STAC GLAMOS/RM'),
-      title: t('Items and assets of the STAC collection ch.swisstopo.spezialbefliegungen (PROD)'),
-      pressed: stacActive.value,
-      // Aktiv: zurück zur Karte (openStacMonitor schaltet um).
-      run: () => toggle('stac-monitor', stacActive.value, 'openStacMonitor'),
-    },
-    gisTool(
-      'stac-search',
-      'travel_explore',
-      t('STAC search'),
-      t('Search STAC catalogues worldwide (swisstopo, Planetary Computer, Earth Search …) in the map view and add COG/COPC as layers'),
-    ),
-    {
-      id: 'coordinate-entry',
-      icon: 'pin_drop',
-      label: t('Coordinates'),
-      title: t('Enter coordinates (WGS 84, LV95 or LV03) and fly there'),
-      pressed: Boolean(coordinateEntry.value?.open),
-      run: () => toggle('coordinate-entry', coordinateEntry.value?.open, 'toggleCoordinateEntry'),
-    },
-  ]);
 
   const analysis = computed(() => [
     {
@@ -195,7 +163,7 @@ export function useRibbonTools() {
       run: () => toggle('dsm-diff', dsmDiff.value?.open, 'openDsmDiff', 'closeDsmDiff'),
   });
 
-  // Raster-DSM/DTM Functions: alles, was ein Höhenraster auswertet.
+  // DSM/DTM-Raster Tools: alles, was ein Höhenraster auswertet.
   // Reihenfolge (Vorgabe von Lukas): Hillshade, Neigung & Exposition, DSM-Differenz,
   // dann Höhenprofil, Höhenlinien, Punkt-Höhen-Zeitreihe, Zonenstatistik.
   const heights = computed(() => [
@@ -208,7 +176,7 @@ export function useRibbonTools() {
     gisTool('zonal-stats', 'query_stats', t('Zonal statistics'), t('Heights, area and volume of a raster inside a drawn area')),
   ]);
 
-  // DSM/DTM-PointCloud Functions: rastern, Statistik, Querprofil, virtuelle Punktwolke (VPC).
+  // DSM/DTM-PointCloud Tools: rastern, Statistik, Querprofil, virtuelle Punktwolke (VPC).
   const pointcloud = computed(() => [
     gisTool('pc-dsm', 'blur_on', t('Rasterize point cloud'), t('DSM, lowest/mean point or point density per cell from a COPC point cloud')),
     gisTool('pc-stats', 'scatter_plot', t('Point cloud statistics'), t('Points, density, heights and classes of a point cloud inside a drawn area')),
@@ -250,8 +218,7 @@ export function useRibbonTools() {
     ];
   });
 
-  // Create Features (Vorgabe von Lukas): neben "KML-draw" (CreateRibbon.vue)
-  // ein neuer Layer mit gewählter Feature-Klasse und "Start Editing" für einen
+  // Create Features (Vorgabe von Lukas): ein neuer Layer mit gewählter Feature-Klasse und "Start Editing" für einen
   // vorhandenen Layer. Gezeichnet wird erst mit "Draw" (Edit Features).
   const createFeatures = computed(() => {
     const session = features.value?.session ?? null;
@@ -268,6 +235,26 @@ export function useRibbonTools() {
         pressed: Boolean(session),
         run: () => (session ? display.act('stopFeatureEdit', true) : activateTool('start-edit', () => revealToolPane('start-edit'), context)),
       },
+      // Eine Gruppe "Create/Edit Features": danach die Werkzeuge zum Editieren.
+      ...edit.value,
+    ];
+  });
+
+  const projectTools = computed(() => {
+    const busy = Boolean(project.value?.busy);
+    return [
+      command('open-project', 'openProject', 'folder_open', t('Open project'), t('Open a Tell’s Auge project file (.tellsauge) and restore everything in it'), busy),
+      command('save-project', 'saveProject', 'save_as', t('Save project as'), t('Save all layers (temporary ones and local files too), settings and the view in one file (.tellsauge)'), busy),
+      // Der Link zur Ansicht gehört zum Projekt (Vorgabe von Lukas, 2026-12-27).
+      {
+        id: 'share-link',
+        icon: 'link',
+        label: t('Copy link'),
+        title: t('Create a link to this view and copy it'),
+        pressed: false,
+        run: () => globe.act('share'),
+      },
+      command('close-project', 'closeProject', 'logout', t('Close project'), t('Close Tell’s Auge; asks first whether the project should be saved'), busy),
     ];
   });
 
@@ -276,6 +263,16 @@ export function useRibbonTools() {
     command('view-next', 'nextView', 'arrow_forward', t('Next view'), t('Forward again after "Previous view"'), !viewHistory.value?.canForward),
     command('view-last-asset', 'zoomToLastAsset', 'history', t('Last asset'), t('Back to the asset or layer last zoomed to'), !viewHistory.value?.hasAsset),
     command('view-switzerland', 'zoomToSwitzerland', 'flag', t('Zoom to Switzerland'), t('Show the whole of Switzerland'), false),
+    { ...command('view-places', 'togglePlaces', 'bookmark', t('Bookmarks'), t('Create bookmarks of the current view and zoom to them'), false), pressed: Boolean(viewHistory.value?.placesOpen) },
+    // Ein Werkzeug für Ortssuche und Koordinaten (Vorgabe von Lukas, 2026-12-27).
+    {
+      id: 'coordinate-entry',
+      icon: 'search',
+      label: t('Place / coordinates'),
+      title: t('Search a place, choose whole Switzerland, regions, cities or glaciers, or enter coordinates (WGS 84, LV95 or LV03)'),
+      pressed: Boolean(coordinateEntry.value?.open),
+      run: () => toggle('coordinate-entry', coordinateEntry.value?.open, 'toggleCoordinateEntry'),
+    },
   ]);
 
   const edit = computed(() => {
@@ -319,8 +316,7 @@ export function useRibbonTools() {
     command('visualize-statistics', 'openAttributeChart', 'insert_chart', t('Visualize Statistics'), t('Chart of the chosen fields: histogram, bars, box plot or scatter plot'), false),
   ]);
 
-  // Erstellen: Zeichnen bringt eigene Bedienelemente mit (CreateRibbon.vue,
-  // DrawControls.vue); hier die übrigen Werkzeuge der Gruppe.
+  // Karte generieren.
   const create = computed(() => [
     {
       id: 'map-layout',
@@ -336,7 +332,7 @@ export function useRibbonTools() {
   const data = computed(() => [
     {
       id: 'import',
-      icon: 'upload_file',
+      icon: 'note_add',
       label: t('Add Data'),
       title: t(
         'Import GeoJSON, KML, KMZ, GPX, COG (.tif) or COPC (.laz) — from this computer or online. Local files stay on this device.',
@@ -349,22 +345,27 @@ export function useRibbonTools() {
       id: 'export',
       icon: 'download',
       label: t('Export'),
-      title: t('Download the assets of all flights in the map view, or GDAL/PDAL commands for the view only'),
+      title: t('Export the layers of the contents pane: coordinate system, extent, format, only selected features'),
       pressed: Boolean(assetExport.value?.open),
       run: () => toggle('export', assetExport.value?.open, 'openAssetExport', 'closeAssetExport'),
     },
-  ]);
-
-  const share = computed(() => [
+    // Rechts daneben STAC: Suche in allen Katalogen und der Monitor.
+    gisTool(
+      'stac-search',
+      'travel_explore',
+      t('STAC search'),
+      t('Search STAC catalogues worldwide (swisstopo, Planetary Computer, Earth Search …) in the map view and add COG/COPC as layers'),
+    ),
     {
-      id: 'share-link',
-      icon: 'link',
-      label: t('Copy link'),
-      title: t('Create a link to this view and copy it'),
-      pressed: false,
-      run: () => globe.act('share'),
+      id: 'stac-monitor',
+      icon: 'monitoring',
+      label: t('STAC GLAMOS/RM'),
+      title: t('Items and assets of the STAC collection ch.swisstopo.spezialbefliegungen (PROD)'),
+      pressed: stacActive.value,
+      // Aktiv: zurück zur Karte (openStacMonitor schaltet um).
+      run: () => toggle('stac-monitor', stacActive.value, 'openStacMonitor'),
     },
   ]);
 
-  return { view, search, analysis, heights, pointcloud, selection, createFeatures, edit, attributes, create, data, share };
+  return { project: projectTools, view, analysis, heights, pointcloud, selection, createFeatures, attributes, create, data };
 }

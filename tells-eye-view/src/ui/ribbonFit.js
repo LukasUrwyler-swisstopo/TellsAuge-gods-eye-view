@@ -8,6 +8,7 @@
 
 /** Gruppen, die schrumpfen dürfen; "Viewer" und "Projektion/Modell" bleiben gross. */
 export const RIBBON_FIT_GROUPS = Object.freeze([
+  'project-ribbon',
   'view-ribbon',
   'data-ribbon',
   'location-bar',
@@ -16,10 +17,8 @@ export const RIBBON_FIT_GROUPS = Object.freeze([
   'pointcloud-ribbon',
   'selection-ribbon',
   'create-features-ribbon',
-  'edit-ribbon',
   'attributes-ribbon',
   'create-ribbon',
-  'share-ribbon',
 ]);
 /** Kleine Schaltflächen je Spalte. */
 export const RIBBON_ROWS = 3;
@@ -30,7 +29,9 @@ export const ICON_ROWS = 2;
  * Symbolen; Name und Beschreibung im Infotext (Vorgabe von Lukas, 2026-12-26).
  */
 export const MAX_LARGE_TOOLS = 3;
-export const baseLevel = (count) => (count > MAX_LARGE_TOOLS ? 2 : 0);
+/** Immer klein, auch mit weniger Werkzeugen (Vorgabe von Lukas, 2026-12-27). */
+const ALWAYS_SMALL = new Set(['project-ribbon']);
+export const baseLevel = (count, id = '') => (count > MAX_LARGE_TOOLS || ALWAYS_SMALL.has(id) ? 2 : 0);
 export const RIBBON_SIZES = Object.freeze(['large', 'compact', 'icons', 'tight']);
 
 const toolCount = (el) =>
@@ -98,16 +99,19 @@ export function attachRibbonFit(dock, { margin = 8, win = globalThis.window } = 
     frame = 0;
     try {
       const list = groups();
-      for (const el of list) applyRibbonSize(el, baseLevel(toolCount(el)));
+      for (const el of list) applyRibbonSize(el, baseLevel(toolCount(el), el.id));
       if (list.length && !fits()) {
         // Visuelle Reihenfolge (CSS order), nicht die im DOM.
         list.sort((a, b) => a.offsetLeft - b.offsetLeft);
         for (const { group, level } of ribbonFitSteps(list, toolCount)) {
-          if (level <= baseLevel(toolCount(group))) continue;
+          if (level <= baseLevel(toolCount(group), group.id)) continue;
           applyRibbonSize(group, level);
           if (fits()) break;
         }
       }
+      // "Projektion/Modell" (eigenes Element) steht rechts neben "Projekt" und "Ansicht" (arcgis.css).
+      const before = list.filter((el) => ['project-ribbon', 'view-ribbon'].includes(el.id)).reduce((sum, el) => sum + (el.offsetWidth || 0), 0);
+      if (before) win.document?.documentElement?.style.setProperty('--agp-before-projection-w', `${before}px`);
       lastWidth = dock.offsetWidth;
     } catch (error) {
       console.warn('[Ribbon] Anpassen an die Fensterbreite fehlgeschlagen', error);

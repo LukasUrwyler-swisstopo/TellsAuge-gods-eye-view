@@ -182,6 +182,13 @@ const indexText = computed(() => {
               <option v-for="locale in locales" :key="locale.code" :value="locale.code">{{ locale.name }}</option>
             </select>
           </label>
+          <label class="settings-row">
+            <span class="settings-label">{{ t('Appearance') }}</span>
+            <select class="settings-select" :value="settings?.appearance ?? 'dark'" @change="set('appearance', $event.target.value)">
+              <option value="dark">{{ t('Dark mode') }}</option>
+              <option value="light">{{ t('Light mode') }}</option>
+            </select>
+          </label>
           <div class="settings-row settings-row--stack">
             <span class="settings-label">{{ t('Services & API keys') }}</span>
             <template v-if="keysAvailable">

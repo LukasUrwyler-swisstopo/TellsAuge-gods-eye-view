@@ -10,12 +10,12 @@ https://github.com/bilawalsidhu/gods-eye-view) isoliert:
   für den Kindprozess entfernt.
 * `npm ci` nur, wenn node_modules fehlt oder sich package-lock.json / die
   Node-Version geändert hat.
-* Freien Port ab 4173 suchen, Server nur an 127.0.0.1 binden, Browser öffnen,
-  sobald der Server antwortet.
+* Freien Port ab 4173 suchen, Server nur an 127.0.0.1 binden und ein neues
+  Browserfenster öffnen, sobald der Server antwortet.
 
 Nur Python-Standardbibliothek (Python >= 3.10).
 
-Aufruf:  python main/main.py [--port 4173] [--no-browser] [--update] [--reinstall]
+Aufruf:  python main/main.py [--port 4173] [--no-browser] [--window] [--update] [--reinstall]
                              [--fresh] [--doctor]
          (üblich: Verknüpfung "Tell's Auge" bzw. bat\TellsAuge.bat)
 """
@@ -23,6 +23,7 @@ Aufruf:  python main/main.py [--port 4173] [--no-browser] [--update] [--reinstal
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import logging
 import os
@@ -30,14 +31,18 @@ import platform
 import secrets
 import shutil
 import socket
+import re
 import subprocess
+import threading
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
 import webbrowser
+import winreg
 import zipfile
+from ctypes import wintypes
 from pathlib import Path
 
 # --- Konfiguration ---------------------------------------------------------
@@ -63,6 +68,12 @@ INSTALL_STAMP = RUNTIME_DIR / "install.stamp"
 STAC_MONITOR_DIR = BASE_DIR / "stac-monitor"
 STAC_BRIDGE_SCRIPT = BASE_DIR / "stac" / "stac_bridge.py"
 STAC_BRIDGE_PORT = 4290  # ausserhalb des Vite-Suchbereichs ab DEFAULT_PORT
+
+# Titel des Browserfensters (tells-eye-view/index.html), mit beiden Apostrophen.
+WINDOW_TITLE = re.compile(r"Tell['’]s Auge", re.IGNORECASE)
+
+# Browser (Programmname), die `--new-window` kennen; Firefox hat eine eigene Schreibweise.
+NEW_WINDOW_BROWSERS = {"msedge", "chrome", "brave", "vivaldi", "opera", "launcher", "chromium"}
 
 log = logging.getLogger("gev-launcher")
 
@@ -138,6 +149,8 @@ def child_env(port: int | None = None) -> dict[str, str]:
     # Chrome für Puppeteer wird nur für QA-Tests gebraucht (wie Pinokio-Installer).
     env["PUPPETEER_SKIP_DOWNLOAD"] = "1"
     if port is not None:
+        # "Projekt schliessen" darf den Server beenden (server/standalone/quit.js).
+        env["GEV_LAUNCHER"] = "1"
         env["HOST"] = HOST
         env["PORT"] = str(port)
     return env
@@ -339,7 +352,109 @@ def start_stac_bridge() -> tuple[subprocess.Popen | None, dict[str, str]]:
     return proc, {"GEV_STAC_BRIDGE_PORT": str(port), "GEV_STAC_BRIDGE_TOKEN": token}
 
 
-def start_server(start_port: int, open_browser: bool) -> int:
+def default_browser() -> Path | None:
+    """Programmdatei des Standardbrowsers, sonst ein installierter Browser (Registry, nur gelesen).
+
+    Der eingetragene Standard kann ins Leere zeigen, z.B. wenn Edge deinstalliert ist.
+    """
+    def read(root: int, path: str, name: str = "") -> str:
+        try:
+            with winreg.OpenKey(root, path) as key:
+                return str(winreg.QueryValueEx(key, name)[0])
+        except OSError:
+            return ""
+
+    windows = r"Software\Microsoft\Windows"
+    prog_id = read(winreg.HKEY_CURRENT_USER, rf"{windows}\Shell\Associations\UrlAssociations\http\UserChoice", "ProgId")
+    commands = [read(winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\shell\open\command")] if prog_id else []
+    for name in ("chrome", "msedge", "firefox", "brave"):
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            commands.append(read(root, rf"{windows}\CurrentVersion\App Paths\{name}.exe"))
+    for command in commands:
+        match = re.match(r'\s*"?([^"]+?\.exe)', command, re.IGNORECASE)
+        exe = Path(os.path.expandvars(match.group(1))) if match else None
+        if exe and exe.is_file():
+            return exe
+    return None
+
+
+def open_browser_window(url: str) -> None:
+    """Tell's Auge in einem neuen Browserfenster öffnen, nie als Tab eines offenen.
+
+    `webbrowser.open` übergibt die Adresse unter Windows nur dem System, und
+    der Browser macht daraus einen Tab. Darum den Standardbrowser direkt starten.
+    """
+    exe = default_browser()
+    name = exe.stem.lower() if exe else ""
+    flag = "-new-window" if name == "firefox" else "--new-window" if name in NEW_WINDOW_BROWSERS else None
+    if exe and flag:
+        try:
+            subprocess.Popen([str(exe), flag, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            log.info("Neues Browserfenster: %s", exe.name)
+            return
+        except OSError as exc:
+            log.warning("%s nicht gestartet (%s) – Standardweg.", exe.name, exc)
+    webbrowser.open(url, new=1)
+
+
+def enter_fullscreen(timeout_s: float = 30.0) -> bool:
+    """Das Browserfenster von Tell's Auge in den Vollbildmodus schalten (F11).
+
+    Eine Webseite darf das nicht selbst, und --start-fullscreen wirkt nicht,
+    wenn der Browser schon läuft. Darum die Taste F11 – nur, wenn das Fenster
+    von Tell's Auge vorne ist und noch nicht den ganzen Bildschirm füllt.
+    """
+    user32 = ctypes.WinDLL("user32")
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.MonitorFromWindow.restype = wintypes.HMONITOR
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    def text(func, hwnd) -> str:
+        buffer = ctypes.create_unicode_buffer(512)
+        func(hwnd, buffer, 512)
+        return buffer.value
+
+    def is_app(hwnd) -> bool:
+        # Chrome/Edge bzw. Firefox; das Konsolenfenster heisst auch "Tell's Auge".
+        return bool(hwnd) and text(user32.GetClassNameW, hwnd) in ("Chrome_WidgetWin_1", "MozillaWindowClass") and WINDOW_TITLE.search(text(user32.GetWindowTextW, hwnd)) is not None
+
+    def is_full(hwnd) -> bool:
+        rect = wintypes.RECT()
+        info = MonitorInfo(cbSize=ctypes.sizeof(MonitorInfo))
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))
+        m = info.rcMonitor
+        return (rect.left, rect.top, rect.right, rect.bottom) == (m.left, m.top, m.right, m.bottom)
+
+    try:
+        end = time.monotonic() + timeout_s
+        while time.monotonic() < end:
+            hwnd = user32.GetForegroundWindow()
+            if is_app(hwnd):
+                time.sleep(0.6)  # das Fenster fertig aufgehen lassen
+                if user32.GetForegroundWindow() != hwnd:
+                    continue
+                if not is_full(hwnd):
+                    vk_f11, key_up = 0x7A, 0x0002
+                    user32.keybd_event(vk_f11, 0, 0, 0)
+                    user32.keybd_event(vk_f11, 0, key_up, 0)
+                log.info("Vollbildmodus (F11 beendet ihn).")
+                return True
+            time.sleep(0.25)
+        log.info("Vollbildmodus: Browserfenster nicht im Vordergrund – F11 von Hand drücken.")
+    except OSError as exc:
+        log.warning("Vollbildmodus nicht möglich: %s", exc)
+    return False
+
+
+def start_server(start_port: int, open_browser: bool, fullscreen: bool = True) -> int:
     port = find_free_port(start_port)
     url = f"http://{HOST}:{port}/"
     vite = REPO_DIR / "node_modules" / "vite" / "bin" / "vite.js"
@@ -357,7 +472,9 @@ def start_server(start_port: int, open_browser: bool) -> int:
         if wait_until_ready(proc, url):
             log.info("Bereit: %s  (Beenden mit Ctrl+C)", url)
             if open_browser:
-                webbrowser.open(url)
+                open_browser_window(url)
+                if fullscreen:
+                    threading.Thread(target=enter_fullscreen, daemon=True).start()
         elif proc.poll() is None:
             log.warning("Server antwortet nach %ds noch nicht – läuft weiter.", READY_TIMEOUT_S)
         return proc.wait()
@@ -374,6 +491,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Tell's Auge starten")
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help="Startport (Default 4173)")
     p.add_argument("--no-browser", action="store_true", help="Browser nicht automatisch öffnen")
+    p.add_argument("--window", action="store_true", help="Im Fenster statt im Vollbildmodus (F11) starten")
     p.add_argument("--update", action="store_true", help="Projekt per git pull aktualisieren (nur vorwärts)")
     p.add_argument("--reinstall", action="store_true", help="npm ci erzwingen")
     p.add_argument("--fresh", action="store_true", help="Vite-Cache vor dem Start löschen")
@@ -397,7 +515,7 @@ def main() -> int:
             return 0
         if args.fresh:
             clear_vite_cache()
-        return start_server(args.port, open_browser=not args.no_browser)
+        return start_server(args.port, open_browser=not args.no_browser, fullscreen=not args.window)
     except LauncherError as exc:
         log.error("%s", exc)
         return 1

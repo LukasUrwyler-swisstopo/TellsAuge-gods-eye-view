@@ -351,7 +351,7 @@ const ticks = computed(() => {
 // Assets im Kartenausschnitt: gelbe Markierungen, ein Klick stellt die Zeit
 // auf ihr Datum. Liegen mehrere näher beisammen, als die Maus trifft, teilen
 // sie sich eine Markierung mit Anzahl; jeder Klick geht zur nächsten weiter.
-const ASSET_GAP_PX = 11;
+const ASSET_GAP_PX = 16;
 const SWISS_DATE = Object.freeze({ day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
 const MAX_TIP_LINES = 12;
 const isShown = (mark) =>
@@ -378,7 +378,7 @@ const assetMarks = computed(() => {
     if (mark.time < start || mark.time > end) continue;
     const px = (place(mark.time) / 100) * width;
     const last = clusters.at(-1);
-    if (last && px - last.from < ASSET_GAP_PX) {
+    if (last && px - (last.from + last.to) / 2 < ASSET_GAP_PX) {
       last.marks.push(mark);
       last.to = px;
     } else clusters.push({ from: px, to: px, marks: [mark] });
@@ -386,11 +386,14 @@ const assetMarks = computed(() => {
   return clusters.map(({ from, to, marks }) => {
     const lines = marks.flatMap(assetLines);
     const more = lines.length - MAX_TIP_LINES;
+    // Steht die Zeit auf einem der Assets, liegt die Markierung genau dort, sonst in der Mitte.
+    const current = marks.find((mark) => mark.time === time.value.timeMs);
     return {
       key: marks[0].key,
       marks,
-      left: `${((from + to) / 2 / width) * 100}%`,
+      left: current ? `${place(current.time)}%` : `${((from + to) / 2 / width) * 100}%`,
       shown: marks.some(isShown),
+      current: Boolean(current),
       tip: [
         ...lines.slice(0, MAX_TIP_LINES),
         ...(more > 0 ? [t('… and {n} more', { n: more })] : []),
@@ -403,6 +406,14 @@ const showAssets = ({ marks }) => {
   const exact = marks.findIndex((mark) => mark.time === time.value.timeMs);
   const current = exact >= 0 ? exact : marks.findIndex(isShown);
   store.showAsset(marks[(current + 1) % marks.length]);
+};
+
+// Der Knopf liegt als Ring über der gezeigten Markierung: Ein Klick darauf (ohne
+// Ziehen) geht wie ein Klick auf die Markierung zur nächsten Aufnahme weiter.
+let knobTime = null;
+const onKnobClick = () => {
+  const mark = assetMarks.value.find((item) => item.current);
+  if (mark?.marks.length > 1 && knobTime === time.value.timeMs) showAssets(mark);
 };
 
 // Jahreszahlen dezent unter der Spur, am 1. Januar jedes Jahres. Wie dicht,
@@ -519,7 +530,7 @@ const onKey = (event) => {
       ><span v-for="(left, index) in ticks" :key="index" class="world-timeline-tick" :style="{ left }" aria-hidden="true"></span
       ><span v-for="mark in yearMarks" :key="`year:${mark.year}`" class="world-timeline-yearmark" :style="{ left: mark.left }" aria-hidden="true">{{ mark.year }}</span
       ><span class="world-timeline-fill" :style="{ width: `${place(shown)}%` }" aria-hidden="true"></span
-      ><button v-for="mark in assetMarks" :key="mark.key" type="button" tabindex="-1" class="world-timeline-asset" :class="{ 'is-shown': mark.shown, 'is-many': mark.marks.length > 1 }" :style="{ left: mark.left }" :title="mark.tip" :aria-label="mark.tip" @pointerdown.stop @dblclick.stop @click.stop="showAssets(mark)"
+      ><button v-for="mark in assetMarks" :key="mark.key" type="button" tabindex="-1" class="world-timeline-asset" :class="{ 'is-shown': mark.shown, 'is-current': mark.current, 'is-many': mark.marks.length > 1 }" :style="{ left: mark.left }" :title="mark.tip" :aria-label="mark.tip" @pointerdown.stop @dblclick.stop @click.stop="showAssets(mark)"
         ><span v-if="mark.marks.length > 1" aria-hidden="true">{{ mark.marks.length }}</span></button
       ><input
         class="world-timeline-scrub"
@@ -532,6 +543,8 @@ const onKey = (event) => {
         step="any"
         :value="shown"
         @input="scrub"
+        @pointerdown="knobTime = time.timeMs"
+        @click="onKnobClick"
         aria-keyshortcuts="+ - 0"
         @keydown="onKey"
     /></div

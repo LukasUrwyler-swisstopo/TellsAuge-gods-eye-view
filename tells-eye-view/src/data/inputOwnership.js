@@ -26,6 +26,11 @@
  * was issued, so a superseded instance calling `releasePointer` with its own
  * stale lease frees nothing and its successor keeps the pointer.
  *
+ * One exception, declared by the owner itself: a tool that only waits for a
+ * click (choosing an asset in the map) claims with `{ onYield }`. As soon as
+ * another tool wants the pointer, e.g. to draw a perimeter, `onYield` runs, the
+ * waiting tool switches off and releases, and the new claim succeeds.
+ *
  * Ownership is page-scoped, like the layers and handlers it arbitrates.
  */
 
@@ -33,19 +38,25 @@
 
 /** @type {PointerLease|null} */
 let currentLease = null;
+/** @type {(() => void)|null} */
+let yieldCurrent = null;
 let nextLeaseId = 1;
 
 /**
  * Take the pointer for `owner`.
  * @param {string} owner Stable identifier for the claiming tool, e.g. 'draw'.
+ * @param {{onYield?: () => void}} [options] `onYield` must release the lease;
+ *   called when another tool claims the pointer.
  * @returns {PointerLease|null} The lease to release with, or null if the
  *   pointer is already held — including by another instance of the same tool.
  */
-export function claimPointer(owner) {
+export function claimPointer(owner, { onYield = null } = {}) {
   const name = normalizeOwner(owner);
   if (!name) return null;
+  if (currentLease !== null && currentLease.owner !== name) yieldCurrent?.();
   if (currentLease !== null) return null;
   currentLease = Object.freeze({ owner: name, id: nextLeaseId++ });
+  yieldCurrent = onYield;
   return currentLease;
 }
 
@@ -58,6 +69,7 @@ export function claimPointer(owner) {
 export function releasePointer(lease) {
   if (!currentLease || !lease || lease.id !== currentLease.id) return false;
   currentLease = null;
+  yieldCurrent = null;
   return true;
 }
 
@@ -96,6 +108,7 @@ export function isLeaseCurrent(lease) {
 export function resetPointerOwnership() {
   const previous = pointerOwner();
   currentLease = null;
+  yieldCurrent = null;
   return previous;
 }
 

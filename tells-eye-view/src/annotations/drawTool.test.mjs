@@ -96,12 +96,11 @@ test('the Draw control markup carries the ids the tool binds to', () => {
       `shape button ${shape} missing`,
     );
   }
-  // Der Bereich "Werkzeuge" zeigt die Ribbon-Werkzeuge (ToolCatalog), mit
-  // Zeichnen unter "Create".
+  // Kein eigenes KML-Zeichenwerkzeug neben "Create new Feature" (Vorgabe von Lukas).
   assert.ok(
-    read('src/ui/views/LayerPanelsView.vue').includes('<ToolCatalog />') &&
-      read('src/ui/views/panels/ToolCatalog.vue').includes('<DrawControls'),
-    'the Utilities panel renders Draw',
+    !read('src/ui/views/panels/ToolCatalog.vue').includes('<DrawControls') &&
+      !read('src/ui/views/panels/CreateRibbon.vue').includes('data-tool="draw"'),
+    'Draw is not offered next to Create new Feature',
   );
   assert.ok(
     !read('src/ui/views/panels/DisplayPanel.vue').includes('draw-toggle'),

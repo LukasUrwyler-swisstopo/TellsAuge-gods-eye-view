@@ -178,6 +178,8 @@ body.cockpit-mode #world-timeline {
   cursor: pointer;
   min-width: 80px;
   height: 24px;
+  /* Platz für den halben Knopf am Ende der Spur. */
+  margin-inline: 4px 8px;
 }
 
 /* Zoomed, the track's ends fade, as it goes on past them. */
@@ -227,56 +229,70 @@ body.cockpit-mode #world-timeline {
   pointer-events: none;
 }
 
-/* Assets der eingeschalteten Layer im Kartenausschnitt: gelb und anklickbar.
-   Die Trefferfläche ist breiter als der Strich; mehrere tragen ihre Anzahl. */
+/* Assets der eingeschalteten Layer im Kartenausschnitt: feine goldene Punkte,
+   anklickbar. Mehrere Aufnahmen: eine Scheibe mit ihrer Anzahl. Ein Rand in der
+   Farbe der Leiste hebt sie von der Linie ab; die Trefferfläche ist breiter. */
 #world-timeline .world-timeline-asset {
   position: absolute;
   top: 0;
-  width: 12px;
+  width: 16px;
   height: 24px;
-  margin: 0 0 0 -6px;
+  margin: 0 0 0 -8px;
   padding: 0;
   border: 0;
   background: none;
   cursor: pointer;
 }
 #world-timeline .world-timeline-asset::before {
+  --size: 8px;
   position: absolute;
-  top: 4px;
-  left: 4px;
-  width: 4px;
-  height: 16px;
-  border-radius: 2px;
-  background: #ffd23f;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65);
+  top: 50%;
+  left: 50%;
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
+  border-radius: 50%;
+  background: linear-gradient(160deg, #f8df92, #dba92f);
+  box-shadow:
+    0 0 0 1.5px var(--agp-pane, #0b1a22),
+    0 1px 3px 1px rgba(0, 0, 0, 0.35);
   content: '';
+  transition: transform 0.14s ease-out;
 }
 #world-timeline .world-timeline-asset.is-many::before {
-  left: 3px;
-  width: 6px;
+  --size: 14px;
 }
 #world-timeline .world-timeline-asset:hover {
   z-index: 1;
 }
-#world-timeline .world-timeline-asset:hover::before,
-#world-timeline .world-timeline-asset.is-shown::before {
-  top: 1px;
-  height: 22px;
-  background: #ffe88a;
+#world-timeline .world-timeline-asset:hover::before {
+  transform: scale(1.2);
+}
+/* Aufnahme der gezeigten Zeit: feiner goldener Ring. */
+#world-timeline .world-timeline-asset.is-shown:not(.is-current)::before {
   box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.65),
-    0 0 8px rgba(255, 210, 63, 0.9);
+    0 0 0 1.5px var(--agp-pane, #0b1a22),
+    0 0 0 3px #dba92f;
 }
 #world-timeline .world-timeline-asset > span {
   position: absolute;
-  bottom: calc(100% - 5px);
-  left: 50%;
-  color: #ffd23f;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 1;
-  text-shadow: 0 0 2px #000;
-  transform: translateX(-50%);
+  inset: 0;
+  color: #3b2a00;
+  font-size: 9px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
+  text-align: center;
+  pointer-events: none;
+}
+/* Steht die Zeit genau auf einer Aufnahme, ist der Knopf nur ein Ring um sie. */
+#world-timeline .world-timeline-track:has(.world-timeline-asset.is-current) {
+  --knob-fill: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  #world-timeline .world-timeline-asset::before {
+    transition: none;
+  }
 }
 
 /* Jahreszahlen dezent unter der Linie, mit einem feinen Strich am 1. Januar. */
@@ -316,9 +332,13 @@ body.cockpit-mode #world-timeline {
 /* Only the handle takes the pointer as a slider; the track around it takes
    taps, drags and pinches itself. */
 #world-timeline .world-timeline-scrub {
+  /* Der Browser rückt den Knopf an den Enden um seinen halben Durchmesser ein:
+     um so viel breiter liegt seine Mitte genau auf der Zeit, wie die
+     Markierungen und die Jahre. */
+  --knob: 18px;
   position: absolute;
-  inset: 0;
-  width: 100%;
+  inset: 0 auto 0 calc(var(--knob) / -2);
+  width: calc(100% + var(--knob));
   height: 100%;
   margin: 0;
   background: transparent;
@@ -357,35 +377,34 @@ body.cockpit-mode #world-timeline {
 }
 
 #world-timeline .world-timeline-scrub::-webkit-slider-thumb {
-  width: 14px;
-  height: 14px;
-  margin-top: 5px;
+  box-sizing: border-box;
+  width: var(--knob);
+  height: var(--knob);
+  margin-top: 3px;
   border: 2px solid var(--accent);
   border-radius: 50%;
-  background: #031018;
-  box-shadow: 0 0 8px rgba(0, 212, 255, 0.6);
+  background: var(--knob-fill, var(--agp-pane, #031018));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   appearance: none;
 }
 
 #world-timeline .world-timeline-scrub::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  box-sizing: border-box;
+  width: var(--knob);
+  height: var(--knob);
   border: 2px solid var(--accent);
   border-radius: 50%;
-  background: #031018;
+  background: var(--knob-fill, var(--agp-pane, #031018));
 }
 
 /* A finger needs a bigger handle. */
 @media (pointer: coarse) {
-  #world-timeline .world-timeline-scrub::-webkit-slider-thumb {
-    width: 22px;
-    height: 22px;
-    margin-top: 1px;
+  #world-timeline .world-timeline-scrub {
+    --knob: 22px;
   }
 
-  #world-timeline .world-timeline-scrub::-moz-range-thumb {
-    width: 20px;
-    height: 20px;
+  #world-timeline .world-timeline-scrub::-webkit-slider-thumb {
+    margin-top: 1px;
   }
 }
 

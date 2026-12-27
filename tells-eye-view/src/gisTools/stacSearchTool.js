@@ -5,8 +5,12 @@ import { openLayerGroup } from '../ui/layerPanel/groupState.js';
 import { createCoverage } from './stacCoverage.js';
 import { expandQuery, rankFields } from './stacKeywords.js';
 import {
-  PROVIDER_GROUPS, STAC_PROVIDERS, THEMES, createAccessChecker, createPcSigner, fetchIndexProviders, isStaticCatalogUrl, isoDate, assetLabel, downloadAsset, isVectorKind, layerAsset, searchItems, searchStaticItems, swissDate, urlKey,
+  FORMATS, formatsOf, PROVIDER_GROUPS, STAC_PROVIDERS, collectionFits, hasFormat, THEMES, createAccessChecker, createPcSigner, fetchIndexProviders, isStaticCatalogUrl, isoDate, assetLabel, downloadAsset, isVectorKind, layerAsset, layerAssets, searchItems, searchStaticItems, swissDate, urlKey,
 } from './stacApi.js';
+import { searchNearest, sortByDistance } from './stacNearest.js';
+import { groupByTopic } from './stacTopics.js';
+import { isInternal } from './publicCopies.js';
+import { createPerimeter, itemTouches } from './stacPerimeter.js';
 
 /**
  * @file Ribbon ▸ Suche ▸ STAC-Suche: Daten aus STAC-Katalogen weltweit
@@ -17,7 +21,8 @@ import {
  * wirklich Daten hat (stacCoverage.js): zuerst filtern Stichwort und Thema die
  * Collections, daraus ergeben sich die Anbieter; "Alle Anbieter" zeigt die
  * Collections aller zusammen. Gesucht wird im Kartenausschnitt; ist dort
- * nichts, im Umkreis, das Nächste zuerst. Zeitraum: alles, ein Jahr oder
+ * nichts, im Umkreis; mit einem gezeichneten Perimeter (stacPerimeter.js) nur
+ * darin, nach dem Datenformat gefiltert; immer das Nächste zur Kartenmitte zuerst. Zeitraum: alles, ein Jahr oder
  * von–bis (13.03.2023).
  *
  * Je Item: hinzoomen, ein Asset als Layer zeigen (COG, COPC in LV95, Shapefile
@@ -28,6 +33,10 @@ import {
 /** Wie oft der Kartenausschnitt bei offenem Werkzeug verglichen wird. */
 const WATCH_MS = 1500;
 const PRESENT_MS = 700;
+/** So viele Seiten weiter suchen, wenn Format oder Perimeter alles einer Seite ausschliessen. */
+const MAX_ROUNDS = 30;
+/** Flugzeit beim Hinzoomen, danach leuchtet das Item auf. */
+const FLY_MS = 1300;
 const KIND_LABELS = Object.freeze({ shapefile: 'Shapefile', geojson: 'GeoJSON' });
 /** Vorwahl, wenn sie zum Stichwort passt: die gebräuchlichen Produkte statt eines Zufallstreffers. */
 const FAVOURITES = Object.freeze(['ch.swisstopo.swissalti3d', 'ch.swisstopo.swissimage-dop10', 'ch.swisstopo.swisssurface3d-raster', 'ch.swisstopo.swisssurface3d']);
@@ -39,12 +48,12 @@ const FAVOURITES = Object.freeze(['ch.swisstopo.swissalti3d', 'ch.swisstopo.swis
  * @param {{provider: object, collections: object[]}[]} groups
  * @returns {{provider: object, list: object[]}[]} beste zuerst
  */
-export function filterCatalog(groups, { keyword = '', theme = 'all' } = {}) {
+export function filterCatalog(groups, { keyword = '', theme = 'all', format = 'all' } = {}) {
   const query = expandQuery(keyword);
   const scored = groups.map(({ provider, collections }) => ({
     provider,
     list: collections
-      .filter((entry) => theme === 'all' || entry.themes.includes(theme))
+      .filter((entry) => (theme === 'all' || entry.themes.includes(theme)) && collectionFits(entry, format))
       .map((entry) => ({ entry, rank: query.length ? rankFields({ ...entry, text: `${entry.text || ''} ${provider.title}` }, query) : 1 }))
       .filter(({ rank }) => rank > 0),
   }));
@@ -79,14 +88,6 @@ export function periodOf({ period, year = '', from = '', to = '' }) {
   return a && b && a > b ? { error: t('"From" is later than "To".') } : { from: a, to: b };
 }
 
-/** Abstand (quadriert, in Grad Breite) der Mitte eines Items zur Kartenmitte. */
-function distanceTo(box, view) {
-  if (!box) return Infinity;
-  const lat = (view[1] + view[3]) / 2;
-  const dx = ((box[0] + box[2]) / 2 - (view[0] + view[2]) / 2) * Math.cos((lat * Math.PI) / 180);
-  return dx * dx + ((box[1] + box[3]) / 2 - lat) ** 2;
-}
-
 function browserStorage() {
   try {
     return globalThis.localStorage ?? null;
@@ -104,6 +105,7 @@ export function createStacSearchTool(ctx) {
   const coverage = createCoverage({ fetchImpl: (...args) => ctx.fetchImpl(...args), access, storage: browserStorage(), onChange: () => presentSoon() });
   let watcher = null;
   let soon = null;
+  let sketch = null;
 
   const custom = () => (state.customUrl ? { id: 'custom', group: 'index', title: state.customUrl.replace(/^https:\/\//, ''), url: state.customUrl, static: isStaticCatalogUrl(state.customUrl), access: 'free' } : null);
   const providers = () => [...STAC_PROVIDERS, ...(indexProviders || []), ...(custom() ? [custom()] : [])];
@@ -154,15 +156,19 @@ export function createStacSearchTool(ctx) {
       id: 'provider',
       type: 'select',
       label: t('Provider'),
-      value: state.providerId,
+      value: sketch ? '@draw' : state.area && state.providerId === 'all' ? '@area' : state.providerId,
       options: [
-        { value: 'all', label: t('All providers with data nearby ({n})', { n: formatNumber(groups.length) }) },
+        { value: 'all', label: state.area ? t('All providers with data nearby (without perimeter)') : t('All providers with data nearby ({n})', { n: formatNumber(groups.length) }) },
+        ...(state.area ? [{ value: '@area', label: t('In the drawn perimeter: all providers ({n})', { n: formatNumber(groups.length) }) }] : []),
+        { value: '@draw', label: state.area ? t('Redraw perimeter …') : t('Draw perimeter …'), strong: true },
         ...options,
         ...(state.providerId === 'custom' && !options.some((entry) => entry.value === 'custom') ? [{ value: 'custom', label: t('Own address'), group: t('Own address') }] : []),
         ...(state.providerId === 'custom' ? [] : [{ value: '@own', label: t('Own STAC API or catalog.json (enter the address) …'), group: t('Own address') }]),
       ],
       hint: [
-        t('{collections} collections from {providers} providers have data within about 350 × 220 km of the map', { collections: formatNumber(count), providers: formatNumber(groups.length) }),
+        state.area
+          ? t('{collections} collections from {providers} providers have data in the drawn perimeter', { collections: formatNumber(count), providers: formatNumber(groups.length) })
+          : t('{collections} collections from {providers} providers have data within about 350 × 220 km of the map', { collections: formatNumber(count), providers: formatNumber(groups.length) }),
         coverage.busy || !indexProviders ? t('still checking: {done} of {total} providers', { done: formatNumber(done), total: formatNumber(total) }) : '',
       ].filter(Boolean).join(' · '),
     };
@@ -171,9 +177,12 @@ export function createStacSearchTool(ctx) {
   function collectionField(groups) {
     const shown = visibleGroups(groups);
     const many = shown.length > 1;
-    const options = shown.flatMap(({ provider, list }) => list.map((entry) => ({ value: keyOf(provider, entry), label: collectionLabel(entry), hint: entry.id, group: many ? provider.title : '' })));
+    // Nach Sachthema, darin das Nächste zur Bildmitte zuerst (stacTopics.js).
+    const center = ctx.area?.()?.wgs84 ?? state.area?.bbox ?? null;
+    const topics = groupByTopic(shown.flatMap(({ provider, list }) => list.map((entry) => ({ provider, entry }))), center);
+    const options = topics.flatMap(({ topic, list }) => list.map(({ provider, entry }) => ({ value: keyOf(provider, entry), label: `${collectionLabel(entry)}${many ? ` · ${provider.title}` : ''}`, hint: entry.id, group: t(topic.label) })));
     const busy = coverage.busy || !indexProviders;
-    if (!options.length) options.push({ value: '', label: busy ? t('Looking for data nearby …') : t('Nothing found') });
+    if (!options.length) options.push({ value: '', label: busy ? (state.area ? t('Looking for data in the perimeter …') : t('Looking for data nearby …')) : t('Nothing found') });
     return {
       id: 'collection',
       type: 'select',
@@ -181,7 +190,7 @@ export function createStacSearchTool(ctx) {
       value: state.collection ?? '',
       options,
       disabled: !shown.length,
-      hint: shown.length || busy ? '' : state.keyword.trim() || state.theme !== 'all' ? t('No data nearby matches the keyword and theme: try another word or the theme "All".') : t('No catalogue has data near this map view.'),
+      hint: shown.length || busy ? '' : state.area ? t('No data in the perimeter matches the keyword, theme and format: try another word or "All", or redraw the perimeter.') : state.keyword.trim() || state.theme !== 'all' || state.format !== 'all' ? t('No data nearby matches the keyword, theme and format: try another word or "All".') : t('No catalogue has data near this map view.'),
     };
   }
 
@@ -204,7 +213,7 @@ export function createStacSearchTool(ctx) {
     const groups = matches();
     pickCollection(groups);
     const current = chosen();
-    const keys = [...new Set((state.items || []).flatMap((item) => item.keys))].sort();
+    const keys = [...new Set((state.items || []).flatMap((item) => layerAssets(item.raw).filter((asset) => FORMATS[state.format].kinds?.includes(asset.kind) ?? true).map((asset) => asset.key)))].sort();
     const titleOf = (key) => {
       const asset = state.items.find((item) => item.raw?.assets?.[key])?.raw.assets[key];
       return assetLabel({ ...asset, key });
@@ -213,10 +222,13 @@ export function createStacSearchTool(ctx) {
     const typing = state.period === 'year' ? state.year.length < 4 : state.typing;
     ctx.publish('stac-search', {
       open: true,
-      note: t('Finds data from STAC catalogues worldwide. Only what has data near the map view is listed; move the map to search somewhere else.'),
+      // Pop-up durchsichtig, solange der Perimeter gezeichnet wird (ToolWindow.vue).
+      sketching: sketch ? { hint: t('Draw perimeter: click the vertices; double-click or Enter finishes, Esc cancels.'), cancel: 'cancelSketch' } : null,
+      note: state.area ? t('Only data that touches the drawn perimeter is listed: crossing, overlapping or completely inside.') : t('Finds data from STAC catalogues worldwide. Only what has data near the map view is listed; move the map to search somewhere else.'),
       fields: [
         { id: 'keyword', type: 'text', label: t('Keyword'), value: state.keyword, placeholder: t('e.g. elevation model, orthophoto, Sentinel, glacier, Bern'), submit: 'search' },
         { id: 'theme', type: 'segmented', label: t('Theme'), value: state.theme, options: Object.entries(THEMES).map(([value, label]) => ({ value, label: t(label) })) },
+        { id: 'format', type: 'segmented', label: t('Data format'), value: state.format, options: formatsOf(state.theme).map((value) => ({ value, label: t(FORMATS[value].label) })) },
         providerField(groups),
         ...(state.providerId === 'custom'
           ? [{ id: 'customUrl', type: 'text', label: t('Address'), value: state.customText, placeholder: 'https://…/stac/v1 · https://…/catalog.json', submit: 'loadCustom', hint: t('Paste the address of a STAC API (…/stac/v1) or of a static catalogue (…/catalog.json) and press Enter.') }]
@@ -226,7 +238,7 @@ export function createStacSearchTool(ctx) {
         ...(current?.collection.cloud ? [{ id: 'cloud', type: 'number', label: t('Max. cloud cover (%)'), value: state.maxCloud, min: 0, max: 100, step: 5 }] : []),
         ...(keys.length > 1 ? [{ id: 'assetKey', type: 'select', label: t('Asset for "As layer"'), value: state.assetKey, options: [{ value: 'auto', label: t('Automatic (visual, data …)') }, ...keys.map((key) => ({ value: key, label: titleOf(key) }))] }] : []),
       ],
-      busy: Boolean(controller),
+      busy: Boolean(controller || sketch),
       progress: null,
       message: error && !typing ? { kind: 'warn', text: error } : state.message,
       actions: [
@@ -237,15 +249,16 @@ export function createStacSearchTool(ctx) {
       list: state.items
         ? {
             title: t('Items'),
-            empty: t('No items of this collection nearby.'),
+            empty: state.area ? t('No items of this collection in the perimeter.') : t('No items of this collection nearby.'),
             items: state.items.map((item) => {
-              const asset = layerAsset(item.raw, state.assetKey === 'auto' ? null : state.assetKey);
+              const asset = layerAsset(item.raw, state.assetKey === 'auto' ? null : state.assetKey, state.format);
               const file = asset ?? downloadAsset(item.raw);
               return {
                 id: item.id,
                 title: item.id,
-                subtitle: [swissDate(item.date), item.cloud != null ? `☁ ${formatNumber(item.cloud, { maximumFractionDigits: 0 })} %` : '', asset ? (KIND_LABELS[asset.kind] ?? `${assetLabel(asset)} · ${asset.kind.toUpperCase()}`) : file?.page ? t('download page only, no layer') : t('download only, no layer'), `${item.assets} ${t('assets')}`].filter(Boolean).join(' · '),
+                subtitle: [swissDate(item.date), item.cloud != null ? `☁ ${formatNumber(item.cloud, { maximumFractionDigits: 0 })} %` : '', asset ? (KIND_LABELS[asset.kind] ?? `${assetLabel(asset)} · ${asset.kind.toUpperCase()}`) : file?.page ? t('download page only, no layer') : file ? t('download only, no layer') : Object.values(item.raw?.assets || {}).some(isInternal) ? t('only on the internal server of the provider, not public') : t('download only, no layer'), `${item.assets} ${t('assets')}`].filter(Boolean).join(' · '),
                 click: 'zoom',
+                hover: 'hover',
                 buttons: [
                   { id: 'zoom', icon: 'zoom_in_map', label: t('Zoom to the item') },
                   { id: 'layer', icon: 'layers', label: asset ? t('Show as layer (Imported layers)') : t('Not possible as layer: the provider offers no COG, COPC, shapefile, GeoJSON or KML here'), disabled: !asset },
@@ -262,12 +275,31 @@ export function createStacSearchTool(ctx) {
     if (state) soon ||= setTimeout(present, PRESENT_MS);
   }
 
+  /** Gefiltert: Collections ohne Angabe zu Format oder Thema an ihren Items ablesen. */
+  function learn() {
+    if (state.format !== 'all' || state.theme !== 'all' || state.keyword.trim()) void coverage.learnKinds(providers());
+  }
+
   /** Umkreis prüfen: Schweizer und ausgewählte Anbieter zuerst, dann der STAC Index. */
   async function checkNearby() {
     const view = ctx.area?.()?.wgs84;
-    if (!state || !view) return;
+    if (!state || (!view && !state.area)) return;
+    // Karte verschoben: Collections und Trefferliste nach der neuen Mitte ordnen.
+    const place = view?.map((value) => value.toFixed(3)).join();
+    if (place && place !== state.place) {
+      if (state.place) presentSoon();
+      state.place = place;
+    }
+    if (view && state.items?.length && !controller) {
+      const sorted = sortByDistance(state.items, view);
+      if (sorted.some((item, i) => item !== state.items[i])) {
+        state.items = sorted;
+        presentSoon();
+      }
+    }
     const before = coverage.perimeter;
-    const running = coverage.update(view, providers());
+    const running = coverage.update(view, providers(), state.area);
+    learn();
     // Neuer Umkreis: alte Meldungen gelten nicht mehr; das Weitere meldet `onChange`.
     if (before && before !== coverage.perimeter) {
       state.message = null;
@@ -303,31 +335,64 @@ export function createStacSearchTool(ctx) {
     void checkNearby();
   }
 
-  /** Eine Suche: Kartenausschnitt, sonst Umkreis, sonst Umkreis ohne Zeitraum. */
+  /** Was gelistet wird: zuerst das Datenformat, dann der Perimeter. */
+  function keeper() {
+    const { format, area } = state;
+    return (item) => hasFormat(item.raw, format) && (!area || itemTouches(area, item.raw));
+  }
+
+  /** Items einer STAC-API nach `keep`; schliesst es eine Antwort ganz aus, geht die Suche weiter. */
+  async function searchKept(query, keep) {
+    let found = await searchItems(query);
+    let items = found.items.filter(keep);
+    for (let round = 1; !items.length && found.next && round < MAX_ROUNDS; round += 1) {
+      found = await searchItems({ ...query, start: found.next });
+      items = found.items.filter(keep);
+    }
+    return { ...found, items };
+  }
+
+  /** Eine Suche: gezeichneter Perimeter oder Kartenausschnitt, sonst Umkreis, sonst Umkreis ohne Zeitraum. */
   async function run(current, { from, to }, signal) {
     const view = ctx.area()?.wgs84;
     const maxCloud = current.collection.cloud && state.maxCloud < 100 ? state.maxCloud : null;
-    const find = (bbox, period) => {
+    const { area } = state;
+    const keep = keeper();
+    const find = async (bbox, period) => {
       const common = { bbox, ...period, maxCloud, fetchImpl: ctx.fetchImpl, signal };
-      return current.provider.static ? searchStaticItems({ href: current.collection.id, ...common }) : searchItems({ api: current.provider.url, collection: current.collection.id, ...common });
+      if (current.provider.static) {
+        const found = await searchStaticItems({ href: current.collection.id, ...common });
+        return { ...found, items: found.items.filter(keep) };
+      }
+      return searchKept({ api: current.provider.url, collection: current.collection.id, ...common }, keep);
     };
-    const near = (result) => ({ ...result, items: [...result.items].sort((a, b) => distanceTo(a.bbox, view) - distanceTo(b.bbox, view)) });
-    const inView = await find(view, { from, to });
+    // Nach der Nähe zur Kartenmitte (Vorgabe von Lukas, 2026-12-27).
+    const near = (period, within) => searchNearest((bbox) => find(bbox, period), { view, within, refine: !current.provider.static });
+    if (area) {
+      const inside = async (period) => {
+        const found = await searchNearest((bbox) => find(bbox, period), { view: area.bbox, refine: !current.provider.static });
+        return { ...found, items: sortByDistance(found.items, view ?? area.bbox) };
+      };
+      const hits = await inside({ from, to });
+      if (hits.items.length || !(from || to)) return { ...hits, where: 'area' };
+      return { ...(await inside({ from: '', to: '' })), where: 'any-time' };
+    }
+    const inView = await near({ from, to });
     if (inView.items.length) return { ...inView, where: 'view' };
-    const nearby = await find(coverage.perimeter, { from, to });
-    if (nearby.items.length || !(from || to)) return { ...near(nearby), where: 'nearby' };
-    return { ...near(await find(coverage.perimeter, { from: '', to: '' })), where: 'any-time' };
+    const nearby = await near({ from, to }, coverage.perimeter);
+    if (nearby.items.length || !(from || to)) return { ...nearby, where: 'nearby' };
+    return { ...(await near({ from: '', to: '' }, coverage.perimeter)), where: 'any-time' };
   }
 
   function resultMessage({ items, more, partial, where }) {
     const n = formatNumber(items.length);
     if (!items.length) {
       const cloud = state.maxCloud < 100 ? ` ${t('Raise the cloud cover limit to see more.')}` : '';
-      return { kind: 'warn', text: `${partial ? t('Only part of this static catalogue could be searched; nothing was found nearby.') : t('No items of this collection nearby.')}${cloud}` };
+      return { kind: 'warn', text: `${partial ? (state.area ? t('Only part of this static catalogue could be searched; nothing was found in the perimeter.') : t('Only part of this static catalogue could be searched; nothing was found nearby.')) : state.area ? t('No items of this collection in the perimeter.') : t('No items of this collection nearby.')}${cloud}` };
     }
     if (where === 'any-time') {
       const dates = items.map((item) => item.date).filter(Boolean).sort();
-      return { kind: 'warn', text: t('Nothing in this period. Available nearby: {from} to {to}.', { from: swissDate(dates[0] ?? ''), to: swissDate(dates.at(-1) ?? '') }) };
+      return { kind: 'warn', text: (state.area ? t('Nothing in this period. Available in the perimeter: {from} to {to}.', { from: swissDate(dates[0] ?? ''), to: swissDate(dates.at(-1) ?? '') }) : t('Nothing in this period. Available nearby: {from} to {to}.', { from: swissDate(dates[0] ?? ''), to: swissDate(dates.at(-1) ?? '') })) };
     }
     if (where === 'nearby') return { kind: 'info', text: t('Nothing in the map view itself; {n} items nearby, closest first.', { n }) };
     if (more) return { kind: 'info', text: state.more ? t('The first {n} items; "Load more" shows further ones.', { n }) : t('The first {n} items; zoom in for fewer.', { n }) };
@@ -337,7 +402,7 @@ export function createStacSearchTool(ctx) {
   async function search({ more = false } = {}) {
     const current = chosen();
     const period = periodOf(state);
-    if (!current || period.error || !ctx.area()?.wgs84 || !coverage.perimeter) return;
+    if (!current || period.error || !(state.area || ctx.area()?.wgs84) || !coverage.perimeter) return;
     controller?.abort();
     controller = new AbortController();
     const own = controller;
@@ -348,10 +413,11 @@ export function createStacSearchTool(ctx) {
     present();
     try {
       if (more) {
-        const result = await searchItems({ api: current.provider.url, collection: current.collection.id, bbox: coverage.perimeter, start, maxCloud: state.maxCloud < 100 ? state.maxCloud : null, fetchImpl: ctx.fetchImpl, signal: own.signal });
+        const keep = keeper();
+        const result = await searchKept({ api: current.provider.url, collection: current.collection.id, bbox: coverage.perimeter, start, maxCloud: state.maxCloud < 100 ? state.maxCloud : null, fetchImpl: ctx.fetchImpl, signal: own.signal }, keep);
         if (controller !== own || !state) return;
         const ids = new Set(before.map((item) => item.id));
-        setItems([...before, ...result.items.filter((item) => !ids.has(item.id))], result.next);
+        setItems(sortByDistance([...before, ...result.items.filter((item) => !ids.has(item.id))], ctx.area()?.wgs84 ?? coverage.perimeter), result.next);
         state.message = { kind: 'ok', text: t('{n} items', { n: formatNumber(state.items.length) }) };
       } else {
         const result = await run(current, period, own.signal);
@@ -374,10 +440,19 @@ export function createStacSearchTool(ctx) {
 
   async function showAsLayer(item) {
     const module = ctx.dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module;
-    const asset = layerAsset(item.raw, state.assetKey === 'auto' ? null : state.assetKey);
+    const asset = layerAsset(item.raw, state.assetKey === 'auto' ? null : state.assetKey, state.format);
     if (!module?.importUrl || !asset) return;
     if (isVectorKind(asset.kind)) return showVector(item, asset);
-    const name = `${item.id}${asset.key && asset.key !== 'data' ? ` · ${assetLabel(asset)}` : ''}`;
+    // Original eines ganzen Flugs (publicCopies.js): einmal laden, dann nur noch hinzoomen.
+    const loaded = asset.original && module.list?.().find((entry) => entry.url === asset.href);
+    if (loaded) {
+      await ctx.dataManager.setEnabled(IMPORTED_LAYERS_ID, true, { origin: 'user' });
+      module.updateImport?.(loaded.id, { visible: true });
+      if (item.bbox) ctx.flyToBbox(item.bbox);
+      state.message = { kind: 'ok', text: t('"{name}" is listed under Imported layers in Data Layers.', { name: loaded.name }) };
+      return present();
+    }
+    const name = asset.original ?? `${item.id}${asset.key && asset.key !== 'data' ? ` · ${assetLabel(asset)}` : ''}`;
     // Anbieter und Collection jetzt merken: die Wahl kann sich während des Ladens ändern.
     const origin = chosen();
     state.message = { kind: 'info', text: t('Loading "{name}" …', { name }) };
@@ -386,8 +461,10 @@ export function createStacSearchTool(ctx) {
       const result = await module.importUrl({ url: asset.href, name, kind: asset.kind, sign: signerFor(item), date: item.raw?.properties || null, stac: origin && { ...origin, item: item.raw, asset } });
       await ctx.dataManager.setEnabled(IMPORTED_LAYERS_ID, true, { origin: 'user' });
       openLayerGroup('group:Imported layers');
-      module.flyTo?.(result.id);
-      state.message = { kind: 'ok', text: t('"{name}" is listed under Imported layers in Data Layers.', { name }) };
+      if (asset.original && item.bbox) ctx.flyToBbox(item.bbox);
+      else module.flyTo?.(result.id);
+      const text = t('"{name}" is listed under Imported layers in Data Layers.', { name });
+      state.message = result.zoom ? { kind: 'warn', text: `${text} ${t('The file has no overview levels: it is visible only when zoomed in.')}` } : { kind: 'ok', text };
     } catch (error) {
       state.message = { kind: 'error', text: error instanceof ImportError ? error.message : error?.message || String(error) };
       // Kein Zugriff (CORS, 401/403): diese Collection nicht mehr listen.
@@ -427,7 +504,7 @@ export function createStacSearchTool(ctx) {
   }
 
   async function download(item) {
-    const asset = layerAsset(item.raw, state.assetKey === 'auto' ? null : state.assetKey) ?? downloadAsset(item.raw);
+    const asset = layerAsset(item.raw, state.assetKey === 'auto' ? null : state.assetKey, state.format) ?? downloadAsset(item.raw);
     if (!asset) return;
     try {
       const sign = signerFor(item);
@@ -439,10 +516,50 @@ export function createStacSearchTool(ctx) {
     }
   }
 
+  /** Den Such-Perimeter setzen (`null`: wieder der Umkreis der Karte) und neu prüfen. */
+  function setArea(area) {
+    controller?.abort();
+    controller = null;
+    state.area = area;
+    state.providerId = state.providerId === 'custom' ? 'custom' : 'all';
+    state.message = null;
+    setItems(null);
+    ctx.showPerimeter?.(area);
+    void checkNearby();
+    present();
+  }
+
+  /** "Perimeter zeichnen …": auf dem Globus oder in der 2D-Karte (ctx.sketchArea). */
+  function drawArea() {
+    if (sketch) return;
+    // Die Auswahl hält sonst die Tastatur: Enter und Esc gehören dem Zeichnen.
+    globalThis.document?.activeElement?.blur?.();
+    ctx.showPerimeter?.(null);
+    sketch = ctx.sketchArea?.({
+      onDone: (points) => {
+        sketch = null;
+        if (!state) return;
+        const area = createPerimeter(points, { name: t('STAC search perimeter') });
+        if (area) return setArea(area);
+        ctx.showPerimeter?.(state.area);
+        state.message = { kind: 'warn', text: t('The perimeter needs at least three different vertices.') };
+        present();
+      },
+      onCancel: () => {
+        sketch = null;
+        if (!state) return;
+        ctx.showPerimeter?.(state.area);
+        present();
+      },
+    }) ?? null;
+    if (!sketch) ctx.showPerimeter?.(state.area);
+    present();
+  }
+
   return {
     id: 'stac-search',
     open() {
-      state ||= { providerId: 'all', customText: '', customUrl: '', theme: 'all', collection: null, auto: true, keyword: '', period: 'all', year: '', from: '', to: '', maxCloud: 100, assetKey: 'auto', items: null, more: null, message: null };
+      state ||= { providerId: 'all', customText: '', customUrl: '', area: null, theme: 'all', format: 'all', collection: null, auto: true, keyword: '', period: 'all', year: '', from: '', to: '', maxCloud: 100, assetKey: 'auto', items: null, more: null, message: null };
       present();
       void loadIndex();
       void checkNearby();
@@ -457,7 +574,14 @@ export function createStacSearchTool(ctx) {
       clearInterval(watcher);
       coverage.stop();
       state = null;
+      sketch?.cancel();
+      sketch = null;
+      ctx.showPerimeter?.(null);
       present();
+    },
+    /** Der gezeichnete Perimeter als KML (nur intern), oder null. */
+    get perimeterKml() {
+      return state?.area?.kml ?? null;
     },
     get isOpen() {
       return Boolean(state);
@@ -465,7 +589,12 @@ export function createStacSearchTool(ctx) {
     field(id, value) {
       if (!state) return;
       if (id === 'provider') {
-        state.providerId = value === '@own' ? 'custom' : value;
+        if (value === '@draw') return drawArea();
+        if (value === 'all' && state.area) {
+          state.providerId = 'all';
+          return setArea(null);
+        }
+        state.providerId = value === '@own' ? 'custom' : value === '@area' ? 'all' : value;
         state.auto = true;
         state.message = null;
       } else if (id === 'collection') {
@@ -478,8 +607,21 @@ export function createStacSearchTool(ctx) {
         clearTimeout(customTimer);
         customTimer = setTimeout(() => state && useCustomUrl(), 900);
         return;
-      } else if (id === 'theme' || id === 'keyword') {
+      } else if (id === 'theme' || id === 'keyword' || id === 'format') {
+        const before = state.format;
         state[id] = String(value).slice(0, 80);
+        // Das Thema gibt die möglichen Formate vor; ein Thema mit nur einem wählt es.
+        if (id === 'theme') {
+          const formats = formatsOf(value);
+          if (formats.length === 1) state.format = formats[0];
+          else if (state.fixedFormat || !formats.includes(state.format)) state.format = 'all';
+          state.fixedFormat = formats.length === 1;
+        }
+        if (state.format !== before) {
+          state.assetKey = 'auto';
+          setItems(null);
+        }
+        learn();
         // Der gewählte Anbieter passt nicht mehr: wieder alle.
         if (state.providerId !== 'custom' && !matches().some((group) => group.provider.id === state.providerId)) state.providerId = 'all';
         state.message = null;
@@ -502,11 +644,17 @@ export function createStacSearchTool(ctx) {
       if (id === 'search') void search();
       else if (id === 'more') void search({ more: true });
       else if (id === 'loadCustom') useCustomUrl();
+      else if (id === 'cancelSketch') sketch?.cancel();
       else if (id === 'close') this.close();
       else {
         const item = state.items?.find((entry) => entry.id === payload);
+        // Zeiger über dem Namen: die Bounding Box leuchtet in der Karte kurz auf.
+        if (id === 'hover') ctx.flashBox?.(item?.bbox ?? null);
         if (!item) return;
-        if (id === 'zoom' && item.bbox) ctx.flyToBbox(item.bbox);
+        if (id === 'zoom' && item.bbox) {
+          ctx.flyToBbox(item.bbox);
+          ctx.flashBox?.(item.bbox, { delay: FLY_MS });
+        }
         else if (id === 'layer') void showAsLayer(item);
         else if (id === 'download') void download(item);
       }

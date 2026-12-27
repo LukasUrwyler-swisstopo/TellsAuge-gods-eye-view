@@ -5,14 +5,16 @@
  * wie ESRI ("How Hillshade / Slope / Aspect works") und GDAL gdaldem.
  * Fehlende Nachbarn (Rand, NoData) werden am Mittelpunkt gespiegelt fortgesetzt.
  * Quellen: Horn, B. K. P. (1981): Hill shading and the reflectance map.
- * Proc. IEEE 69(1), 14–47. Burrough & McDonnell (1998): Principles of GIS.
+ * Proc. IEEE 69(1), 14–47. Wahlweise nach Zevenbergen & Thorne (1987), Earth
+ * Surf. Process. Landforms 12, 47–56 (glatteres Gelände, wie gdaldem -alg).
+ * Randzellen wahlweise als NoData (gdaldem ohne -compute_edges). Burrough & McDonnell (1998): Principles of GIS.
  * @module gisTools/terrain
  */
 
 const RAD = Math.PI / 180;
 
 /** Gradienten dz/dx, dz/dy (Horn) einer Zelle; NaN, wenn die Mitte fehlt. */
-function gradients(values, width, height, col, row, resX, resY) {
+function gradients(values, width, height, col, row, resX, resY, { algorithm, edges }) {
   const z = values[row * width + col];
   if (Number.isNaN(z)) return null;
   const raw = (c, r) => (c < 0 || r < 0 || c >= width || r >= height ? Number.NaN : values[r * width + c]);
@@ -24,6 +26,10 @@ function gradients(values, width, height, col, row, resX, resY) {
     const mirror = raw(2 * col - c, 2 * row - r);
     return Number.isNaN(mirror) ? z : 2 * z - mirror;
   };
+  if (!edges) {
+    for (let r = row - 1; r <= row + 1; r += 1) for (let c = col - 1; c <= col + 1; c += 1) if (Number.isNaN(raw(c, r))) return null;
+  }
+  if (algorithm === 'zevenbergen-thorne') return { dzdx: (at(col + 1, row) - at(col - 1, row)) / (2 * resX), dzdy: (at(col, row + 1) - at(col, row - 1)) / (2 * resY) };
   const a = at(col - 1, row - 1);
   const b = at(col, row - 1);
   const c = at(col + 1, row - 1);
@@ -67,7 +73,7 @@ function shade(slope, aspect, azimuth, altitude) {
  *   je gewichtet mit cos²(Exposition − Azimut); Idee: Mark 1992, USGS OFR 92-422.
  * @returns {Float32Array} NaN, wo die Höhe fehlt; Exposition NaN auf flachen Zellen.
  */
-export function terrainDerivative(grid, { mode = 'hillshade', azimuth = 315, altitude = 45, zFactor = 1, multidirectional = false } = {}) {
+export function terrainDerivative(grid, { mode = 'hillshade', azimuth = 315, altitude = 45, zFactor = 1, multidirectional = false, algorithm = 'horn', edges = true } = {}) {
   const { values, width, height, res, cellSize = null } = grid;
   const out = new Float32Array(width * height);
   const directions = multidirectional ? [225, 270, 315, 360] : [azimuth];
@@ -75,7 +81,7 @@ export function terrainDerivative(grid, { mode = 'hillshade', azimuth = 315, alt
     const [resX, resY] = cellSize ? cellSize(row) : [res, res];
     for (let col = 0; col < width; col += 1) {
       const index = row * width + col;
-      const g = gradients(values, width, height, col, row, resX, resY);
+      const g = gradients(values, width, height, col, row, resX, resY, { algorithm, edges });
       if (!g) {
         out[index] = Number.NaN;
         continue;

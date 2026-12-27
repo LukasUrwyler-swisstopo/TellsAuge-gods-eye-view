@@ -124,7 +124,7 @@ test('Suche: nichts im Ausschnitt → das Nächste im Umkreis, falscher Zeitraum
     tool.field('customUrl', 'https://stac.example/v1');
     tool.action('loadCustom');
     await until(() => field('collection').options.length === 2);
-    assert.deepEqual(field('provider').options.map((entry) => entry.value), ['all', 'custom', '@own']);
+    assert.deepEqual(field('provider').options.map((entry) => entry.value), ['all', '@draw', 'custom', '@own']);
     tool.field('keyword', 'Sentinel');
     assert.deepEqual(field('collection').options.map((entry) => entry.value), ['custom|sentinel-global']);
     tool.action('search');

@@ -15,11 +15,18 @@ import {
   autoResolution,
   cogExtent,
   computeDsmDiff,
+  diffStatistics,
   intersectBbox,
 } from './dsmDiff.js';
 import { computeMixedDiff, diffArea, lv95Cog } from './mixedDiff.js';
 import { layerRasters, onImportsChange, resolutionChoices as steps, sourceAbout } from '../gisTools/rasterSources.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
+import { advanced, numberOrNull } from '../gisTools/environment.js';
+import { clipField, takeClip } from '../gisTools/clipAreas.js';
+import { drawnAreas, maskGrid } from '../gisTools/rasterSources.js';
+import { ringBbox } from '../gisTools/zonal.js';
+import { areaKey } from './viewFocus.js';
+import { crsSync } from '../data/crsRegistry.js';
 import { DEFAULT_DIFF_OPACITY, DSM_DIFF_LAYER_ID, dsmDiffTiff, formatVolume } from './dsmDiffLayer.js';
 
 /**
@@ -45,6 +52,8 @@ const DEFAULT_TRANSPARENCY = Math.round((1 - DEFAULT_DIFF_OPACITY) * 100);
 export function initDsmDiffTool({
   viewer,
   dataManager,
+  map2d = null,
+  annotations = null,
   publish,
   connect,
   index = sharedSpecialFlightIndex(),
@@ -55,10 +64,13 @@ export function initDsmDiffTool({
   // Lesen wie die Importe: lokale Dateien und signierte Adressen.
   const fetchImpl = (url, init) => (imports()?.fetch ? imports().fetch(url, init) : baseFetch(url, init));
   let destroyed = false;
+  // Neue oder gelöschte Polygone: die Clipping-Auswahl nachführen.
+  const offAreas = annotations?.onChange?.(() => state && state.stage !== 'busy' && present());
   let offImports = null;
   let state = null;
   let controller = null;
   let offMove = null;
+  let offMove2d = null;
   let offIndex = null;
   /** Verzeichnisstand der aktuellen Liste (neu einlesen → neue Liste). */
   let listedFrom = null;
@@ -68,6 +80,16 @@ export function initDsmDiffTool({
   const heads = new Map();
   const infos = new Map();
 
+  /** Der Ausschnitt von Globus oder 2D-Karte. */
+  const viewNow = () => (map2d?.active ? map2d.viewExtent?.() : viewExtent(viewer));
+  /** Maske: die gewählte gezeichnete Fläche im System `work`, oder null. */
+  const maskIn = (work) => (state?.maskId ? (drawnAreas(annotations?.list?.() || [], undefined, work.forward).find((entry) => entry.id === state.maskId)?.ring ?? null) : null);
+  const cutToMask = (bbox, work) => {
+    const ring = bbox && maskIn(work);
+    return ring ? intersectBbox(bbox, ringBbox(ring)) : bbox;
+  };
+  /** Auf den Ausschnitt begrenzt? Ein Clip-Polygon geht vor. */
+  const inView = () => state.clip && !state.maskId;
   const layer = () => dataManager.layers.get(DSM_DIFF_LAYER_ID)?.module ?? null;
   /** Abmeldung von den Änderungen der Ergebnisse (Contents Pane). */
   let offResults = null;
@@ -108,7 +130,7 @@ export function initDsmDiffTool({
   const assetById = (id) => state?.assets.find((asset) => asset.id === id) ?? null;
   /** Importierte und berechnete Höhenraster im Ausschnitt, in der Form der Befliegungs-Assets. */
   const layerAssets = () => {
-    const { front, unnamed } = layerRasters({ view: state?.extent?.wgs84 ?? null, dataManager, imports: imports() });
+    const { front, unnamed } = layerRasters({ area: state?.extent ?? null, dataManager, imports: imports() });
     return [...front, ...unnamed]
       .filter((source) => !source.difference)
       .map((source) => ({
@@ -165,13 +187,17 @@ export function initDsmDiffTool({
     const b = assetById(state.bId);
     const ready = (asset) => asset && (asset.source || heads.has(asset.href));
     if ((a?.source || b?.source) && ready(a) && ready(b))
-      return { ...diffArea(inputOf(a), inputOf(b), state.clip ? state.extent?.wgs84 ?? null : null), known: true };
+{
+      const info = diffArea(inputOf(a), inputOf(b), inView() ? state.extent?.wgs84 ?? null : null);
+      return { ...info, bbox: cutToMask(info.bbox, info.work), known: true };
+    }
     const cogA = a && heads.get(a.href);
     const cogB = b && heads.get(b.href);
-    const view = state.clip ? state.extent?.lv95 ?? null : null;
+    const view = inView() ? state.extent?.lv95 ?? null : null;
     if (cogA && cogB) {
       let bbox = intersectBbox(cogExtent(cogA), cogExtent(cogB));
       if (bbox && view) bbox = intersectBbox(bbox, view);
+      bbox = cutToMask(bbox, crsSync(2056));
       return { bbox, native: Math.max(cogA.pixelSize, cogB.pixelSize), known: true };
     }
     return { bbox: view, native: null, known: false };
@@ -242,11 +268,14 @@ export function initDsmDiffTool({
   function present() {
     if (destroyed) return;
     if (!state) {
+      annotations?.release?.('dsm-diff');
       // Geschlossen: nur die Ergebnisse (Liste im Pane).
       const list = resultViews();
       publish(list.length ? { open: false, results: list } : null);
       return;
     }
+    const clipping = clipField(annotations, { owner: 'dsm-diff', id: 'maskId', value: state.maskId, label: t('Clipping polygon (optional)'), base: [{ value: '', label: t('No clipping') }] });
+    if (!clipping.options.some((option) => option.value === state.maskId)) state.maskId = '';
     const info = area();
     const resolutions = resolutionChoices(info);
     const chosen = resolutions.find((choice) => choice.id === state.resolution) ?? resolutions[0];
@@ -256,7 +285,9 @@ export function initDsmDiffTool({
           w: km(info.bbox[2] - info.bbox[0]),
           h: km(info.bbox[3] - info.bbox[1]),
           source: info.known
-            ? state.clip
+            ? state.maskId
+              ? t('overlap of the two DSMs within the polygon')
+              : state.clip
               ? t('overlap of the two DSMs within the map view')
               : t('whole overlap of the two DSMs')
             : t('map view'),
@@ -274,6 +305,8 @@ export function initDsmDiffTool({
       resolution: state.resolution,
       resolutions: resolutions.map(({ id, label, disabled }) => ({ id, label, disabled })),
       areaText,
+      clipping,
+      advanced: advancedFields(),
       limitHint: limitHint(chosen, info),
       clip: state.clip,
       progress: state.progress,
@@ -328,12 +361,22 @@ export function initDsmDiffTool({
     const own = layerAssets();
     const preferred = assets.length >= 2 ? [...assets, ...own] : [...own, ...assets];
     assets = [...own, ...assets];
+    // Von Hand gewählte DSM bleiben, auch ausserhalb des Ausschnitts (am Ende der Liste).
+    if (state.picked)
+      for (const id of [state.aId, state.bId]) {
+        const kept = state.assets.find((asset) => asset.id === id && !asset.source);
+        if (kept && !assets.some((asset) => asset.id === id)) assets.push(kept.outside ? kept : { ...kept, outside: true, label: `${labelOf(kept)} · ${t('outside the map view')}` });
+      }
     state.assets = assets;
     state.loading = false;
     const has = (id) => assets.some((asset) => asset.id === id);
-    if (!has(state.aId)) state.aId = preferred[0]?.id ?? null;
-    if (!has(state.bId) || state.bId === state.aId)
-      state.bId = preferred.find((asset) => asset.id !== state.aId)?.id ?? null;
+    if (!state.picked || !has(state.aId)) state.aId = preferred[0]?.id ?? null;
+    if (!state.picked || !has(state.bId) || state.bId === state.aId) {
+      // Möglichst dasselbe Gebiet, sonst das nächste in der Liste.
+      const first = assets.find((asset) => asset.id === state.aId);
+      const others = preferred.filter((asset) => asset.id !== state.aId);
+      state.bId = (others.find((asset) => first && !first.source && !asset.source && areaKey(asset.area) === areaKey(first.area)) ?? others[0])?.id ?? null;
+    }
     if (state.stage !== 'result')
       setMessage(
         assets.length >= 2
@@ -371,6 +414,12 @@ export function initDsmDiffTool({
       bId: null,
       resolution: 'auto',
       clip: true,
+      // Erweiterte Einstellungen.
+      lod: '',
+      offset: '',
+      maxChange: '',
+      maskId: '',
+      picked: false,
       progress: 0,
       message: '',
       messageKind: 'info',
@@ -385,7 +434,7 @@ export function initDsmDiffTool({
       transparency: DEFAULT_TRANSPARENCY,
       resultId: null,
     };
-    state.extent = viewExtent(viewer);
+    state.extent = viewNow();
     present();
     // Der Kartenausschnitt und die Liste folgen der Kamera und dem
     // Verzeichnis (erstes Einlesen, Erneuerung im Hintergrund), solange der
@@ -393,9 +442,15 @@ export function initDsmDiffTool({
     offMove?.();
     offMove = viewer.camera.moveEnd.addEventListener(() => {
       if (!state || state.stage === 'busy') return;
-      state.extent = viewExtent(viewer) ?? state.extent;
+      state.extent = viewNow() ?? state.extent;
       void refreshAssets();
       present();
+    });
+    offMove2d?.();
+    offMove2d = map2d?.onMoveEnd?.(() => {
+      if (!state || state.stage === 'busy' || !map2d.active) return;
+      state.extent = viewNow() ?? state.extent;
+      void refreshAssets();
     });
     offIndex?.();
     offIndex =
@@ -413,7 +468,7 @@ export function initDsmDiffTool({
       /* das Verzeichnis meldet seinen Fehler selbst */
     }
     if (!state) return;
-    state.extent = viewExtent(viewer) ?? state.extent;
+    state.extent = viewNow() ?? state.extent;
     await refreshAssets();
   }
 
@@ -423,12 +478,16 @@ export function initDsmDiffTool({
     if (typeof patch.bId === 'string') state.bId = patch.bId;
     if (typeof patch.resolution === 'string') state.resolution = patch.resolution;
     if (typeof patch.clip === 'boolean') state.clip = patch.clip;
+    for (const key of ['lod', 'offset', 'maxChange']) if (typeof patch[key] === 'string') state[key] = patch[key].slice(0, 80);
+    if (typeof patch.maskId === 'string') takeClip(annotations, 'dsm-diff', patch.maskId, (next) => state && (state.maskId = next), present);
+    // Von Hand gewählt: bleibt, wenn die Karte weiterzieht.
+    if (patch.aId || patch.bId) state.picked = true;
     if (patch.exportFormat === 'cog' || patch.exportFormat === 'tiff') state.exportFormat = patch.exportFormat;
     if (typeof patch.exportName === 'string') state.exportName = patch.exportName.slice(0, 120);
     if (typeof patch.outputName === 'string') state.outputName = patch.outputName.slice(0, 120);
     if (patch.transparency !== undefined && Number.isFinite(Number(patch.transparency)))
       state.transparency = Math.min(95, Math.max(0, Math.round(Number(patch.transparency))));
-    if ('aId' in patch || 'bId' in patch || 'resolution' in patch || 'clip' in patch) {
+    if ('aId' in patch || 'bId' in patch || 'resolution' in patch || 'clip' in patch || 'maskId' in patch) {
       if (state.stage === 'result') state.stage = 'options';
       setMessage('');
     }
@@ -438,13 +497,35 @@ export function initDsmDiffTool({
     present();
   }
 
+  /** Erweiterte Einstellungen auf das Ergebnis: Versatz, Ausreisser, Nachweisgrenze, Maske. */
+  function adjust(result, maskRing) {
+    const [offset, lod, limit] = [numberOrNull(state.offset) ?? 0, numberOrNull(state.lod) ?? 0, numberOrNull(state.maxChange) ?? Infinity];
+    if (!offset && !(lod > 0) && limit === Infinity && !maskRing) return;
+    const { values } = result;
+    for (let i = 0; i < values.length; i += 1) {
+      const v = values[i] + offset;
+      values[i] = Math.abs(v) > limit ? Number.NaN : Math.abs(v) < lod ? 0 : v;
+    }
+    maskGrid(result, { maskRing });
+    result.stats = diffStatistics(values, result.res);
+  }
+
+  /** Felder nur im Pop-up des Werkzeugs (ToolWindow.vue). */
+  function advancedFields() {
+    return [
+      advanced({ id: 'lod', type: 'text', lazy: true, label: t('Level of detection (m): smaller height changes count as 0'), value: state.lod, placeholder: '0', hint: t('E.g. 0.2 m: noise of the two DSMs does not enter the volumes; mean and standard deviation are then calculated with 0, too.') }, ''),
+      advanced({ id: 'offset', type: 'text', lazy: true, label: t('Height offset added to the difference (m)'), value: state.offset, placeholder: '0', hint: t('Corrects a constant shift, e.g. measured on stable ground.') }, ''),
+      advanced({ id: 'maxChange', type: 'text', lazy: true, label: t('Outliers: height changes above (m) become NoData'), value: state.maxChange, placeholder: '–' }, ''),
+    ];
+  }
+
   async function compute() {
     if (!state || state.stage === 'busy') return;
     const a = assetById(state.aId);
     const b = assetById(state.bId);
     if (!a || !b || a.id === b.id) return;
     // Der aktuelle Ausschnitt (nicht der beim Öffnen des Dialogs).
-    state.extent = viewExtent(viewer) ?? state.extent;
+    state.extent = viewNow() ?? state.extent;
     state.stage = 'busy';
     state.progress = 0;
     setMessage(t('Reading the file headers …'));
@@ -461,12 +542,13 @@ export function initDsmDiffTool({
       let bbox;
       let native;
       let work = null;
-      if (mixed) ({ bbox, native, work } = diffArea(inputOf(a), inputOf(b), state.clip ? state.extent?.wgs84 ?? null : null));
+      if (mixed) ({ bbox, native, work } = diffArea(inputOf(a), inputOf(b), inView() ? state.extent?.wgs84 ?? null : null));
       else {
         bbox = intersectBbox(cogExtent(cogA), cogExtent(cogB));
-        if (bbox && state.clip && state.extent) bbox = intersectBbox(bbox, state.extent.lv95);
+        if (bbox && inView() && state.extent) bbox = intersectBbox(bbox, state.extent.lv95);
         native = Math.max(cogA.pixelSize, cogB.pixelSize);
       }
+      bbox = cutToMask(bbox, work ?? crsSync(2056));
       if (!bbox) throw new Error(t('The two DSMs do not overlap here'));
       const res =
         state.resolution === 'auto'
@@ -505,6 +587,8 @@ export function initDsmDiffTool({
           ? await computeDsmDiff({ ...run, cogA, cogB, fetchImpl })
           : await computeMixedDiff({ getCog, fetchImpl }, { ...run, a: inputOf(a), b: inputOf(b), work });
       if (!state) return;
+      adjust(result, maskIn(work ?? crsSync(2056)));
+      if (!result.stats.count) throw new Error(t('No cells are left: check the clipping polygon and the limits in the advanced settings.'));
       const describe = ({ source: _source, ...asset }, info) => ({
         ...asset,
         area: info?.Area || '',
@@ -654,7 +738,9 @@ export function initDsmDiffTool({
   function close() {
     controller?.abort();
     offMove?.();
+    offMove2d?.();
     offMove = null;
+    offMove2d = null;
     offIndex?.();
     offIndex = null;
     offImports?.();
@@ -690,11 +776,14 @@ export function initDsmDiffTool({
       destroyed = true;
       controller?.abort();
       offMove?.();
+      offMove2d?.();
       offMove = null;
+      offMove2d = null;
       offIndex?.();
       offIndex = null;
       offImports?.();
       offImports = null;
+      offAreas?.();
       offResults?.();
       offResults = null;
       disconnect?.();

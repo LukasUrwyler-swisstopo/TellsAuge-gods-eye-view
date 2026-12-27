@@ -5,13 +5,15 @@ import RowSlider from './RowSlider.vue';
 import RowSublayers from './RowSublayers.vue';
 import RowSwitch from './RowSwitch.vue';
 import RowText from './RowText.vue';
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { vClassToggle } from '../rail/classToggle.js';
 import { t } from '../../i18n/index.js';
 import { useGlobeActionsStore } from '../stores/globeActions.js';
 import { applicationPinia } from '../vueRuntime.js';
 import { BASEMAP_OPEN, openGroups, toggleGroup } from './groupState.js';
+import { closedRows, contents, hubIdOf, openMenu, rowKey, toggleRow } from './contentsState.js';
+import { useDisplayStore } from '../stores/display.js';
 
 // The data layer rows under their group headings. LayerPanel presents every
 // value; clicks reach it with the layer id, and it re-reads the live
@@ -27,7 +29,7 @@ const props = defineProps({
   // Unterzeilen (DSM-DIFF): (layerId, subId, 'toggle'|'remove'|'slider', value).
   onSublayer: { type: Function, default: () => {} },
   // Basemap-Auswahl zuunterst ("Hintergrund Modelle", maps/basemapControl.js): die
-  // wählbaren Karten, darunter eigenständig der Schalter "Dark Canvas". Fehlt
+  // wählbaren Karten; der Schalter "Dark Canvas" steht über der Suche. Fehlt
   // sie, entfällt der Abschnitt.
   basemap: { type: Object, default: null },
   onBasemap: { type: Function, default: () => {} },
@@ -38,7 +40,14 @@ const props = defineProps({
   onMoveBy: { type: Function, default: () => {} },
 });
 
-// "Datenebenen ausschalten" zuunterst: dieselbe Aktion wie früher im Ribbon
+// "Dark Canvas" und "Datenebenen ausschalten" stehen zuoberst im Contents Pane,
+// über der Suche (Platz in ContentsHeader.vue; Vorgabe von Lukas, 2026-12-27).
+const quickPlace = ref(null);
+onMounted(() => {
+  quickPlace.value = globalThis.document?.getElementById('contents-quick') ?? null;
+});
+
+// "Datenebenen ausschalten": dieselbe Aktion wie früher im Ribbon
 // (Globus-Aktionen, ui/clearLayersControl.js), samt "läuft"-Zustand.
 const globe = useGlobeActionsStore(applicationPinia());
 const { clearBusy } = storeToRefs(globe);
@@ -64,6 +73,10 @@ const isActive = (item) => Boolean(item.toggle?.classes?.active);
 // Stapel der offenen Überschriften. Eine Zeile ist versteckt, sobald eine
 // ihrer Gruppen zu ist; jede Überschrift zählt die eingeschalteten Ebenen
 // darunter, damit eine eingeklappte Gruppe nichts versteckt.
+/** Suche: der Name des Layers, einer Unterzeile oder einer seiner Gruppen. */
+const wanted = computed(() => contents.search.trim().toLowerCase());
+const found = (name) => String(name || '').toLowerCase().includes(wanted.value);
+const itemFound = (item) => found(item.name) || Boolean(item.controls?.sublayers?.some((sub) => found(sub.name)));
 const entries = computed(() => {
   const list = [];
   const stack = [];
@@ -72,19 +85,39 @@ const entries = computed(() => {
       stack.length = Math.min(stack.length, item.level || 0);
       const heading = {
         item,
-        open: openGroups.has(item.key),
+        open: Boolean(wanted.value) || openGroups.has(item.key),
         active: 0,
+        activeIds: [],
         hidden: stack.some((parent) => !parent.open),
       };
       stack.push(heading);
       list.push(heading);
     } else {
-      if (isActive(item)) for (const heading of stack) heading.active += 1;
+      if (isActive(item))
+        for (const heading of stack) {
+          heading.active += 1;
+          heading.activeIds.push(item.id);
+        }
       list.push({
         item,
         depth: stack.length,
         hidden: stack.some((heading) => !heading.open),
       });
+    }
+  }
+  if (wanted.value) {
+    // Gesucht: nur Treffer und ihre Gruppen; eine gefundene Gruppe zeigt alles darunter.
+    const path = [];
+    for (const entry of list) {
+      if (entry.item.heading) {
+        path.length = Math.min(path.length, entry.item.level || 0);
+        entry.hidden = !(found(entry.item.heading) || path.some((parent) => found(parent.item.heading)));
+        path.push(entry);
+      } else {
+        path.length = Math.min(path.length, entry.depth);
+        entry.hidden = !(itemFound(entry.item) || path.some((parent) => found(parent.item.heading)));
+        if (!entry.hidden) for (const parent of path) parent.hidden = false;
+      }
     }
   }
   // Block eines Group Layers: bis vor die nächste Überschrift gleicher oder
@@ -102,6 +135,19 @@ const entries = computed(() => {
   });
   return list;
 });
+
+// ── Auswahl und Menü der rechten Maustaste (LayerMenu.vue) ──
+const display = useDisplayStore(applicationPinia());
+const call = { toggle: (id) => props.onToggle(id), zoom: (id) => props.onZoom(id), sublayer: (...args) => props.onSublayer(...args), move: (key, delta) => props.onMoveBy(key, delta) };
+function choose(layerId, subId = null) {
+  contents.selected = rowKey(layerId, subId);
+  const id = hubIdOf(layerId, subId);
+  if (id) display.act('chooseContentsLayer', id);
+}
+const layerMenu = (event, item) => openMenu(event, { layerId: item.id, subId: null, item, sub: null, key: item.key, movable: Boolean(item.parent), call });
+const subMenu = (event, item, sub) => openMenu(event, { layerId: item.id, subId: sub.id, item, sub, key: item.key, movable: false, call });
+const groupMenu = (event, entry) => openMenu(event, { layerId: null, subId: null, heading: entry.item.heading, key: entry.item.key, open: entry.open, active: entry.active, activeIds: entry.activeIds, movable: Boolean(entry.item.parent), call });
+const hasDetails = (item) => Boolean(item.controls && !item.controls.hidden);
 
 // ── Darstellungsreihenfolge: Ziehen und Ablegen unter Geschwistern ──
 const dragging = ref(null);
@@ -180,7 +226,7 @@ function moveBy(event, item, delta) {
 
 <template>
   <template
-    v-for="{ item, open, active, hidden, depth } in entries"
+    v-for="{ item, open, active, activeIds, hidden, depth } in entries"
     :key="item.key"
     ><h3
       v-if="item.heading"
@@ -199,6 +245,7 @@ function moveBy(event, item, delta) {
       :draggable="item.parent ? 'true' : undefined"
       :title="item.parent ? t('Drag to change the drawing order (Alt+↑/↓)') : undefined"
       @click="toggleGroup(item.key)"
+      @contextmenu="groupMenu($event, { item, open, active, activeIds })"
       @keydown.enter.prevent="toggleGroup(item.key)"
       @keydown.space.prevent="toggleGroup(item.key)"
       @keydown.alt.up="moveBy($event, item, -1)"
@@ -208,7 +255,7 @@ function moveBy(event, item, delta) {
       @drop="onDrop"
       @dragend="dragEnd"
       >{{ item.heading
-      }}<span v-if="active" class="data-layer-group-count">{{ active }}</span></h3
+      }}</h3
     ><div
       v-else
       v-show="!hidden"
@@ -216,6 +263,8 @@ function moveBy(event, item, delta) {
       v-class-toggle="{
         'data-toggle-row--count-line': item.count?.countLine,
         'data-toggle-row--nested': depth > 1,
+        'is-selected': contents.selected === item.key,
+        'is-group-layer': Boolean(item.controls?.sublayers?.length),
         ...dropClass(item.key),
       }"
       :style="{ '--row-depth': depth || 0 }"
@@ -224,6 +273,7 @@ function moveBy(event, item, delta) {
       :data-order-key="item.key"
       @keydown.alt.up="moveBy($event, item, -1)"
       @keydown.alt.down="moveBy($event, item, 1)"
+      @contextmenu="layerMenu($event, item)"
       @dragover="dragOver($event, item)"
       @drop="onDrop"
       ><div
@@ -231,6 +281,15 @@ function moveBy(event, item, delta) {
         :draggable="item.parent ? 'true' : undefined"
         @dragstart="dragStart($event, item)"
         @dragend="dragEnd"
+        @click="choose(item.id)"
+        ><button
+          v-if="hasDetails(item)"
+          type="button"
+          class="data-row-caret"
+          :aria-expanded="String(!closedRows.has(item.key))"
+          :aria-label="closedRows.has(item.key) ? t('Expand {name}', { name: item.name }) : t('Collapse {name}', { name: item.name })"
+          @click.stop="toggleRow(item.key)"
+        ></button
         ><div class="data-toggle-left"
           ><RowText
             class="data-name"
@@ -264,7 +323,7 @@ function moveBy(event, item, delta) {
         ></div
       ><RowText tag="div" class="data-toggle-meta" :text="item.meta" /><template
         v-if="item.controls"
-        ><div class="data-toggle-controls" :hidden="item.controls.hidden"
+        ><div class="data-toggle-controls" :hidden="item.controls.hidden || closedRows.has(item.key)"
           ><RailChips
             :chips="item.controls.chips"
             :on-select="(chip) => onChip(item.id, chip.id)"
@@ -281,6 +340,9 @@ function moveBy(event, item, delta) {
           /><RowSublayers
             v-if="item.controls.sublayers"
             :sublayers="item.controls.sublayers"
+            :layer-id="item.id"
+            :on-choose="(subId) => choose(item.id, subId)"
+            :on-menu="(event, sub) => subMenu(event, item, sub)"
             :on-action="
               (subId, action, value) => onSublayer(item.id, subId, action, value)
             "
@@ -358,11 +420,7 @@ function moveBy(event, item, delta) {
           ></div
         ></div
       ><div v-if="option.meta" class="data-toggle-meta">{{ option.meta }}</div></div
-    ><!-- Dark Canvas eigenständig unter den Hintergrund Modellen, immer
-      sichtbar: schnell ein- und ausschalten. --><div
-      class="data-layer-divider data-layer-divider--minor"
-      role="separator"
-    ></div
+    ><!-- Immer sichtbar, über der Suche. --><Teleport :to="quickPlace" :disabled="!quickPlace"
     ><div
       class="data-toggle-row basemap-row data-toggle-row--top"
       data-basemap-id="dark-canvas"
@@ -384,11 +442,8 @@ function moveBy(event, item, delta) {
           ></div
         ></div
       ><div class="data-toggle-meta">{{ darkCanvasNote }}</div></div
-    ><!-- Zuunterst, nach einer Trennlinie: alle eingeschalteten Datenebenen
-      aus (früher im Ribbon unter "Navigieren"). --><div
-      class="data-layer-divider data-layer-divider--minor"
-      role="separator"
-    ></div
+    ></Teleport
+    ><!-- Zuunterst, unter den Hintergrund Modellen (Vorgabe von Lukas, 2026-12-27): alle eingeschalteten Datenebenen aus. --><div class="data-layer-divider" role="separator"></div
     ><div class="data-toggle-row basemap-row data-toggle-row--top data-clear-row"
       ><button
         id="contents-clear-layers"
