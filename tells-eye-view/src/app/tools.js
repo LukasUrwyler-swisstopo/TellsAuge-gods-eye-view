@@ -746,7 +746,7 @@ export function createApplicationTools({
           return waitForStartView({ viewer, tileset: shown, signal });
         },
         onHidden: (loaded) => {
-          // Die Zeichen formen sich zu den Bildpunkten der Karte; danach von selbst in die
+          // Die Zeichen gehen in die echte Karte über; danach von selbst in die
           // LV95-Karte (nicht bei einem geteilten Blick).
           void (async () => {
             await loaded;

@@ -1815,17 +1815,28 @@ option.is-strong {
 }
 /* Mit Karte: Kennzahlen links, die Karte gross rechts; schmal untereinander. */
 .zonal-report.has-map {
-  width: min(1240px, calc(100vw - 24px));
-  max-height: calc(100vh - 48px);
+  --report-w: min(1240px, calc(100vw - 24px));
+  /* Mitte zwischen den Panes, aber nie über den Fensterrand hinaus. */
+  left: clamp(var(--report-w) / 2 + 12px, (100vw + var(--agp-left-w, 0px) - var(--agp-right-w, 0px)) / 2, 100vw - var(--report-w) / 2 - 12px);
+  width: var(--report-w);
+  max-height: calc(100vh - var(--agp-top, 0px) - var(--agp-tab-h, 0px) - var(--agp-status-h, 0px) - 16px);
+}
+.zonal-report.has-map .zonal-report-location {
+  position: sticky;
+  top: 0;
+}
+/* Der Bericht ist länger als das Fenster: Die Knöpfe bleiben sichtbar. */
+.zonal-report.has-map .tool-pane-actions--end {
+  position: sticky;
+  bottom: -12px;
+  padding: 8px 0 12px;
+  background: var(--agp-pane, #2b2b2b);
 }
 .zonal-report.has-map .zonal-report-columns {
   display: grid;
-  grid-template-columns: minmax(280px, 370px) minmax(0, 1fr);
+  grid-template-columns: minmax(300px, 430px) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
-}
-.zonal-report.has-map .zonal-report-cards {
-  grid-template-columns: 1fr 1fr;
 }
 @media (max-width: 860px) {
   .zonal-report.has-map .zonal-report-columns {
@@ -1878,37 +1889,80 @@ option.is-strong {
   font-size: 13px;
   line-height: 1.45;
 }
-.zonal-report-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 6px;
-  margin-bottom: 12px;
+.zonal-report-table {
+  width: 100%;
+  margin: 0 0 14px;
+  border-collapse: collapse;
+  border-bottom: 1px solid var(--agp-text, #e2e2e2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.zonal-report-card {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 7px 9px;
-  border: 1px solid var(--agp-line, #4a4a4a);
-  border-radius: 3px;
-  background: var(--agp-field, #2b2b2b);
+:is(.zonal-report-table caption, .zonal-report-figure figcaption, .zonal-report-map figcaption) {
+  color: var(--agp-text, #e2e2e2);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
 }
-.zonal-report-card span {
-  color: var(--agp-text-dim, #a8a8a8);
-  font-size: 11px;
-}
-.zonal-report-card strong {
-  font-size: 14px;
+.zonal-report-table caption {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--agp-text, #e2e2e2);
   font-weight: 600;
 }
-.zonal-report-card.is-strong {
-  border-color: var(--agp-blue, #4fb3ff);
+.zonal-report-table :is(th, td) {
+  padding: 2px 4px;
+  font-weight: 400;
+  text-align: right;
+  vertical-align: top;
 }
-.zonal-report-card.is-down strong {
-  color: var(--agp-error, #ff7a70);
+.zonal-report-table th:first-child,
+.zonal-report-table.is-base td {
+  text-align: left;
 }
-.zonal-report-card.is-up strong {
-  color: var(--agp-ok, #6fd38a);
+.zonal-report-table.is-base th {
+  width: 34%;
+}
+.zonal-report-table tbody th {
+  color: var(--agp-text-2, #bdbdbd);
+}
+.zonal-report-table tbody + tbody {
+  border-top: 1px solid var(--agp-line, #4a4a4a);
+}
+.zonal-report-table .is-group th {
+  padding-top: 5px;
+  color: var(--agp-text, #e2e2e2);
+  font-weight: 600;
+}
+.zonal-report-table .is-strong :is(th, td) {
+  color: var(--agp-strong, #fff);
+  font-weight: 600;
+}
+.zonal-report-table thead tr {
+  border-bottom: 1px solid var(--agp-line, #4a4a4a);
+}
+.zonal-report-table thead th {
+  font-weight: 600;
+}
+.zonal-report-table.is-classes i {
+  display: inline-block;
+  width: 12px;
+  height: 9px;
+  margin-right: 6px;
+  border: 1px solid var(--agp-edge, #6e6e6e);
+}
+.zonal-report-figure {
+  margin: 0 0 14px;
+}
+.zonal-report-figure figcaption {
+  margin-top: 5px;
+}
+.zonal-report-method {
+  margin: 0 0 6px;
+  color: var(--agp-text-2, #bdbdbd);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.zonal-report-method.is-source {
+  color: var(--agp-text-dim, #a8a8a8);
 }
 .zonal-report-heading {
   margin: 4px 0 6px;
@@ -1918,8 +1972,8 @@ option.is-strong {
 .zonal-report-chart {
   padding: 6px;
   border: 1px solid var(--agp-line, #4a4a4a);
-  border-radius: 3px;
-  background: #1d2128;
+  border-radius: 2px;
+  background: #fff;
 }
 /* Lage der Fläche im Bericht der Zonenstatistik: Landeskarte mit der Fläche. */
 .zonal-report-map {
@@ -1927,8 +1981,8 @@ option.is-strong {
 }
 .zonal-report-map-frame {
   position: relative;
-  /* Ganz sichtbar auch auf niedrigen Bildschirmen (Kopf, Legende, Knöpfe ≈ 260 px). */
-  width: min(100%, calc(max(260px, 100vh - 260px) * var(--map-aspect, 1.27)));
+  /* Ganz sichtbar auch auf niedrigen Bildschirmen (Ribbon, Kopf, Legende, Knöpfe ≈ 400 px). */
+  width: min(100%, calc(max(260px, 100vh - 400px) * var(--map-aspect, 1.27)));
   margin-inline: auto;
   aspect-ratio: var(--map-aspect, 1.27);
   overflow: hidden;
@@ -1985,13 +2039,13 @@ option.is-strong {
 .zonal-report-map-ticks text,
 .zonal-report-map-scale text {
   font-size: 9px;
-  fill: var(--agp-field, #1f1f1f);
+  fill: #1f1f1f;
   paint-order: stroke;
   stroke: rgba(255, 255, 255, 0.85);
   stroke-width: 3px;
 }
 .zonal-report-map-scale rect {
-  fill: var(--agp-field, #1f1f1f);
+  fill: #1f1f1f;
   stroke: #fff;
   stroke-width: 0.8;
 }
@@ -2042,20 +2096,25 @@ option.is-strong {
 /* Asset durch Klick in die Karte wählen (AssetPickButton.vue): Zeigersymbol und
    Mauszeiger über der Karte (Globus, 2D) eisblau, solange die Wahl läuft. */
 .asset-pick {
+  color: inherit;
+}
+.asset-pick-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  margin-top: 6px;
-  color: var(--agp-text-dim, #a8a8a8);
-  font-size: 11px;
+  gap: 6px;
+}
+.asset-pick-row > select {
+  flex: 1 1 0;
+  min-width: 0;
 }
 .asset-pick button.asset-pick-btn {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 28px;
-  min-height: 26px;
+  height: 28px;
+  min-height: 0;
   padding: 0;
   border: 1px solid var(--agp-line, #474747);
   border-radius: 3px;
@@ -2071,7 +2130,8 @@ option.is-strong {
   flex: none;
   fill: currentColor;
 }
-.asset-pick.is-active,
+/* Aktiv: nur Knopf und Hinweis eisblau, das Dropdown bleibt. */
+.asset-pick.is-active > .asset-pick-message:not(.is-warn, .is-error),
 .asset-pick.is-active button.asset-pick-btn {
   color: var(--agp-ice, #8fe3ff);
 }
@@ -2079,8 +2139,8 @@ option.is-strong {
   border-color: #8fe3ff;
 }
 .asset-pick-message {
-  flex-basis: 100%;
-  margin: 0;
+  margin: 4px 0 0;
+  font-size: 11px;
   color: var(--agp-text-dim, #a8a8a8);
 }
 .asset-pick-message:is(.is-warn, .is-error) {

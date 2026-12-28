@@ -159,8 +159,10 @@ test('Tabelle der Zeichnungen (KML-draw) schreibt auf das Whiteboard', () => {
     putManual: ({ id, name, properties }) => ((marks = marks.map((mark) => (mark.id === id ? { ...mark, name, properties } : mark))), notify()),
     remove: () => {},
   });
-  const { act } = setup(hub);
+  const { act, view } = setup(hub);
   act('openAttributeTable', DRAWINGS_ID);
+  const types = view().panes['add-field'].fields.find((field) => field.id === 'type');
+  assert.deepEqual([types.type, types.options.length], ['segmented', 9], 'alle Feldtypen offen zur Wahl');
   act('attributePaneField', 'add-field', 'name', 'Höhe');
   act('attributePaneField', 'add-field', 'type', 'double');
   act('attributePaneField', 'add-field', 'value', '560,5');

@@ -31,7 +31,12 @@ export const ICON_ROWS = 2;
 export const MAX_LARGE_TOOLS = 3;
 /** Immer klein, auch mit weniger Werkzeugen (Vorgabe von Lukas, 2026-12-27). */
 const ALWAYS_SMALL = new Set(['project-ribbon']);
-export const baseLevel = (count, id = '') => (count > MAX_LARGE_TOOLS || ALWAYS_SMALL.has(id) ? 2 : 0);
+/**
+ * Gross mit Namen, auch mit mehr Werkzeugen, und zuletzt verkleinert: Add Data,
+ * STAC-Suche, STAC-GLAMOS/RM und Export (Vorgabe von Lukas, 2026-12-28).
+ */
+const KEEP_LARGE = new Set(['data-ribbon']);
+export const baseLevel = (count, id = '') => (!KEEP_LARGE.has(id) && (count > MAX_LARGE_TOOLS || ALWAYS_SMALL.has(id)) ? 2 : 0);
 export const RIBBON_SIZES = Object.freeze(['large', 'compact', 'icons', 'tight']);
 
 const toolCount = (el) =>
@@ -103,7 +108,9 @@ export function attachRibbonFit(dock, { margin = 8, win = globalThis.window } = 
       if (list.length && !fits()) {
         // Visuelle Reihenfolge (CSS order), nicht die im DOM.
         list.sort((a, b) => a.offsetLeft - b.offsetLeft);
-        for (const { group, level } of ribbonFitSteps(list, toolCount)) {
+        const kept = list.filter((el) => KEEP_LARGE.has(el.id));
+        const steps = [...ribbonFitSteps(list.filter((el) => !kept.includes(el)), toolCount), ...ribbonFitSteps(kept, toolCount)];
+        for (const { group, level } of steps) {
           if (level <= baseLevel(toolCount(group), group.id)) continue;
           applyRibbonSize(group, level);
           if (fits()) break;

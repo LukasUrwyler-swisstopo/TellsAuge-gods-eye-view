@@ -1,20 +1,16 @@
 /**
- * @file Der letzte Teil des Intros (app/loaderIntro.js): Die Zeichen über der
- * Karte formen sich zu den echten Bildpunkten. Jede Zelle hat dafür
- * `SUB` × `SUB` Punkte: Die Striche ihres Zeichens wachsen, bis die Zelle voll
- * ist, und nehmen dabei die Farbe der Karte an dieser Stelle an. Ist eine Zelle
- * fertig, gibt sie die Karte darunter frei. Das läuft als Welle von der Mitte
- * nach aussen.
+ * @file Der letzte Teil des Intros (app/loaderIntro.js): Aus den Zeichen über der
+ * Karte wird das echte Bild (Vorgabe von Lukas, 2026-12-28), ohne Zwischenstufe
+ * aus Bildpunkten: Der dunkle Grund wird weich durchsichtig, so dass die Karte
+ * selbst zwischen den Zeichen hervorkommt; die Zeichen nehmen ihre Farben an
+ * und lösen sich zuletzt darin auf. Das läuft als breite, weiche Welle von der
+ * Mitte nach aussen; der Grund ist zwischen den Zellen geglättet, darum sieht
+ * man keine Kästchen.
  * @module app/introReveal
  */
 
-/** Punkte je Zelle und Richtung; etwa ein Bildschirmpixel (Zelle 7–13 px). */
-export const SUB = 8;
-/** Anteil der Zeit, den eine einzelne Zelle braucht. */
-const SPAN = 0.5;
-/** Dunkler Grund der Zeichen, wie `background` in introGrid.js. */
-const GROUND = [10, 10, 15];
-const SPACE = 32;
+/** Breite der Welle gegenüber dem Weg bis zum Rand: gross = alles fast gleichzeitig. */
+const WAVE = 1.4;
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const smooth = (x) => {
@@ -22,109 +18,43 @@ const smooth = (x) => {
   return t * t * (3 - 2 * t);
 };
 
-/**
- * Abstand jedes Punkts zum nächsten Strich des Zeichens (in Punkten): 0 auf dem
- * Strich, grösser daneben. So lässt sich der Strich gleichmässig verdicken.
- * @param {ArrayLike<number>} coverage Deckung 0…1, `SUB` × `SUB`
- */
-export function strokeDistance(coverage) {
-  const out = new Float32Array(SUB * SUB).fill(SUB);
-  for (let q = 0; q < out.length; q += 1) {
-    if (coverage[q] < 0.05) continue;
-    const [qx, qy] = [q % SUB, Math.floor(q / SUB)];
-    for (let p = 0; p < out.length; p += 1) out[p] = Math.min(out[p], Math.hypot((p % SUB) - qx, Math.floor(p / SUB) - qy) + 1 - coverage[q]);
-  }
-  return out;
-}
+/** Fortschritt 0 … 1 einer Zelle; `distance` 0 (Mitte) … 1 (Rand). */
+export const progressAt = (t, distance) => clamp01((t * (1 + WAVE) - clamp01(distance)) / WAVE);
 
-/** Deckung eines Punkts mit Strichabstand `distance`; `t` 0 (Zeichen) … 1 (volle Zelle). */
-export const swell = (distance, t) => clamp01(1 - distance + t * 1.5 * SUB);
+/** Deckung von Grund und Zeichen und Anteil der Kartenfarbe beim Fortschritt `own`. */
+export const blendAt = (own) => ({
+  color: smooth(own / 0.4),
+  ground: 1 - smooth((own - 0.05) / 0.65),
+  glyph: 1 - smooth((own - 0.3) / 0.7),
+});
 
 /**
  * @param {object} options
  * @param {object} options.grid Zeichenraster über der Karte (introGrid.js)
- * @param {Uint8ClampedArray|null} options.detail die Karte mit `SUB` × `SUB`
- *   Punkten je Zelle (RGBA); null: Die Zellen behalten ihre Farbe
- * @param {(index: number) => number} options.random gleichmässig 0…1 je Zelle
+ * @param {Uint8ClampedArray|null} options.truth Farben der Karte, ein Pixel je
+ *   Zelle (RGBA); null: Die Zeichen behalten ihre Farbe
  * @param {{x: number, y: number, halfWidth: number, halfHeight: number}} options.centre
- *   Mitte und halbe Grösse des Kartenfensters in Zellen; was unter den Panes
- *   liegt, wird nicht gerechnet
- * @returns {{draw: (t: number) => void}|null} `t` 0 … 1
+ *   Mitte und halbe Grösse des Kartenfensters in Zellen
+ * @returns {{draw: (t: number) => void}} `t` 0 … 1
  */
-export function createIntroReveal({ grid, detail, random, centre }) {
-  const { cols, rows, cell, visible } = grid;
-  const canvas = document.createElement('canvas');
-  const width = cols * SUB;
-  canvas.width = width;
-  canvas.height = rows * SUB;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  const image = ctx.createImageData(width, rows * SUB);
-  const { data } = image;
-  const codes = grid.codes.slice();
-  const colors = grid.colors.slice();
-
-  // Jedes Zeichen einmal klein zeichnen und seine Strichabstände merken.
-  const shapes = new Map();
-  const glyph = document.createElement('canvas');
-  glyph.width = glyph.height = SUB;
-  const pen = glyph.getContext('2d', { willReadFrequently: true });
-  const shapeOf = (code) => {
-    let shape = shapes.get(code);
-    if (shape) return shape;
-    pen.clearRect(0, 0, SUB, SUB);
-    pen.fillStyle = '#fff';
-    pen.font = `${SUB}px 'JetBrains Mono', Consolas, monospace`;
-    pen.textBaseline = 'middle';
-    pen.fillText(String.fromCharCode(code), 0, SUB / 2);
-    const pixels = pen.getImageData(0, 0, SUB, SUB).data;
-    shape = strokeDistance(Float32Array.from({ length: SUB * SUB }, (_, i) => pixels[i * 4 + 3] / 255));
-    shapes.set(code, shape);
-    return shape;
-  };
-
-  const offsets = Int32Array.from({ length: SUB * SUB }, (_, p) => Math.floor(p / SUB) * width + (p % SUB));
-  const cells = [];
+export function createIntroReveal({ grid, truth, centre }) {
+  const { cols, visible } = grid;
+  const from = grid.colors.slice();
+  const ground = new Uint8ClampedArray(grid.codes.length).fill(255);
   const reach = Math.hypot(centre.halfWidth, centre.halfHeight);
-  for (let r = visible.r0; r < visible.r1; r += 1)
-    for (let c = visible.c0; c < visible.c1; c += 1) {
-      if (Math.abs(c - centre.x) > centre.halfWidth || Math.abs(r - centre.y) > centre.halfHeight) continue;
-      const index = r * cols + c;
-      const when = 0.7 * Math.min(1, Math.hypot(c - centre.x, r - centre.y) / reach) + 0.3 * random(index);
-      cells.push({ index, at: (r * width + c) * SUB, start: when * (1 - SPAN), state: 0 });
-    }
-
-  function paint({ index, at }, t) {
-    const shape = shapeOf(codes[index] || SPACE);
-    const grow = smooth(t / 0.6);
-    const real = detail ? smooth((t - 0.2) / 0.5) : 0;
-    const alpha = 255 * (1 - smooth((t - 0.75) / 0.25));
-    const base = index * 4;
-    for (let p = 0; p < SUB * SUB; p += 1) {
-      const cover = swell(shape[p], grow);
-      const to = (at + offsets[p]) * 4;
-      for (let k = 0; k < 3; k += 1) {
-        const color = real ? colors[base + k] + (detail[to + k] - colors[base + k]) * real : colors[base + k];
-        data[to + k] = GROUND[k] + (color - GROUND[k]) * cover;
-      }
-      data[to + 3] = alpha;
-    }
-  }
-
   return {
     draw(t) {
-      for (const item of cells) {
-        if (item.state === 2) continue;
-        const own = (t - item.start) / SPAN;
-        if (own <= 0) continue;
-        // Ab hier zeichnet diese Fläche die Zelle, nicht mehr das Zeichenraster.
-        if (item.state === 0) grid.set(item.index, SPACE, 0, 0, 0, 0);
-        paint(item, Math.min(1, own));
-        item.state = own >= 1 ? 2 : 1;
-      }
-      ctx.putImageData(image, 0, 0);
-      grid.draw();
-      grid.overlay(canvas, cols * cell, rows * cell);
+      for (let r = visible.r0; r < visible.r1; r += 1)
+        for (let c = visible.c0; c < visible.c1; c += 1) {
+          const index = r * cols + c;
+          const { color, ground: dark, glyph } = blendAt(progressAt(t, Math.hypot(c - centre.x, r - centre.y) / reach));
+          const at = index * 4;
+          const share = truth?.[at + 3] ? color : 0;
+          for (let k = 0; k < 3; k += 1) grid.colors[at + k] = from[at + k] + (share ? (truth[at + k] - from[at + k]) * share : 0);
+          grid.colors[at + 3] = from[at + 3] * glyph;
+          ground[index] = 255 * dark;
+        }
+      grid.draw({ ground });
     },
   };
 }

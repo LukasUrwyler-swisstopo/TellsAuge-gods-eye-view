@@ -9,17 +9,18 @@ import { claimPointer, releasePointer } from '../data/inputOwnership.js';
 import { contourLines, valueRange } from './contours.js';
 import { createZonalAccumulator, mannKendall, senSlope } from './zonal.js';
 import { alignGrid } from '../export/exportDialog.js';
+import { dateFromName } from '../data/dataDate.js';
 import { seriesChartSvg, decimalYear } from './seriesChart.js';
 import { areaText, drawnAreas, forEachBlock, layerRasters, loadSourceGrid, nativeResOf, pickResolution, refreshToolSources, resolutionChoices, sourceAbout, toolArea } from './rasterSources.js';
 
 /** Höchstens so viele Stützpunkte aller Höhenlinien (Speicher, Darstellung). */
 const MAX_CONTOUR_VERTICES = 4_000_000;
-import { clipField, takeClip } from './clipAreas.js';
+import { clipField, takeClip, zoneOptions } from './clipAreas.js';
 import { crsSync, inSwissArea } from '../data/crsRegistry.js';
 import { sampleHeights } from './sourceSampler.js';
 import { advanced, defaultEnvironment, environmentArea, environmentFields, environmentText, numberOrNull, setEnvironment } from './environment.js';
 import { simplifyLine } from './simplify.js';
-import { buildZonalReport, zonalHistogramSvg, zonalReportPdf } from './zonalReport.js';
+import { buildZonalReport, sampleDistribution, zonalHistogramSvg, zonalReportPdf } from './zonalReport.js';
 import { ZONAL_DIFF_OPACITY, createDiffCollector, diffImage, gridExtent } from './diffRaster.js';
 import { adaptedScheme } from '../geoprocessing/diffClasses.js';
 import { MAX_DIFF_PIXELS } from '../geoprocessing/dsmDiff.js';
@@ -360,8 +361,8 @@ export function createZonalTool(ctx) {
           owner: 'zonal-stats',
           value: state.areaId,
           label: t('Zone (clipping polygon)'),
-          base: areas.length ? [] : [{ value: '', label: t('No polygon yet') }],
-          hint: !areas.length ? t('No area yet: choose "Draw clip perimeter …" or show a polygon layer.') : view && !inView.length ? t('No polygon in the map view: choose "Draw clip perimeter …".') : '',
+          ...zoneOptions(areas.length > 0),
+          hint: !areas.length ? t('Draw a polygon in the map or show a polygon layer.') : view && !inView.length ? t('No polygon in the map view: draw one or move the map.') : '',
         }),
         {
           id: 'source',
@@ -405,7 +406,7 @@ export function createZonalTool(ctx) {
       progress: state.progress,
       message: state.message,
       rows: state.rows,
-      report: state.report && state.reportOpen ? { ...state.report, svg: zonalHistogramSvg(state.report, state.report.map ? { width: 370, height: 200 } : {}) } : null,
+      report: state.report && state.reportOpen ? { ...state.report, svg: zonalHistogramSvg(state.report, state.report.map ? { width: 430, height: 250 } : {}) } : null,
       actions: [
         { id: 'close', label: t('Close') },
         ...(state.rows ? [{ id: 'copy', label: t('Copy as CSV'), icon: 'content_copy' }] : []),
@@ -491,6 +492,8 @@ export function createZonalTool(ctx) {
           { label: t('Mean'), value: difference ? signed(stats.mean) : metres(stats.mean) },
           { label: t('Median'), value: difference ? signed(stats.median) : metres(stats.median) },
           { label: t('Standard deviation'), value: metres(stats.std) },
+          { label: 'NMAD', value: metres(stats.nmad) },
+          { label: t('5th to 95th percentile'), value: [stats.percentiles.p5, stats.percentiles.p95].map(difference ? signed : metres).join(' / ') },
         ];
         if (difference)
           rows.push(
@@ -509,7 +512,7 @@ export function createZonalTool(ctx) {
         state.rows = rows;
         const mapGrid = mapDiff?.result() ?? null;
         // Farbstufen der Karte nach der Verteilung der Werte (nur im Bericht, nicht im Layer).
-        const scheme = mapGrid ? adaptedScheme(mapGrid.values) : null;
+        const scheme = difference ? adaptedScheme(mapGrid ? mapGrid.values : sampleDistribution(stats.distribution)) : null;
         const mapImage = mapGrid ? diffImage(mapGrid, scheme) : null;
         const layerGrid = layerDiff?.result() ?? null;
         if (layerGrid) {
@@ -530,11 +533,17 @@ export function createZonalTool(ctx) {
               ? { kind: 'warn', text: t('"{name}" is listed under Temporary layers › DSM-DIFF, averaged to {res} m cells because the area is large. The statistics use the full resolution.', { name, res: formatNumber(layerGrid.res) }) }
               : { kind: 'ok', text: t('"{name}" is listed under Temporary layers › DSM-DIFF.', { name }) };
         }
-        // Bericht als Pop-up: verständlich in Worten, Karten und Histogramm.
+        const dateOf = (entry) => [sourceAbout(entry)].flat()[0]?.dataDate ?? dateFromName(entry.label);
+        // Bericht als Pop-up: Zusammenfassung, Tabellen, Histogramm und Karte.
         state.report = buildZonalReport(stats, {
           areaName: area.name,
-          rasterLabel: referenceLayer ? `${source.label} − ${referenceLayer.label}` : source.label,
+          inputLabel: source.label,
+          referenceLabel: referenceLayer?.label ?? '',
+          dates: referenceLayer ? { input: dateOf(source), reference: dateOf(referenceLayer) } : null,
           difference,
+          lod: difference ? lod : 0,
+          environment: environmentText(state.env),
+          scheme,
           crsText: crsText(grid.epsg),
           res: grid.res,
           referenceGiven: Number.isFinite(reference),

@@ -138,13 +138,63 @@ test('Zonenstatistik: Histogramm blockweise, Bericht in Worten, Karten und PDF',
   const stats = accumulator.result(ring);
   assert.equal(stats.count, 100);
   assert.equal(stats.net, -50);
-  assert.equal(stats.histogram.counts.reduce((a, b) => a + b, 0), 100);
-  const report = buildZonalReport(stats, { areaName: 'Zunge', rasterLabel: 'DSM-DIFF', difference: true, crsText: 'LV95', res: 1, referenceGiven: false });
+  assert.equal(stats.distribution.counts.reduce((a, b) => a + b, 0), 100);
+  assert.deepEqual([stats.percentiles.p5, stats.percentiles.p95].map((v) => Math.round(v * 100) / 100), [-2, 1]);
+  const report = buildZonalReport(stats, { areaName: 'Zunge', inputLabel: 'DSM-DIFF', difference: true, crsText: 'LV95', res: 1, referenceGiven: false });
   assert.match(report.summary, /Zunge/);
-  assert.ok(report.cards.some((card) => card.tone === 'down' && card.strong), 'Bilanz negativ hervorgehoben');
+  assert.ok(report.figures.some((group) => group.rows.some((row) => row.strong && /^−50 m³/.test(row.value))), 'Bilanz hervorgehoben');
   assert.match(zonalHistogramSvg(report), /^<svg[\s\S]*<rect/);
   const pdf = await zonalReportPdf(report);
   assert.equal(String.fromCharCode(...pdf.slice(0, 5)), '%PDF-');
+});
+
+test('Raster ohne Übersichtsstufen: ob es sichtbar ist, hängt an der Zoomstufe, nicht an der einzelnen Kachel', async () => {
+  const { tooCoarse } = await import('../import/styledRaster.js');
+  const stage = { tileWidth: 512, tileHeight: 512, pixelSize: 2 };
+  // swissALTI3D 2 m bei 46.6° N: Stufe 13 hat 13.1 m je Pixel, Stufe 12 das Doppelte.
+  assert.equal(tooCoarse(stage, 13.1), false);
+  assert.equal(tooCoarse(stage, 26.2), true);
+});
+
+test('Zonenstatistik: NMAD und Perzentile wie direkt gerechnet', async () => {
+  const { createZonalAccumulator } = await import('./zonal.js');
+  const values = Float32Array.from({ length: 401 }, (_, i) => Math.round(300 * Math.sin(i * 1.7) + (i % 9) * 40) / 100);
+  const accumulator = createZonalAccumulator({ difference: true });
+  const ring = [[0, 0], [401, 0], [401, 1], [0, 1]];
+  accumulator.add({ originX: 0, originY: 1, width: 401, height: 1, res: 1, values }, ring);
+  const stats = accumulator.result(ring);
+  const sorted = [...values].sort((a, b) => a - b);
+  const median = sorted[200];
+  const mad = sorted.map((v) => Math.abs(v - median)).sort((a, b) => a - b)[200];
+  assert.ok(Math.abs(stats.median - median) < 0.006);
+  assert.ok(Math.abs(stats.nmad - 1.4826 * mad) < 0.03, `${stats.nmad} statt ${1.4826 * mad}`);
+  assert.ok(Math.abs(stats.percentiles.p5 - sorted[20]) < 0.006 && Math.abs(stats.percentiles.p95 - sorted[380]) < 0.006);
+});
+
+test('Zonenstatistik: Histogramm und Höhenklassen tragen die Farben der Karte', async () => {
+  const { buildZonalReport, histogramBars, reportHistogram } = await import('./zonalReport.js');
+  const { schemeColor } = await import('../geoprocessing/diffClasses.js');
+  // −30 … +5 m, je 1 cm gleich viele Zellen, dazu ein einzelner Ausreisser bei +60 m.
+  const counts = new Array(9001).fill(0).fill(10, 0, 3501);
+  counts[9000] = 1;
+  const distribution = { first: -30, step: 0.01, counts };
+  const histogram = reportHistogram(distribution);
+  assert.ok(histogram.to <= 6, 'der Ausreisser streckt die Achse nicht');
+  assert.ok(Math.abs(histogram.shares.reduce((a, b) => a + b, 0) + histogram.outside - 1) < 1e-9);
+  const scheme = { edges: [-25, -12.5, -1, 1], colors: [[70, 0, 75], [232, 40, 32], [255, 237, 160], null, [35, 139, 69]] };
+  const cells = 35011;
+  const net = 10 * counts.slice(0, 3501).reduce((sum, _, i) => sum + (-30 + i * 0.01), 0) + 60;
+  const stats = { count: cells, area: cells * 4, polygonArea: cells * 4, cell: 2, min: -30, max: 60, mean: net / cells, median: -12.5, std: 10, nmad: 13, percentiles: { p5: -28, p25: -21, p75: -4, p95: 3 }, gain: 1, loss: -1, net: net * 4, distribution };
+  const dates = { reference: { start: '2012-09-14T00:00:00.000Z' }, input: { start: '2026-08-19T00:00:00.000Z' } };
+  const report = buildZonalReport(stats, { areaName: 'P', inputLabel: 'A', referenceLabel: 'B', difference: true, crsText: 'LV95', res: 2, referenceGiven: false, scheme, dates });
+  for (const bar of histogramBars(report)) {
+    assert.deepEqual(bar.color, schemeColor(scheme, (bar.from + bar.to) / 2) ?? [188, 194, 202]);
+    for (const edge of scheme.edges) assert.ok(!(edge > bar.from && edge < bar.to), 'Farbe wechselt genau an der Klassengrenze');
+  }
+  assert.equal(report.classes.length, 5);
+  assert.equal(report.classes[0].color, 'rgb(70, 0, 75)');
+  assert.ok(report.figures.at(-1).rows.some((row) => /\/a$/.test(row.value)), 'Bilanz pro Jahr, weil beide Tage bekannt sind');
+  assert.match(report.base.map((row) => row.value).join('|'), /2012.*2026/);
 });
 
 test('DSM-Raster-Darstellung: Farbverlauf, Umkehren, Min–Max, Schattierung', async () => {
@@ -210,8 +260,8 @@ test('Statischer STAC-Katalog: Collections aus den Links, Items nach Ausschnitt 
 test('Zonenstatistik: Karte der Fläche (Landeskarte 1:25 000, LV95) im Pop-up und im PDF', async () => {
   const { buildZonalReport, polygonCentre, zonalMapExtent, zonalReportPdf } = await import('./zonalReport.js');
   const polygon = [[2646000, 1140000], [2647000, 1140000], [2647000, 1140600], [2646000, 1140600]];
-  const stats = { polygonArea: 6e5, area: 6e5, mean: -5.2, median: -5.4, min: -16, max: 5.7, std: 1.56, gain: 3032, loss: -3.108e6, net: -3.105e6, histogram: { min: -16, max: 5.7, counts: [1, 4, 9, 4, 1] }, count: 2_400_000 };
-  const report = buildZonalReport(stats, { areaName: 'Fläche 1', rasterLabel: 'DSM 2025 − DSM 2024', difference: true, crsText: 'LV95', res: 0.5, referenceGiven: false, polygon });
+  const stats = { polygonArea: 6e5, area: 6e5, mean: -5.2, median: -5.4, min: -16, max: 5.7, std: 1.56, nmad: 1.2, percentiles: { p5: -9, p25: -6, p75: -4, p95: 1 }, gain: 3032, loss: -3.108e6, net: -3.105e6, distribution: { first: -16, step: 5.4, counts: [1, 4, 9, 4, 1] }, count: 2_400_000 };
+  const report = buildZonalReport(stats, { areaName: 'Fläche 1', inputLabel: 'DSM 2025', referenceLabel: 'DSM 2024', difference: true, crsText: 'LV95', res: 0.5, referenceGiven: false, polygon });
   assert.deepEqual(polygonCentre(polygon), [2646500, 1140300]);
   // Etwas herausgezoomt: die Fläche füllt gut die Hälfte der Breite.
   const [e0, n0, e1, n1] = zonalMapExtent(polygon, 540 / 300);
@@ -222,7 +272,7 @@ test('Zonenstatistik: Karte der Fläche (Landeskarte 1:25 000, LV95) im Pop-up u
   assert.ok(report.map.ticksE.length >= 2 && report.map.ticksN.length >= 1);
   assert.equal(report.map.points.split(' ').length, 4);
   // Ausserhalb der Schweiz (kein Polygon in LV95): keine Karte.
-  assert.equal(buildZonalReport(stats, { areaName: 'x', rasterLabel: 'y', difference: true, crsText: 'UTM', res: 1, referenceGiven: false, polygon: null }).map, null);
+  assert.equal(buildZonalReport(stats, { areaName: 'x', inputLabel: 'y', difference: true, crsText: 'UTM', res: 1, referenceGiven: false, polygon: null }).map, null);
   const calls = [];
   const bytes = await zonalReportPdf(report, {
     renderMap: async (ring, options) => {

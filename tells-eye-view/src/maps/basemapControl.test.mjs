@@ -414,7 +414,7 @@ test('Alpen im Bild: swisstopo 3D automatisch, ohne Alpen zurück auf Google 3D'
   }
 });
 
-test('Alpen im Bild, Google 3D von Hand gewählt: bleibt, bis die Alpen wieder neu ins Bild kommen', async () => {
+test('Alpen im Bild, Google 3D von Hand gewählt: bleibt, auch wenn die Alpen neu ins Bild kommen', async () => {
   const alps = { visible: true };
   const { control, controller, tick } = setup({ position: BERN, alps });
   try {
@@ -428,7 +428,10 @@ test('Alpen im Bild, Google 3D von Hand gewählt: bleibt, bis die Alpen wieder n
     await tick();
     alps.visible = true;
     await tick();
-    assert.equal(controller.getActiveId(), SWISS_STACK_ID, 'the next transition applies the rule again');
+    assert.equal(controller.getActiveId(), 'photoreal', 'no automatic change after a choice');
+    // Erst die Vorgabe-Ansicht setzt die Automatik wieder ein.
+    await control.selectDefault();
+    assert.equal(controller.getActiveId(), SWISS_STACK_ID);
   } finally {
     control.destroy();
   }
@@ -493,6 +496,50 @@ test('Landeskarte von Hand bleibt, auch wenn Alpen ins Bild kommen', async () =>
     alps.visible = true;
     await tick();
     assert.equal(controller.getActiveId(), 'swisstopo-lk-color');
+  } finally {
+    control.destroy();
+  }
+});
+
+test('gewählte Basemap: herauszoomen und wieder in die Schweiz – sie bleibt, auch beim Zoom auf einen Layer', async () => {
+  for (const id of ['esri-imagery', 'osm', 'photoreal', SWISS_STACK_ID]) {
+    const alps = { visible: true };
+    const { control, controller, tick } = setup({ position: BERN, alps });
+    try {
+      await tick();
+      await control.select(id);
+      alps.visible = false;
+      await tick({ ...BERN, height: 12_000_000 });
+      alps.visible = true;
+      await tick(BERN);
+      await tick();
+      assert.equal(controller.getActiveId(), id);
+      control.preferSwiss();
+      await tick();
+      assert.equal(controller.getActiveId(), id);
+    } finally {
+      control.destroy();
+    }
+  }
+});
+
+test('gewählte Basemap und Swipe: Globuskarten bleiben, Google 3D kehrt danach zurück', async () => {
+  const alps = { visible: true };
+  const { control, controller, tick } = setup({ position: BERN, alps });
+  try {
+    await tick();
+    await control.select('esri-imagery');
+    control.requestAutoSwiss('swipe');
+    await tick();
+    assert.equal(controller.getActiveId(), 'esri-imagery');
+    control.releaseAutoSwiss('swipe');
+    await control.select('photoreal');
+    control.requestAutoSwiss('swipe');
+    await tick();
+    assert.equal(controller.getActiveId(), SWISS_STACK_ID, 'Swipe braucht den Globus');
+    control.releaseAutoSwiss('swipe');
+    await tick();
+    assert.equal(controller.getActiveId(), 'photoreal');
   } finally {
     control.destroy();
   }

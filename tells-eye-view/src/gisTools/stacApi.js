@@ -1,3 +1,4 @@
+import { collectionInfo } from './collectionInfo.js';
 import { withPublicCopies } from './publicCopies.js';
 import { msg, t } from '../i18n/index.js';
 import { rasterMeasure } from '../import/heightRaster.js';
@@ -174,8 +175,8 @@ export const FORMATS = Object.freeze({
   kml: { label: 'KML / KMZ', kinds: ['kml', 'kmz'] },
 });
 const fits = (kind, format) => FORMATS[format]?.kinds?.includes(kind) ?? true;
-/** Ob ein Item ein Asset im gewählten Format hat. */
-export const hasFormat = (item, format) => !FORMATS[format]?.kinds || layerAssets(item).some((asset) => fits(asset.kind, format));
+/** Ob ein Item etwas hat, das sich im gewählten Format als Layer zeigen lässt. */
+export const hasFormat = (item, format) => layerAssets(item).some((asset) => fits(asset.kind, format));
 
 /** Formate einer Collection aus `item_assets`, oder null, wenn sie keine nennt. */
 export function collectionKinds(doc) {
@@ -188,27 +189,16 @@ export function collectionKinds(doc) {
 /**
  * Ob eine Collection das Format haben kann. Nennt der Katalog keine Formate,
  * entscheidet das Thema: COPC bei Punktwolken, COG nicht bei reinen Punktwolken.
+ * Eine Collection, deren Items nichts Zeigbares haben, passt nie (Vorgabe von Lukas, 2026-12-28).
  */
 export function collectionFits({ kinds = null, themes = [], partial = false }, format) {
-  if (!FORMATS[format]?.kinds) return true;
+  if (!FORMATS[format]?.kinds) return !kinds || kinds.length > 0 || partial;
   if (kinds?.some((kind) => fits(kind, format))) return true;
   // Nur ein Teil der Items gelesen: das Thema lässt das Format noch zu.
   if (kinds) return partial && ((format === 'copc' && themes.includes('pointcloud')) || (format === 'cog' && themes.some((theme) => theme !== 'pointcloud')));
   if (format === 'copc') return themes.includes('pointcloud');
   if (format === 'cog') return !(themes.length === 1 && themes[0] === 'pointcloud');
   return true;
-}
-
-/**
- * Was ein Item ohne zeigbares Asset anbietet: die Datei bzw. Seite mit den
- * Daten (ohne Vorschau und Metadaten), `page` für eine Webseite; null ohne.
- */
-export function downloadAsset(item) {
-  const list = Object.entries(item?.assets || {})
-    .map(([key, asset]) => ({ key, ...asset, href: s3ToHttps(asset?.href), page: /text\/html/i.test(asset?.type || '') }))
-    .filter((asset) => /^https?:\/\//.test(asset.href || '') && !(asset.roles || []).some((role) => /thumbnail|overview|metadata/.test(role)));
-  const data = list.filter((asset) => (asset.roles || []).includes('data'));
-  return data.find((asset) => !asset.page) ?? data[0] ?? list[0] ?? null;
 }
 
 const PREFERRED = ['visual', 'data', 'dsm', 'dtm', 'image', 'cog', 'rgb'];
@@ -222,11 +212,12 @@ export function layerAssets(item) {
 
 /**
  * Das Asset eines Items für "Als Layer": mit `key` dieses, sonst bevorzugt
- * visual/data/dsm …, dann die feinste Auflösung (`eo:gsd`); null, wenn keines taugt.
+ * visual/data/dsm …, dann die feinste Auflösung (`gsd`, früher `eo:gsd`); null, wenn keines taugt.
  */
 export function layerAsset(item, key = null, format = 'all') {
   const assets = layerAssets(item).filter((asset) => fits(asset.kind, format));
   if (!assets.length) return null;
+  const gsdOf = (asset) => Number(asset.gsd ?? asset['eo:gsd']) || 1e9;
   const derived = (asset) => Boolean(rasterMeasure(`${asset.key} ${asset.title ?? ''}`));
   if (key) return assets.find((asset) => asset.key === key) ?? null;
   const rank = (asset) => {
@@ -234,7 +225,7 @@ export function layerAsset(item, key = null, format = 'all') {
     return index < 0 ? PREFERRED.length : index;
   };
   // Raster und Punktwolken vor Vektordaten desselben Items, Höhenmodell vor Neigung, Exposition und Relief.
-  assets.sort((a, b) => isVectorKind(a.kind) - isVectorKind(b.kind) || derived(a) - derived(b) || rank(a) - rank(b) || (Number(a['eo:gsd']) || Infinity) - (Number(b['eo:gsd']) || Infinity));
+  assets.sort((a, b) => isVectorKind(a.kind) - isVectorKind(b.kind) || derived(a) - derived(b) || rank(a) - rank(b) || gsdOf(a) - gsdOf(b));
   return assets[0];
 }
 
@@ -248,7 +239,7 @@ export function assetLabel(asset) {
 export function itemSummary(item, key = null) {
   const asset = layerAsset(item, key);
   const date = clip(item?.properties?.datetime || item?.properties?.start_datetime || item?.properties?.created || '').slice(0, 10);
-  const gsd = Number(asset?.['eo:gsd'] ?? item?.properties?.gsd);
+  const gsd = Number(asset?.gsd ?? asset?.['eo:gsd'] ?? item?.properties?.gsd);
   const cloud = Number(item?.properties?.['eo:cloud_cover']);
   return {
     id: clip(item?.id),
@@ -284,6 +275,7 @@ export async function fetchCollections({ api = STAC_API, fetchImpl, signal } = {
           kinds: collectionKinds(entry),
           // Für die Stichwortsuche: Stichworte und Anfang der Beschreibung.
           text: searchText(entry),
+          info: collectionInfo(entry),
         });
     url = (page.links || []).find((link) => link.rel === 'next')?.href || null;
   }
@@ -338,7 +330,7 @@ export async function fetchStaticCollections({ api, fetchImpl, signal } = {}) {
     if (link?.rel !== 'child' || list.length >= MAX_COLLECTIONS) continue;
     const href = resolveHref(link.href, api);
     if (!href) continue;
-    const title = clip(link.title || href.replace(/\/(catalog|collection)\.json$/i, '').split('/').pop() || href);
+    const title = clip(link.title || href.replace(/\/(catalog|collection)\.json$/i, '').split('/').pop() || href).replace(/_(catalog|collection)\.json$/i, '');
     list.push({ id: href, title, themes: collectionThemes({ id: href, title }), cloud: /sentinel-2|landsat/i.test(title), static: true });
   }
   if (!list.length && (root?.links || []).some((link) => link?.rel === 'item')) {

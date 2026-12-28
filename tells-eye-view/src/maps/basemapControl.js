@@ -28,8 +28,11 @@ import { BASEMAP_THUMBS } from './catalog.js';
  *    fordert ihn an (`requestAutoSwiss`), danach kehrt Google 3D zurück
  *    (`releaseAutoSwiss`), sofern niemand die Basemap inzwischen von Hand
  *    gewählt hat. Gewechselt wird nur beim Übergang (Alpen kommen ins Bild bzw.
- *    verschwinden) und erst, wenn die Ansicht eine Sekunde stabil ist; eine
- *    Wahl von Hand gilt bis zum nächsten Übergang.
+ *    verschwinden) und erst, wenn die Ansicht eine Sekunde stabil ist.
+ *    Eine Wahl von Hand bleibt (`chosen`, Vorgabe von Lukas, 2026-12-28): Weder
+ *    die Alpen noch ein Zoom auf einen Layer stellen sie um. Nur wo sie nichts
+ *    zeigen kann, steht vorübergehend eine andere da (Schweizer Karten
+ *    ausserhalb der Schweiz, Google 3D während Swipe) und sie kehrt zurück.
  * 2. "Dark Canvas" färbt die Basemap in dunkle Graustufen, ohne die Ebenen
  *    darüber anzufassen: auf dem Globus über die Bildeinstellungen der
  *    Grundebenen, auf Google 3D über einen Shader des Kachelsatzes. Von Hand
@@ -129,6 +132,10 @@ export function createBasemapControl({
   // Google 3D, ohne Dark Canvas (Vorgabe von Lukas).
   /** "swisstopo 3D" ist gewählt (und greift, solange die Schweiz im Bild ist). */
   let swissPreferred = false;
+  /** Die Basemap ist von Hand gewählt: Die Automatik lässt sie stehen. */
+  let chosen = false;
+  /** Zuletzt gemeldete Karte: Nur ein Wechsel ist eine Wahl, nicht jede Meldung. */
+  let knownId = null;
   /** Die Wahl von swisstopo 3D stammt von einer Anforderung (Swipe), nicht von Hand. */
   let swissAuto = false;
   /** Zurück auf Google 3D, sobald ein laufender Kartenwechsel fertig ist. */
@@ -169,6 +176,9 @@ export function createBasemapControl({
     ['photoreal', 'esri-imagery', 'osm'].find((id) =>
       controller.isStackAvailable(id),
     ) || null;
+  /** Wohin es nach Swipe zurückgeht: zur gewählten Basemap, sonst zur Vorgabe. */
+  const returnId = () =>
+    chosen && previousId && controller.isStackAvailable(previousId) ? previousId : fallbackId();
 
   // ── Dark Canvas ──────────────────────────────────────────────────────────
   function tone(layer) {
@@ -289,8 +299,8 @@ export function createBasemapControl({
     }
     if (alpsStreak >= alpsStablePolls && seen !== alpsVisible) {
       alpsVisible = seen;
-      // Eine gewählte Schweizer Karte bleibt, auch wenn Alpen ins Bild kommen.
-      if (seen && !swissPreferred && !SWISS_MAPS.has(active) && controller.isStackAvailable(SWISS_STACK_ID)) {
+      // Eine gewählte Karte bleibt, auch wenn Alpen ins Bild kommen.
+      if (seen && !chosen && !swissPreferred && !SWISS_MAPS.has(active) && controller.isStackAvailable(SWISS_STACK_ID)) {
         swissPreferred = true;
         alpsAuto = true;
         returnPending = false;
@@ -315,7 +325,7 @@ export function createBasemapControl({
       // Die swisstopo-Layer gingen aus, während die Karte noch wechselte.
       returnPending = false;
       if (active === SWISS_STACK_ID) {
-        void switchTo(fallbackId());
+        void switchTo(returnId());
         notify();
         return;
       }
@@ -355,7 +365,9 @@ export function createBasemapControl({
       }
       alpsAuto = false;
       awaySwissMap = null;
+      if (active !== knownId && controller.getState?.()?.switchOrigin !== 'automatic') chosen = true;
     }
+    knownId = active;
     if (active !== SWISS_STACK_ID && !SWISS_MAPS.has(active)) previousId = active;
     syncOrtho();
     applyCanvas();
@@ -439,6 +451,7 @@ export function createBasemapControl({
     },
   );
   const timer = setInterval(evaluate, poll);
+  knownId = activeId();
   settle();
   evaluate();
 
@@ -452,8 +465,8 @@ export function createBasemapControl({
       if (!option?.available) return false;
       const swiss = id === SWISS_STACK_ID;
       swissPreferred = swiss;
-      // Von Hand gewählt: die Automatik schaltet nicht mehr zurück (die
-      // Alpen-Regel erst beim nächsten Übergang wieder).
+      // Von Hand gewählt: die Automatik schaltet nicht mehr um.
+      chosen = true;
       swissAuto = false;
       alpsAuto = false;
       returnPending = false;
@@ -472,6 +485,7 @@ export function createBasemapControl({
      */
     async selectDefault() {
       if (destroyed) return false;
+      chosen = false;
       swissPreferred = false;
       swissAuto = false;
       awaySwissMap = null;
@@ -504,10 +518,11 @@ export function createBasemapControl({
      * wie von Hand wählen. Greift, sobald die Kamera in der Schweizer Zone
      * ist (auch erst nach dem Flug), und bleibt, bis eine andere Basemap
      * gewählt wird; die Alpen-Regel schaltet nicht mehr auf Google 3D zurück.
-     * @returns {boolean} false ohne swisstopo 3D
+     * Eine schon gewählte Basemap bleibt.
+     * @returns {boolean} false ohne swisstopo 3D und bei gewählter Basemap
      */
     preferSwiss() {
-      if (destroyed || !controller.isStackAvailable(SWISS_STACK_ID)) return false;
+      if (destroyed || chosen || !controller.isStackAvailable(SWISS_STACK_ID)) return false;
       swissPreferred = true;
       swissAuto = false;
       alpsAuto = false;
@@ -530,6 +545,8 @@ export function createBasemapControl({
       // Wer swisstopo 3D gerade braucht: zurück erst, wenn es keiner mehr
       // braucht.
       autoSources.add(source);
+      // Eine gewählte Karte auf dem Globus genügt; nur Google 3D hat keinen.
+      if (chosen && viewer?.scene?.globe?.show === true) return;
       if (swissPreferred) {
         // Schon wegen der Alpen gewählt: ab jetzt auch für die Layer.
         if (alpsAuto) swissAuto = true;
@@ -554,14 +571,14 @@ export function createBasemapControl({
       autoSources.delete(source);
       if (destroyed || !swissAuto || autoSources.size) return;
       swissAuto = false;
-      if (alpsVisible) {
+      if (alpsVisible && !chosen) {
         // Alpen im Bild: swisstopo 3D bleibt, jetzt wegen der Alpen.
         alpsAuto = true;
         notify();
         return;
       }
       swissPreferred = false;
-      const id = fallbackId();
+      const id = returnId();
       if (switching) returnPending = true;
       else if (activeId() === SWISS_STACK_ID && id) void switchTo(id);
       notify();
@@ -619,6 +636,7 @@ export function createBasemapControl({
         inside,
         swissPreferred,
         swissAuto,
+        chosen,
         alpsVisible,
         alpsAuto,
         darkCanvas,

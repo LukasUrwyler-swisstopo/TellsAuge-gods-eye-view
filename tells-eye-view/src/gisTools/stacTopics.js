@@ -14,14 +14,14 @@ export const TOPICS = Object.freeze([
   { id: 'bathymetry', label: msg('Bathymetry'), test: /bathy|seegrund|lake ?bed|sea ?floor/ },
   { id: 'pointcloud', label: msg('Height point clouds'), test: /punktwolke|point ?cloud|rohdaten.*lidar|lidar.*rohdaten|lidar (hd|data)|surface3d(?!.raster)|\blaz\b|copc/ },
   { id: 'relief', label: msg('Relief, slope and aspect'), test: /relief|hillshade|schummerung|hangneig|neigung|slope|aspect\b|exposition/ },
-  { id: 'vegetation', label: msg('Forest and vegetation'), test: /wald|forest|vegetation|canopy|baum|tree|biomass|ndvi|eichkreis|regeneration/ },
-  { id: 'dsm', label: msg('Surface models (DSM)'), test: /oberfl[aä]+e?chenmodell|surface ?model|\bdsm\b|\bdom\b|surface3d.raster|geb[aä]e?udeh[oö]e?he/ },
-  { id: 'dtm', label: msg('Terrain and elevation models (DTM)'), test: /terrainmodell|gel[aä]e?ndemodell|h[oö]e?henmodell|elevation|\bdem\b|\bdtm\b|\bdgm\b|\bdhm|alti3d|terrain|h[oö]e?henlinie|contour|nasadem|arcticdem|rema\b|cop-dem/ },
+  { id: 'vegetation', label: msg('Forest and vegetation'), test: /wald(?!is)|forest|vegetation|canopy|baum|tree|biomass|ndvi|eichkreis|regeneration/ },
+  { id: 'dsm', label: msg('Surface models (DSM)'), test: /oberfl[aä]+e?chenmodell|surface ?model|\bdsm\b|\bdom\b|surface3d.raster|\bcop-?\d\d\b|aw3d|geb[aä]e?udeh[oö]e?he/ },
+  { id: 'dtm', label: msg('Terrain and elevation models (DTM)'), test: /terrainmodell|gel[aä]e?ndemodell|h[oö]e?henmodell|elevation|\bdem\b|\bdtm\b|\bdgm\b|\bdhm|alti3d|terrain|h[oö]e?henlinie|contour|nasadem|gedtm|srtm|arcticdem|rema\b|cop-dem/ },
   { id: 'special', label: msg('Special flights'), test: /spezialbeflieg|special flight|rapid ?mapping|befliegung/ },
   { id: 'ortho', label: msg('Orthophotos and aerial images'), test: /ortho|aerial|luftbild|swissimage|\bdop\b|naip|drone/ },
   { id: 'hazard', label: msg('Natural hazards'), test: /gefahr|hazard|lawine|avalanche|flood|hochwasser|rutsch|landslide|erdbeben|earthquake|gel[aä]e?ndebewegung|fire|brand|burn/ },
   { id: 'ice', label: msg('Glaciers and snow'), test: /gletscher|glacier|schnee|snow|\beis\b|\bice\b|permafrost/ },
-  { id: 'climate', label: msg('Weather and climate'), test: /klima|climate|wetter|weather|temperatur|niederschlag|precipitation|wind|meteo|radar|atmosph|\bozon/ },
+  { id: 'climate', label: msg('Weather and climate'), test: /klima|climate|humidity|luftfeucht|sunshine|sonnenschein|wetter|weather|temperatur|niederschlag|precipitation|wind|meteo|radar|atmosph|\bozon/ },
   { id: 'satellite', label: msg('Satellite images'), test: /sentinel|landsat|modis|satellit|\bhls\b|\bspot\b|cbers|swisseo|aster\b|viirs|\bsar\b|gedi/ },
   { id: 'water', label: msg('Waters'), test: /gew[aä]e?sser|wasser|water|hydro|fluss|river|\bsee(n|ufer)?\b|lake|fischerei|quelle/ },
   { id: 'geology', label: msg('Geology and soil'), test: /geolog|boden|\bsoil|fels|gestein|rock|erdw[aä]e?rme|grundwasser|rohstoff/ },
@@ -41,7 +41,8 @@ export function topicOf(entry) {
   const id = String(entry?.id || '').replace(/\/(catalog|collection)\.json$/i, '').split('/').pop();
   const name = `${entry?.title || ''} ${id}`.toLowerCase().replaceAll('_', ' ');
   const text = String(entry?.text || '').toLowerCase();
-  return TOPICS.find(({ test }) => test?.test(name)) ?? TOPICS.find(({ test }) => test?.test(text)) ?? TOPICS.at(-1);
+  const title = String(entry?.title || '').toLowerCase().replaceAll('_', ' ');
+  return TOPICS.find(({ test }) => test?.test(title)) ?? TOPICS.find(({ test }) => test?.test(name)) ?? TOPICS.find(({ test }) => test?.test(text)) ?? TOPICS.at(-1);
 }
 
 /** Abstand der Collection (Mitte ihrer Ausdehnung, die nächste zählt) zur Kartenmitte. */

@@ -2,7 +2,7 @@ import { geoidShape } from './introGeoid.js';
 import { createIntroGrid } from './introGrid.js';
 import { createIntroImagery, toneShare, toneTo, wantedLevel } from './introImagery.js';
 import { landAt } from './introLandMask.js';
-import { createIntroReveal, SUB } from './introReveal.js';
+import { createIntroReveal } from './introReveal.js';
 import { STARTUP_CAMERA } from './startupDefaults.js';
 
 /**
@@ -24,12 +24,12 @@ import { STARTUP_CAMERA } from './startupDefaults.js';
  *    richtig da, nur das Kartenfenster zeigt noch die Zeichen (eigener Canvas in
  *    der Karte, gleiches Raster). Sie flimmern leicht, bis die Karte geladen ist;
  *    dann nehmen sie deren Farben an.
- * 6. `reveal`: Die Zeichen formen sich zu den echten Bildpunkten
- *    (app/introReveal.js).
+ * 6. `reveal`: Die echte Karte kommt weich zwischen den Zeichen hervor, sie lösen
+ *    sich darin auf (app/introReveal.js).
  *
  * Den Wechsel in die LV95-Karte danach macht app/introProjection.js. Bei
  * "Bewegung reduzieren" oder abgeschaltetem Intro steht nur das Tell-Bild; bei
- * einer Grössenänderung des Fensters endet das Intro sofort.
+ * einer neuen Fenstergrösse (F11 des Starters) läuft es angepasst weiter (`refit`).
  * @module app/loaderIntro
  */
 
@@ -514,11 +514,11 @@ async function loadCellColors(url, cols, rows) {
  *   `land({sample, host, loaded})` führt den Globus zur Startansicht und ist fertig,
  *   wenn sie als ASCII-Bild steht; `sample(cols, rows, box)` liefert die Karte
  *   mit einem Pixel je Zelle, `host` nimmt den Canvas über der Karte auf.
- *   `reveal()` formt die Zeichen zu den Bildpunkten der Karte.
+ *   `reveal()` blendet die Zeichen in die echte Karte über.
  */
 export function playLoaderIntro(
   loadingScreen,
-  { artMs = 3500, morphMs = 2000, orbitMs = 1200, flightMs = 4200, revealMs = 1500, enabled = true } = {},
+  { artMs = 3500, morphMs = 2000, orbitMs = 1200, flightMs = 4200, revealMs = 2200, enabled = true } = {},
 ) {
   current = null;
   const pre = loadingScreen?.querySelector?.('.loader-stage .loader-ascii');
@@ -529,16 +529,29 @@ export function playLoaderIntro(
   const rows = lines.length;
   const cols = Math.max(...lines.map((line) => line.length));
   const charset = artCharset(lines);
-  // Zellen 1 em × 1 em (Glyphe 0.6 em + 0.4 em Abstand, Zeilenhöhe 1, siehe controls.css).
-  const cell = parseFloat(getComputedStyle(pre).fontSize);
-  if (!rows || !cols || !charset.length || !(cell > 0)) return none;
-  const box = pre.getBoundingClientRect();
-  const width = innerWidth;
-  const height = innerHeight;
-  const layout = { cols, rows, cell, left: box.left, top: box.top, width, height };
-  const grid = createIntroGrid({ ...layout, className: 'loader-intro' });
-  if (!grid) return none;
-  const { c0, c1, r0, r1 } = grid.visible;
+  if (!rows || !cols || !charset.length) return none;
+  // Alles, was an der Fenstergrösse hängt: `measure()` setzt es, auch nach einem Wechsel
+  // während des Intros (der Starter main/main.py schaltet gleich nach dem Öffnen auf F11).
+  let cell = 0;
+  let width = 0;
+  let height = 0;
+  let box = null;
+  let layout = null;
+  let grid = null;
+  let c0 = 0;
+  let c1 = 0;
+  let r0 = 0;
+  let r1 = 0;
+  /** Bildmitte und Globus in Zellen, damit Kreise rund bleiben. */
+  let cx = 0;
+  let cy = 0;
+  let globe = 0;
+  let satellites = [];
+  let stars = [];
+  let artCells = [];
+  let focal = 0;
+  let eye = 0;
+  let space = null;
 
   const imagery = createIntroImagery(lookTarget());
   let artColors = null;
@@ -558,28 +571,44 @@ export function playLoaderIntro(
     return present.length ? present : charset.slice(0, 4);
   };
   const fine = pickChars(FINE_CHARS).map((char) => char.charCodeAt(0));
-  // Bildmitte und Globus in Zellen, damit Kreise rund bleiben.
-  const cx = (width / 2 - box.left) / cell - 0.5;
-  const cy = (height / 2 - box.top) / cell - 0.5;
-  const globe = (Math.min(width, height) * GLOBE_SHARE) / cell;
-  const satellites = createSatellites(SATELLITES, globe, Math.random, pickChars(SATELLITE_CHARS));
-  const stars = Array.from({ length: STARS }, () => ({
-    index: (r0 + Math.floor(Math.random() * (r1 - r0))) * cols + c0 + Math.floor(Math.random() * (c1 - c0)),
-    code: fine[Math.floor(Math.random() * Math.min(4, fine.length))],
-    phase: Math.random() * 2 * Math.PI,
-    speed: 0.6 + Math.random() * 2.2,
-    level: 0.18 + Math.random() * 0.4,
-  }));
   const depth = new Float32Array(cols * rows);
-  const artCells = [];
-  for (let r = r0; r < r1; r += 1) for (let c = c0; c < c1; c += 1) if ((lines[r]?.[c] ?? ' ') !== ' ') artCells.push(r * cols + c);
-
   const target = lookTarget();
   const upAzimuth = ((((STARTUP_CAMERA.heading + 180) % 360) + 360) % 360 - 180) * TO_RAD;
-  // Die Weltkugel so weit weg, dass sie im Bild den Radius `globe` hat.
-  const focal = Math.max(width, height) / 2 / Math.tan(HALF_FOV) / cell;
-  const eye = globe / Math.sin(Math.atan(globe / focal));
-  const space = { distance: EARTH_RADIUS_KM * (eye / globe - 1), latitude: VIEW_PITCH / TO_RAD, longitude: 0, tilt: AXIS_TILT, lean: 0, focal, x: cx, y: cy, geoid: 1 };
+
+  /** Raster und Lage für die jetzige Fenstergrösse; false, wenn das nicht geht. */
+  function measure() {
+    // Zellen 1 em × 1 em (Glyphe 0.6 em + 0.4 em Abstand, Zeilenhöhe 1, siehe controls.css).
+    const size = parseFloat(getComputedStyle(pre).fontSize);
+    const rect = pre.getBoundingClientRect();
+    if (!(size > 0) || !(rect.width > 0) || !innerWidth || !innerHeight) return false;
+    const nextLayout = { cols, rows, cell: size, left: rect.left, top: rect.top, width: innerWidth, height: innerHeight };
+    const next = createIntroGrid({ ...nextLayout, className: 'loader-intro' });
+    if (!next) return false;
+    if (grid?.canvas.isConnected) grid.canvas.replaceWith(next.canvas);
+    [grid, layout, box, cell, width, height] = [next, nextLayout, rect, size, innerWidth, innerHeight];
+    ({ c0, c1, r0, r1 } = grid.visible);
+    cx = (width / 2 - box.left) / cell - 0.5;
+    cy = (height / 2 - box.top) / cell - 0.5;
+    const before = globe;
+    globe = (Math.min(width, height) * GLOBE_SHARE) / cell;
+    // Dieselben Satelliten bleiben auf ihren Bahnen, nur im neuen Massstab.
+    if (satellites.length) for (const satellite of satellites) satellite.a *= globe / before;
+    else satellites = createSatellites(SATELLITES, globe, Math.random, pickChars(SATELLITE_CHARS));
+    stars = Array.from({ length: STARS }, () => ({
+      index: (r0 + Math.floor(Math.random() * (r1 - r0))) * cols + c0 + Math.floor(Math.random() * (c1 - c0)),
+      code: fine[Math.floor(Math.random() * Math.min(4, fine.length))],
+      phase: Math.random() * 2 * Math.PI,
+      speed: 0.6 + Math.random() * 2.2,
+      level: 0.18 + Math.random() * 0.4,
+    }));
+    artCells = [];
+    for (let r = r0; r < r1; r += 1) for (let c = c0; c < c1; c += 1) if ((lines[r]?.[c] ?? ' ') !== ' ') artCells.push(r * cols + c);
+    // Die Weltkugel so weit weg, dass sie im Bild den Radius `globe` hat.
+    focal = Math.max(width, height) / 2 / Math.tan(HALF_FOV) / cell;
+    eye = globe / Math.sin(Math.atan(globe / focal));
+    space = { distance: EARTH_RADIUS_KM * (eye / globe - 1), latitude: VIEW_PITCH / TO_RAD, longitude: 0, tilt: AXIS_TILT, lean: 0, focal, x: cx, y: cy, geoid: 1 };
+    return true;
+  }
   /** Die Startansicht: gleiche Kamera, Bildmitte in der Mitte des Kartenfensters. */
   function startView() {
     const map = landing?.host?.getBoundingClientRect?.();
@@ -786,7 +815,11 @@ export function playLoaderIntro(
   let longitude = 0;
   let speed = 0;
   let flight = null;
-  let detail = null;
+  /** Länge und Drehung beim Beginn des Flugs, um ihn neu zu rechnen. */
+  let departure = null;
+  let resized = false;
+  /** Die unveränderten Farben der Karte je Zelle, für `reveal`. */
+  let truth = null;
   let sampled = null;
   let reveal = null;
   let picture = null;
@@ -810,7 +843,7 @@ export function playLoaderIntro(
     cancelAnimationFrame(frame);
     imagery.stop();
     landing?.pace?.(null);
-    globalThis.removeEventListener('resize', finish);
+    globalThis.removeEventListener('resize', onResize);
     grid.canvas.remove();
     overlay?.canvas.remove();
     loadingScreen.classList.remove('is-intro', 'is-zoom', 'is-landed');
@@ -818,16 +851,63 @@ export function playLoaderIntro(
     resolveReveal?.();
   }
 
-  /** Die Startansicht lesen: ein Pixel je Zelle für den Flug, fein für `reveal`. */
+  /** Die Startansicht lesen, ein Pixel je Zelle. */
   function readStartView() {
-    const read = (factor) => Promise.resolve(landing.sample?.(cols * factor, rows * factor, { ...layout, cell: cell / factor })).catch(() => null);
-    return Promise.all([read(1), read(SUB)]).then((images) => {
-      pictureBox = images[0] ? filledBox(images[0], cols, rows) : null;
-      picture = pictureBox ? stretchTones(images[0]) : null;
+    const own = layout;
+    const reading = Promise.resolve(landing.sample?.(cols, rows, { ...layout })).catch(() => null);
+    return reading.then((image) => {
+      // Das Fenster hat inzwischen eine andere Grösse: Die nächste Lesung zählt.
+      if (own !== layout) return;
+      pictureBox = image ? filledBox(image, cols, rows) : null;
+      truth = pictureBox ? image.slice() : null;
+      picture = pictureBox ? stretchTones(image) : null;
       // Gelesen: Bis zur Ankunft braucht es den verdeckten Globus kaum mehr.
       if (picture && !landed) landing.pace?.(4);
-      detail = images[1] ?? null;
     });
+  }
+
+  /** Den Flug ab `departure` rechnen und die Karte lesen, sobald sie geladen ist. */
+  function planFlight() {
+    picture = null;
+    pictureShown = 0;
+    sampled = Promise.resolve(landing.loaded).then(() => (stopped ? null : readStartView()));
+    flight = flightPath({ ...space, longitude: departure.longitude }, startView(), departure.speed, flightMs / 1000);
+  }
+
+  /** Das Bild des Flugs in die Karte legen, unter Ribbon und Panes. */
+  function coverMap() {
+    overlay?.canvas.remove();
+    const host = landing.host;
+    overlay = host ? createIntroGrid({ ...layout, className: 'ascii-view', opaque: true }) : null;
+    if (!overlay) return;
+    overlay.codes.set(grid.codes);
+    overlay.colors.set(grid.colors);
+    // Auch leere Zellen decken die Karte noch zu.
+    for (let i = 3; i < overlay.colors.length; i += 4) overlay.colors[i] = 255;
+    overlay.draw();
+    host.append(overlay.canvas);
+  }
+
+  function onResize() {
+    resized = true;
+  }
+
+  /** Neue Fenstergrösse (F11): am selben Punkt des Intros weitermachen. */
+  function refit() {
+    resized = false;
+    if (innerWidth === width && innerHeight === height) return;
+    // Die letzte Überblendung ist kurz und hängt an den Bildpunkten: dann gleich die Karte.
+    if (phase === 'reveal' || !measure()) {
+      finish();
+      return;
+    }
+    if (!flight) return;
+    planFlight();
+    if (phase !== 'waiting') return;
+    blended = 0;
+    grid.clear();
+    drawGlobe(flight.at(flight.seconds), 1);
+    coverMap();
   }
 
   const steps = {
@@ -865,8 +945,8 @@ export function playLoaderIntro(
       drawOrbits(clock, true, begin, 0.4 + 0.6 * begin);
       grid.draw();
       if (ready && ahead <= -speed * step) {
-        sampled = Promise.resolve(landing.loaded).then(() => (stopped ? null : readStartView()));
-        flight = flightPath({ ...space, longitude: next }, startView(), speed, flightMs / 1000);
+        departure = { longitude: next, speed };
+        planFlight();
         loadingScreen.classList.add('is-zoom');
         enter('flight');
       }
@@ -896,16 +976,7 @@ export function playLoaderIntro(
       drawMap(view, 1, blended);
       grid.draw();
       // Dasselbe Bild in die Karte legen: Die Ladeanzeige kann verschwinden.
-      const host = landing.host;
-      overlay = host ? createIntroGrid({ ...layout, className: 'ascii-view', opaque: true }) : null;
-      if (overlay) {
-        overlay.codes.set(grid.codes);
-        overlay.colors.set(grid.colors);
-        // Auch leere Zellen decken die Karte noch zu.
-        for (let i = 3; i < overlay.colors.length; i += 4) overlay.colors[i] = 255;
-        overlay.draw();
-        host.append(overlay.canvas);
-      }
+      coverMap();
       loadingScreen.classList.add('is-landed');
       landed = Boolean(overlay);
       landing.pace?.(null);
@@ -944,6 +1015,7 @@ export function playLoaderIntro(
     },
   };
 
+  if (!measure()) return none;
   let last = performance.now();
   let step = 0;
   function tick(now) {
@@ -954,6 +1026,8 @@ export function playLoaderIntro(
     clock += step;
     phaseSeconds += step;
     try {
+      if (resized) refit();
+      if (stopped) return;
       imagery.frame(now);
       steps[phase]();
     } catch (error) {
@@ -964,7 +1038,7 @@ export function playLoaderIntro(
     if (!stopped) frame = requestAnimationFrame(tick);
   }
   frame = requestAnimationFrame(tick);
-  globalThis.addEventListener('resize', finish);
+  globalThis.addEventListener('resize', onResize);
 
   current = {
     enabled: true,
@@ -979,13 +1053,16 @@ export function playLoaderIntro(
     },
     async reveal() {
       // Die Karte lesen, dann die Zeichen in ihre Farben überblenden.
-      await sampled;
+      for (let reading = null; reading !== sampled; ) {
+        reading = sampled;
+        await reading;
+      }
       while (!stopped && overlay && picture && blended < 1) await new Promise((resolve) => setTimeout(resolve, 30));
       if (stopped) return undefined;
       const { x, y } = startView();
       const map = landing?.host?.getBoundingClientRect?.();
       const centre = { x, y, halfWidth: (map?.width || width) / 2 / cell + 1, halfHeight: (map?.height || height) / 2 / cell + 1 };
-      reveal = overlay ? createIntroReveal({ grid: overlay, detail, random: (index) => hash01(index + 29), centre }) : null;
+      reveal = overlay ? createIntroReveal({ grid: overlay, truth, centre }) : null;
       if (!reveal) {
         finish();
         return undefined;

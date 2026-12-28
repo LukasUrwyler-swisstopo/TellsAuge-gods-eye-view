@@ -50,8 +50,8 @@ test('DSM-DIFF: Farben wie der Layer, Legende mit Klassengrenzen', () => {
 
 test('Bericht mit DSM-DIFF: Karte näher an der Fläche, PDF mit eigener Kartenseite', async () => {
   const polygon = [[2646000, 1140000], [2647000, 1140000], [2647000, 1140600], [2646000, 1140600]];
-  const stats = { polygonArea: 6e5, area: 6e5, mean: -0.29, median: -0.04, min: -16, max: 5.7, std: 1.5, gain: 3032, loss: -3e6, net: -3e6, histogram: { min: -16, max: 5.7, counts: [1, 9, 1] }, count: 2_400_000 };
-  const info = { areaName: 'Fläche 1', rasterLabel: 'A − B', difference: true, crsText: 'LV95', res: 0.5, referenceGiven: false, polygon };
+  const stats = { polygonArea: 6e5, area: 6e5, mean: -0.29, median: -0.04, min: -16, max: 5.7, std: 1.5, nmad: 1.2, percentiles: { p5: -9, p25: -3, p75: 0.1, p95: 1 }, gain: 3032, loss: -3e6, net: -3e6, distribution: { first: -16, step: 10.85, counts: [1, 9, 1] }, count: 2_400_000 };
+  const info = { areaName: 'Fläche 1', inputLabel: 'A', referenceLabel: 'B', difference: true, crsText: 'LV95', res: 0.5, referenceGiven: false, polygon };
   const report = buildZonalReport(stats, { ...info, diff: { src: 'data:image/png;base64,AA==', bbox: [2646000, 1140000, 2647000, 1140600] } });
   const plain = buildZonalReport(stats, info);
   assert.equal(plain.map.diff, null);
@@ -68,7 +68,7 @@ test('Bericht mit DSM-DIFF: Karte näher an der Fläche, PDF mit eigener Kartens
   });
   assert.equal(asked.diff.src, report.diff.src);
   assert.equal(asked.diff.opacity, 0.45);
-  assert.match(new TextDecoder('latin1').decode(bytes), /\/Count 2/);
+  assert.match(new TextDecoder('latin1').decode(bytes), /\/Count 3/);
 });
 
 test('Zonenstatistik mit Bezugslayer: DSM-DIFF als Layer nur auf Wunsch, Bilanz wie die Kennzahlen', async () => {

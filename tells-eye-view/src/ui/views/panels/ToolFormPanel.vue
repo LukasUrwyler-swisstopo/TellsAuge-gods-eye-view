@@ -66,22 +66,21 @@ function optionBlocks(options = []) {
       </div>
       <template v-for="(field, i) in fields" :key="field.id">
         <h4 v-if="inWindow && field.advanced && tab === 'parameter' && !fields[i - 1]?.advanced" class="tool-window-heading">{{ t('Advanced settings') }}</h4>
-        <!-- Feld mit `pick`: Asset auch durch Klick in die Karte wählbar. -->
-        <AssetPickButton v-if="field.pick" :target="`${toolId}:${field.id}`" :disabled="view.busy" />
-        <label v-if="field.type === 'select'" class="draw-export-field">
-          <span>{{ field.label }}</span>
-          <select :value="field.value ?? ''" :disabled="view.busy || field.disabled || !field.options?.length" @change="setField(field.id, $event.target.value)">
+        <!-- Feld mit `pick`: Asset auch durch Klick in die Karte wählbar, der Knopf steht vor der Auswahl. -->
+        <component :is="field.pick ? AssetPickButton : 'label'" v-if="field.type === 'select'" v-bind="field.pick ? { target: `${toolId}:${field.id}`, label: field.label, disabled: Boolean(view.busy) } : { class: 'draw-export-field' }">
+          <span v-if="!field.pick">{{ field.label }}</span>
+          <select :aria-label="field.label" :value="field.value ?? ''" :title="field.options?.find((option) => option.value === field.value)?.hint || undefined" :disabled="view.busy || field.disabled || !field.options?.length" @change="setField(field.id, $event.target.value)">
             <!-- Optionen mit `group`: aufeinanderfolgende als <optgroup> (z.B. STAC-Anbieter). -->
             <template v-for="block in optionBlocks(field.options)" :key="block.key">
               <optgroup v-if="block.group" :label="block.group">
-                <option v-for="option in block.options" :key="option.value" :class="{ 'is-strong': option.strong }" :value="option.value" :disabled="option.disabled" :title="option.hint || undefined" translate="no">{{ option.label }}</option>
+                <option v-for="option in block.options" :key="option.value" :class="{ 'is-strong': option.strong }" :value="option.value" :disabled="option.disabled" :hidden="option.hidden" :title="option.hint || undefined" translate="no">{{ option.label }}</option>
               </optgroup>
               <template v-else>
-                <option v-for="option in block.options" :key="option.value" :class="{ 'is-strong': option.strong }" :value="option.value" :disabled="option.disabled" :title="option.hint || undefined" translate="no">{{ option.label }}</option>
+                <option v-for="option in block.options" :key="option.value" :class="{ 'is-strong': option.strong }" :value="option.value" :disabled="option.disabled" :hidden="option.hidden" :title="option.hint || undefined" translate="no">{{ option.label }}</option>
               </template>
             </template>
           </select>
-        </label>
+        </component>
         <div v-else-if="field.type === 'segmented'" class="draw-export-field">
           <span>{{ field.label }}</span>
           <CheckChoice :options="field.options || []" :model-value="field.value" :label="field.label" :disabled="Boolean(view.busy || field.disabled)" @update:model-value="setField(field.id, $event)" />

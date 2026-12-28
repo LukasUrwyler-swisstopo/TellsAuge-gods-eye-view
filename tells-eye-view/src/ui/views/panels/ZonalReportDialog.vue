@@ -4,9 +4,9 @@ import { computed } from 'vue';
 import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 
-// Pop-up "Zonenstatistik" (gisTools/zonalReport.js): Kurzfassung, Kennzahlen
-// als Karten und Histogramm links, rechts gross die Karte der Fläche (mit
-// DSM-DIFF, wenn gewählt); PDF über das Pop-up "Export-Eigenschaften".
+// Pop-up "Zonenstatistik" (gisTools/zonalReport.js): links Zusammenfassung,
+// Methode, Tabellen und Histogramm, rechts gross die Karte des Polygons (mit
+// DSM-DIFF, wenn gewählt), die beim Scrollen stehen bleibt; PDF über das Pop-up "Export-Eigenschaften".
 const display = useDisplayStore();
 const { gisTools } = storeToRefs(display);
 const report = computed(() => gisTools.value?.['zonal-stats']?.report ?? null);
@@ -27,20 +27,41 @@ const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
         <p class="zonal-report-meta">{{ report.meta }}</p>
         <div class="zonal-report-columns">
         <div class="zonal-report-stats">
-        <p class="zonal-report-summary">{{ report.summary }}</p>
-        <div class="zonal-report-cards">
-          <div v-for="card in report.cards" :key="card.label" class="zonal-report-card" :class="[card.tone && `is-${card.tone}`, { 'is-strong': card.strong }]">
-            <span>{{ card.label }}</span>
-            <strong>{{ card.value }}</strong>
-          </div>
+          <h3 class="zonal-report-heading">{{ t('Summary') }}</h3>
+          <p class="zonal-report-summary">{{ report.summary }}</p>
+          <table class="zonal-report-table is-base">
+            <caption>{{ report.captions.base }}</caption>
+            <tbody>
+              <tr v-for="row in report.base" :key="row.label"><th scope="row">{{ row.label }}</th><td translate="no">{{ row.value }}</td></tr>
+            </tbody>
+          </table>
+          <h3 class="zonal-report-heading">{{ t('Method') }}</h3>
+          <p class="zonal-report-method">{{ report.method.join(' ') }}</p>
+          <p class="zonal-report-method is-source">{{ t('Source') }}: {{ report.source }}</p>
+          <table class="zonal-report-table">
+            <caption>{{ report.captions.figures }}</caption>
+            <tbody v-for="group in report.figures" :key="group.title">
+              <tr class="is-group"><th scope="rowgroup" colspan="2">{{ group.title }}</th></tr>
+              <tr v-for="row in group.rows" :key="row.label" :class="{ 'is-strong': row.strong }"><th scope="row">{{ row.label }}</th><td>{{ row.value }}</td></tr>
+            </tbody>
+          </table>
+          <figure class="zonal-report-figure">
+            <!-- eslint-disable-next-line vue/no-v-html -- eigenes SVG, Texte maskiert (zonalReport.js) -->
+            <div class="zonal-report-chart" v-html="report.svg"></div>
+            <figcaption>{{ report.captions.histogram }}</figcaption>
+          </figure>
+          <table v-if="report.classes.length" class="zonal-report-table is-classes">
+            <caption>{{ report.captions.classes }}</caption>
+            <thead>
+              <tr><th v-for="title in report.classHead" :key="title" scope="col">{{ title }}</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in report.classes" :key="row.label"><th scope="row"><i :style="{ background: row.color }" aria-hidden="true"></i>{{ row.label }}</th><td>{{ row.share }}</td><td>{{ row.area }}</td><td>{{ row.volume }}</td></tr>
+            </tbody>
+          </table>
         </div>
-        <h3 class="zonal-report-heading">{{ t('Histogram of the values in the area') }}</h3>
-        <!-- eslint-disable-next-line vue/no-v-html -- eigenes SVG, Texte maskiert (zonalReport.js) -->
-        <div class="zonal-report-chart" v-html="report.svg"></div>
-        </div>
-        <!-- Lage der Fläche: Landeskarte (WMS swisstopo) und die Fläche, Marken in LV95. -->
         <div v-if="report.map" class="zonal-report-location">
-          <h3 class="zonal-report-heading">{{ report.map.diff ? t('DSM-DIFF in the area') : t('Location of the area') }}</h3>
+          <!-- Lage des Polygons: Landeskarte (WMS swisstopo), Marken in LV95. -->
           <figure class="zonal-report-map">
             <div class="zonal-report-map-frame" :class="{ 'has-diff': report.map.diff }" :style="{ '--map-aspect': report.map.width / report.map.height }">
               <img :src="report.map.src" alt="" />
@@ -68,7 +89,7 @@ const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
               <small v-for="(label, i) in report.diff.legend.breaks" :key="label" :style="{ left: `${((i + 1) / report.diff.legend.cells.length) * 100}%` }" translate="no">{{ label }}</small>
             </div>
             <p v-if="report.diff" class="zonal-report-meta">{{ report.diff.note }}</p>
-            <figcaption>{{ report.map.caption }} · {{ t('Centre of the area') }} {{ report.map.centre }} · CH1903+ / LV95</figcaption>
+            <figcaption>{{ report.captions.map }}. {{ report.map.caption }} · {{ t('Centre of the area') }} {{ report.map.centre }} · CH1903+ / LV95</figcaption>
           </figure>
         </div>
         </div>

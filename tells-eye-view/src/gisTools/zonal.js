@@ -178,14 +178,33 @@ export function createZonalAccumulator({ reference = null, difference = false } 
         return max;
       };
       const median = count % 2 ? at((count - 1) / 2) : (at(count / 2 - 1) + at(count / 2)) / 2;
-      // Histogramm in 40 Klassen zwischen Min und Max (für den Bericht).
-      const classes = 40;
-      const counts = new Array(classes).fill(0);
+      const within = (value) => Math.min(max, Math.max(min, value));
+      const share = (p) => within(at(Math.round(p * (count - 1))));
+      // NMAD (Höhle & Höhle 2009): vom Median aus nach beiden Seiten zählen, bis die Hälfte der Zellen erreicht ist.
+      const middle = Math.round((median - LOW) / STEP);
+      let away = 0;
+      for (let seen = bins[middle] ?? 0; seen < count / 2 && away < bins.length; ) {
+        away += 1;
+        seen += (bins[middle - away] ?? 0) + (bins[middle + away] ?? 0);
+      }
+      // Die Verteilung in 1-cm-Klassen zwischen Min und Max (für Histogramm und Höhenklassen im Bericht).
       const lowBin = Math.max(0, Math.round((min - LOW) / STEP));
       const highBin = Math.min(bins.length - 1, Math.round((max - LOW) / STEP));
-      const span = Math.max(1, highBin - lowBin + 1);
-      for (let i = lowBin; i <= highBin; i += 1) if (bins[i]) counts[Math.min(classes - 1, Math.floor(((i - lowBin) / span) * classes))] += bins[i];
-      const result = { count, empty, area, polygonArea: ringArea(ring), cell, min, max, mean, median: Math.min(max, Math.max(min, median)), std: Math.sqrt(Math.max(0, sumSq / count - mean * mean)), histogram: { min, max, counts } };
+      const result = {
+        count,
+        empty,
+        area,
+        polygonArea: ringArea(ring),
+        cell,
+        min,
+        max,
+        mean,
+        median: within(median),
+        std: Math.sqrt(Math.max(0, sumSq / count - mean * mean)),
+        nmad: 1.4826 * away * STEP,
+        percentiles: { p5: share(0.05), p25: share(0.25), p75: share(0.75), p95: share(0.95) },
+        distribution: { first: LOW + lowBin * STEP, step: STEP, counts: bins.slice(lowBin, highBin + 1) },
+      };
       if (difference) Object.assign(result, { gain, loss, net: gain + loss });
       else {
         const base = Number.isFinite(reference) ? reference : min;

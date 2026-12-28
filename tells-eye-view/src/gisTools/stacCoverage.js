@@ -1,4 +1,6 @@
 import { collectionKinds, extentOf, fetchCollections, fetchStaticCollections, layerAsset, layerAssets, collectionThemes, learnFromItems, searchStaticItems, searchText, urlKey } from './stacApi.js';
+import { openCog } from '../data/cogReader.js';
+import { collectionInfo, infoFromItems } from './collectionInfo.js';
 import { boxesOverlap } from './stacKeywords.js';
 import { boxTouches, itemTouches } from './stacPerimeter.js';
 import { withKnown } from './stacKnown.js';
@@ -11,7 +13,8 @@ import { withKnown } from './stacKnown.js';
  * Geprüft wird in zwei Stufen: zuerst die angegebene Ausdehnung der
  * Collection, danach (weltweite Collections melden oft Daten, wo keine sind)
  * eine Suche nach einem einzigen Item im Umkreis. Dasselbe Item zeigt, ob der
- * Browser die Dateien lesen darf. Ergebnisse gelten 7 Tage (localStorage).
+ * Browser die Dateien lesen darf und ob ein "COG" wirklich eines ist
+ * (`showable`). Ergebnisse gelten 7 Tage (localStorage).
  * @module gisTools/stacCoverage
  */
 
@@ -34,7 +37,11 @@ const CRAWL_BUDGET = 150;
 /** Kataloge des STAC Index: viele, meist klein und ohne Bezug; nur anlesen. */
 const CRAWL_BUDGET_INDEX = 40;
 const CRAWL_EACH = 30;
-const CACHE_KEY = 'gev-stac-coverage';
+const CACHE_KEY = 'gev-stac-coverage-2';
+/** So viele Rasterdateien eines Items prüfen, bevor es als nicht zeigbar gilt. */
+const HEADER_SAMPLE = 3;
+/** Fehler von openCog, die an der Datei liegen (nicht am Netz): So ist sie nicht streambar. */
+const NOT_STREAMABLE = /not tiled|unsupported cog|no axis-aligned|no image|not a tiff/i;
 const CACHE_AGE_MS = 7 * 24 * 3600 * 1000;
 const CACHE_PERIMETERS = 4;
 /** Gezeichneter Perimeter: so viele Items je Seite und Seiten je Collection prüfen. */
@@ -178,6 +185,7 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
               kinds: collectionKinds(doc),
               themes: [...new Set([...entry.themes, ...collectionThemes(doc)])],
               text: searchText(doc),
+              info: collectionInfo(doc),
             });
           } catch {
             /* ohne Ausdehnung: wird durchsucht */
@@ -196,10 +204,10 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     return catalogs.get(provider.url);
   }
 
-  /** Was die Items verraten, wenn der Katalog es nicht nennt: Thema und Suchtext. */
+  /** Was die Items verraten, wenn der Katalog es nicht nennt: Thema, Suchtext, GSD. */
   function described(entry, items) {
     const { themes, text } = learnFromItems(items);
-    return { themes: entry.themes?.length ? entry.themes : themes, text: `${entry.text || ''} ${text}` };
+    return { themes: entry.themes?.length ? entry.themes : themes, text: `${entry.text || ''} ${text}`, info: infoFromItems(entry.info, items) };
   }
 
   /** Formate, Thema und Suchtext einer Collection aus gelesenen Items ergänzen. */
@@ -207,6 +215,29 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     const kinds = items.flatMap((item) => layerAssets(item).map((asset) => asset.kind));
     if (kinds.length) entry.kinds = [...new Set([...(entry.kinds ?? []), ...kinds])];
     Object.assign(entry, described(entry, items));
+  }
+
+  /**
+   * Ob sich ein Item wirklich als Layer zeigen lässt: Der Browser darf die Datei
+   * lesen, und ein als COG beschriftetes Raster ist gekachelt. Der Swiss Data
+   * Cube nennt z.B. ein zeilenweise gespeichertes GeoTIFF (450 MB) "COG".
+   * @returns {Promise<boolean|undefined>} undefined: nicht zu klären (Netz)
+   */
+  async function showable(item, get) {
+    const asset = layerAsset(item);
+    if (!asset) return undefined;
+    const ok = await access.host(asset.href);
+    if (!ok || asset.kind !== 'cog') return ok;
+    const others = layerAssets(item).filter((entry) => entry.kind === 'cog' && entry.href !== asset.href);
+    for (const { href } of [asset, ...others].slice(0, HEADER_SAMPLE)) {
+      try {
+        await openCog(href, { fetchImpl: get });
+        return true;
+      } catch (error) {
+        if (!NOT_STREAMABLE.test(error?.message || '')) return true;
+      }
+    }
+    return false;
   }
 
   /** Ein Item im Umkreis suchen: 'yes', 'no', 'locked' (nicht lesbar) oder 'error'. */
@@ -226,9 +257,8 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     if (!feature) return 'no';
     noteKinds(entry, [feature]);
     if (provider.trusted || provider.sign) return 'yes';
-    const asset = layerAsset(feature);
-    if (!asset) return 'yes';
-    const ok = await access.host(asset.href);
+    if (!layerAsset(feature)) return 'yes';
+    const ok = await showable(feature, get);
     if (ok === undefined) return 'error';
     access.set(`col:${urlKey(provider.url)}|${entry.id}`, ok);
     return ok ? 'yes' : 'locked';
@@ -267,8 +297,11 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     const kinds = [...new Set(hits.flatMap((item) => layerAssets(item).map((asset) => asset.kind)))];
     // Eigene Kopie: die Formate gelten nur für diesen Perimeter.
     const own = { ...entry, ...described(entry, hits), kinds: complete || !entry.kinds ? kinds : [...new Set([...entry.kinds, ...kinds])], partial: !complete };
-    const asset = provider.static || provider.trusted || provider.sign ? null : hits.map((item) => layerAsset(item)).find(Boolean);
-    if (asset && (await access.host(asset.href)) === false) return 'locked';
+    const sample = provider.trusted || provider.sign ? null : hits.find((item) => layerAsset(item));
+    if (sample && (await showable(sample, get)) === false) {
+      access.set(`col:${urlKey(provider.url)}|${entry.id}`, false);
+      return 'locked';
+    }
     return { hit: own };
   }
 
@@ -414,6 +447,10 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
               if (!entry.kinds && more) entry.partial = true;
               entry.kinds ??= [];
               noteKinds(entry, [items[0].raw]);
+              if ((await showable(items[0].raw, get)) === false) {
+                access.set(`col:${urlKey(provider.url)}|${entry.id}`, false);
+                this.drop(provider, entry.id);
+              }
               return;
             }
             const params = new URLSearchParams({ collections: entry.id, bbox: box, limit: String(KIND_SAMPLE) });

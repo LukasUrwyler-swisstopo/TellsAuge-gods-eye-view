@@ -35,13 +35,11 @@ const act = (name, ...args) => display.act(name, ...args);
             <input type="checkbox" :checked="layer[side.id]" @change="act('setSwipe', { [`${side.id}Layer`]: { id: layer.id, on: $event.target.checked } })" />
             <span>{{ layer.label }}</span>
           </label>
-          <AssetPickButton :target="`swipe:${side.id}`" />
-          <label class="draw-export-field">
-            <span>{{ t('Single image') }}</span>
-            <select :value="view[side.id]" @change="act('setSwipe', { [side.id]: $event.target.value })">
+          <AssetPickButton :target="`swipe:${side.id}`" :label="t('Single image')">
+            <select :aria-label="t('Single image')" :value="view[side.id]" @change="act('setSwipe', { [side.id]: $event.target.value })">
               <option v-for="option in view.options" :key="option.id" :value="option.id" translate="no">{{ option.label }}</option>
             </select>
-          </label>
+          </AssetPickButton>
         </fieldset>
         <p v-if="view.message" class="draw-export-note">{{ view.message }}</p>
       </div>

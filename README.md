@@ -131,8 +131,8 @@ Einschalten eines Layers der Gruppe *Schweiz › swisstopo* schaltet die Basemap
 Bern bleibt so das Google-3D-Modell (z. B. das Bundeshaus) stehen, die Raster liegen auch
 auf Google 3D. Swipe wählt auf dem Globus swisstopo 3D, solange es aktiv ist.
 Punktwolken schalten **Dark Canvas** ein: Die gewählte Basemap wird grau und dunkel, auf dem
-Globus wie in der 2D-Karte; die Layer behalten ihre Farbe. Eine Wahl von Hand setzt nur eine Wahl von Hand
-wieder zurück.
+Globus wie in der 2D-Karte; die Layer behalten ihre Farbe. Eine von Hand gewählte Basemap bleibt: Die
+Automatik ersetzt sie nicht mehr, auch nicht nach dem Herauszoomen und zurück in die Schweiz.
 
 ---
 
@@ -153,7 +153,7 @@ Werkzeug schliesst das vorherige.
 | Daten | **Importieren** | Eigene Dateien (GeoJSON, KML, KMZ, GPX, COG, COPC; auch per Drag & Drop) und Online-Daten laden |
 | | **Exportieren** | Die Layer des Contents Pane exportieren: Koordinatensystem, Höhensystem (LN02, ellipsoidisch), Ausdehnung, Format, nur selektierte Features; STAC-Dateien auch unverändert oder als GDAL/PDAL-Skript für den Ausschnitt |
 | | **STAC-GLAMOS/RM** | Register «STAC - Item/Asset»: die Collection der Spezialbefliegungen kontrollieren: filtern, prüfen, herunterladen, hinzoomen |
-| | **STAC-Suche** | STAC-Kataloge weltweit durchsuchen: im Ausschnitt oder in einem gezeichneten Perimeter, nach Thema und Datenformat (COG, COPC …). Die Collections stehen nach Thema, die nächsten zuerst. Assets lassen sich als Layer laden, auch in anderen EPSG, mit Rückfrage zum Projektionswechsel. Fehlt der EPSG-Code in der Datei, wird er erkannt oder erfragt |
+| | **STAC-Suche** | STAC-Kataloge weltweit durchsuchen: im Ausschnitt oder in einem gezeichneten Perimeter, nach Thema und Datenformat (COG, COPC …). Die Collections stehen nach Thema, die nächsten zuerst; mit der Maus darüber erscheinen GSD, Zeitraum, Format und Lizenz. Gelistet ist nur, was sich als Layer zeigen lässt. Assets lassen sich als Layer laden, auch in anderen EPSG, mit Rückfrage zum Projektionswechsel. Fehlt der EPSG-Code in der Datei, wird er erkannt oder erfragt |
 | Analyse | **Data-Info** | Einen Datensatz anklicken: Quelle, Stand, Befliegung, Links zum STAC-Item |
 | | **Info-XYZ** | Einen Punkt anklicken: Koordinaten (LV95, WGS 84) und Höhe (LN02) |
 | | **Messen** | Strecke oder Fläche, jeder Wert mit seinem Bezugssystem (siehe [Methoden](#bezugssysteme-und-methoden)) |
@@ -166,7 +166,7 @@ Werkzeug schliesst das vorherige.
 | | **Höhenprofil** | Gelände und die DSM aller Jahre entlang einer Linie, mit Kennzahlen, PDF und CSV |
 | | **Höhenlinien** | Aus einem Höhenraster im Ausschnitt oder in einem Polygon |
 | | **Punkt-Höhen-Zeitreihe** | Höhe eines Punkts in allen Befliegungen, mit Trend (Sen) und Signifikanz |
-| | **Zonenstatistik** | Höhen, Fläche und Volumen in einem Polygon, auch gegen ein Referenz-DSM |
+| | **Zonenstatistik** | Höhen, Fläche und Volumen in einem Polygon, auch gegen ein Referenz-DSM; Bericht als Pop-up und PDF mit Kennzahlen (NMAD, Perzentile), Histogramm, Anteilen je Höhenklasse, Karte und Methode |
 | DSM/DTM-PointCloud Tools | **Punktwolke rastern** | DSM, tiefster oder mittlerer Punkt oder Punktdichte je Zelle |
 | | **Statistik, Querprofil** | Dichte, Höhen und Klassen in einem Polygon; Schnitt entlang einer Linie |
 | | **Virtuelle Punktwolke** | Alle Punktwolken im Ausschnitt als VPC für QGIS und PDAL |
@@ -192,7 +192,8 @@ je nach Layer weitere wie Felder und Metadaten.
 sich verschieben.
 
 Die Farbstufen eines DSM-DIFF (Anzahl, Grenzen, Farben) lassen sich im Pane «Symbology»
-einstellen. Die Karte der Zonenstatistik wählt ihre Stufen selbst nach der Verteilung der Werte.
+einstellen. Der Bericht der Zonenstatistik wählt seine Stufen selbst nach der Verteilung der Werte; Karte,
+Histogramm und Tabelle tragen dieselben Farben.
 
 **Zuschneiden (Clipping):** Jedes Werkzeug, das Raster oder Punktwolken flächig auswertet,
 bietet im Dropdown die Polygone aus dem Contents Pane und **Clip-Perimeter zeichnen …** an.

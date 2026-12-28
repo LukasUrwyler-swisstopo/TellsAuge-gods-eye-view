@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { CRS_LV95 } from '../export/crs.js';
 import { shapefileFiles } from '../export/shapefile.js';
 import { zipStored } from '../export/zip.js';
-import { assetKind, downloadAsset, layerAsset } from '../gisTools/stacApi.js';
+import { assetKind, layerAsset } from '../gisTools/stacApi.js';
 import { epsgOfPrj, shapeRecords } from './shapefileReader.js';
 import { shapefileZipToGeoJson, vectorAssetFiles } from './vectorAsset.js';
 
@@ -69,7 +69,4 @@ test('Asset-Wahl: Raster vor Vektor; ohne beides die Downloadseite', () => {
   assert.equal(layerAsset({ assets: { data: shp, zz: cog } }).kind, 'cog');
   assert.equal(layerAsset({ assets: { data: shp } }).kind, 'shapefile');
   const page = { type: 'text/html', href: 'https://x/download.html', roles: ['data'] };
-  assert.equal(downloadAsset({ assets: { t: { href: 'https://x/t.png', roles: ['thumbnail'] }, page } }).page, true);
-  assert.equal(downloadAsset({ assets: { page, z: { href: 'https://x/a.gpkg.zip', roles: ['data'] } } }).key, 'z');
-  assert.equal(downloadAsset({ assets: {} }), null);
 });

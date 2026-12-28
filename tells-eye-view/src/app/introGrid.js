@@ -9,6 +9,8 @@
  */
 
 const SPACE = 32;
+/** Dunkler Grund hinter den Zeichen (#0a0a0f). */
+const GROUND = [10, 10, 15];
 
 /**
  * @param {object} options
@@ -90,13 +92,8 @@ export function createIntroGrid({ cols, rows, cell, left, top, width, height, cl
       image.data[at + 2] = b;
       image.data[at + 3] = 255 * alpha;
     },
-    /** Ein Bild in der Grösse des ganzen Rasters darüber zeichnen. */
-    overlay(source, sourceWidth, sourceHeight) {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(source, left, top, sourceWidth, sourceHeight);
-    },
-    draw(background = '#0a0a0f') {
+    /** `ground`: Deckung des dunklen Grunds je Zelle (0 … 255), weich verlaufend statt der Kästchen von `opaque`. */
+    draw({ ground = null } = {}) {
       if (!metrics) measure();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = 'source-over';
@@ -115,10 +112,22 @@ export function createIntroGrid({ cols, rows, cell, left, top, width, height, cl
       ctx.imageSmoothingEnabled = false;
       ctx.globalCompositeOperation = 'source-in';
       ctx.drawImage(tint, left, top, cols * cell, rows * cell);
+      if (ground) {
+        const soft = tintCtx.createImageData(cols, rows);
+        for (let i = 0; i < ground.length; i += 1) {
+          soft.data.set(GROUND, i * 4);
+          soft.data[i * 4 + 3] = ground[i];
+        }
+        tintCtx.putImageData(soft, 0, 0);
+        ctx.globalCompositeOperation = 'destination-over';
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(tint, left, top, cols * cell, rows * cell);
+        return;
+      }
       if (!opaque) return;
       // Dunkler Grund hinter jeder belegten Zelle; leere geben die Karte frei.
       ctx.globalCompositeOperation = 'destination-over';
-      ctx.fillStyle = background;
+      ctx.fillStyle = `rgb(${GROUND.join(' ')})`;
       for (let r = r0; r < r1; r += 1) {
         let from = -1;
         for (let c = c0; c <= c1; c += 1) {

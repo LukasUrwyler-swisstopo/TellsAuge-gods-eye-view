@@ -113,6 +113,20 @@ export function needsZoom(cog) {
   return Boolean(last) && Math.ceil(last.width / last.tileWidth) * Math.ceil(last.height / last.tileHeight) > TILE_CACHE;
 }
 
+/** So viele COG-Kacheln liest eine Kartenkachel höchstens, wenn es keine gröbere Stufe gibt. */
+const MAX_FULL_TILES = 36;
+/**
+ * Ist die Zoomstufe für eine Datei ohne Übersichtsstufen zu grob? Massgebend
+ * ist die Grösse der Kartenkachel, nicht wie viele COG-Kacheln gerade sie
+ * trifft: Sonst fehlten mitten im Bild einzelne Kartenkacheln.
+ * @param {object} stage gröbste Stufe
+ * @param {number} tilePixel Pixelgrösse der Kartenkachel im System des Rasters
+ */
+export function tooCoarse(stage, tilePixel) {
+  const count = (size, pixel) => Math.ceil((tilePixel * TILE) / (size * pixel)) + 1;
+  return count(stage.tileWidth, stage.pixelSize) * count(stage.tileHeight, stage.pixelSizeY ?? stage.pixelSize) > MAX_FULL_TILES;
+}
+
 /** Kacheln je Band, einmal geladen (über alle Darstellungen eines Imports). */
 export function createBandTileCache(cog, fetchImpl, limit = TILE_CACHE) {
   const tiles = new Map();
@@ -159,7 +173,7 @@ export async function paintStyledTile({ cog, crs, style, tiles, bbox }, x, y, le
   }
   const { stage, sy, tx0, tx1, ty0, ty1 } = window;
   if (tx1 < tx0 || ty1 < ty0) return null;
-  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > MAX_COG_TILES && needsZoom(cog)) return null;
+  if (needsZoom(cog) && tooCoarse(stage, tilePixel)) return null;
   const bands = styleBands(style);
   const across = tx1 - tx0 + 1;
   const loaded = await Promise.all(
@@ -235,6 +249,8 @@ const defaultCanvas = (width, height) => {
  */
 export function createStyledProvider({ cog, crs, style, tiles, bbox, maximumLevel = 21, credit = 'Import', onPainted, onError, createCanvas = defaultCanvas }) {
   const empty = createCanvas(TILE, TILE);
+  // Ohne Kontext käme das Canvas als schwarze statt durchsichtige Textur an.
+  empty.getContext('2d');
   return {
     tilingScheme: new Cesium.WebMercatorTilingScheme(),
     rectangle: Cesium.Rectangle.fromDegrees(bbox[0], Math.max(-85, bbox[1]), bbox[2], Math.min(85, bbox[3])),

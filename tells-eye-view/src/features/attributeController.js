@@ -161,9 +161,10 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
   const fieldList = (id) => defsOf(id).map(({ typed: fixed, name, ...def }) => (fixed ? { name, ...def } : { name }));
 
   // ── Formulare ──
-  function typeFields(form) {
+  /** `open`: alle Feldtypen offen untereinander statt im Dropdown ("Add Field", Vorgabe von Lukas, 2026-12-28). */
+  function typeFields(form, { open: listed = false } = {}) {
     return [
-      { id: 'type', type: 'select', label: t('Field type'), value: form.type, options: Object.entries(FIELD_TYPES).map(([value, { label }]) => ({ value, label: t(label) })), hint: t(FIELD_TYPES[form.type].note) },
+      { id: 'type', type: listed ? 'segmented' : 'select', label: t('Field type'), value: form.type, options: Object.entries(FIELD_TYPES).map(([value, { label, note }]) => ({ value, label: t(label), title: t(note) })), hint: t(FIELD_TYPES[form.type].note) },
       ...(form.type === 'text' ? [{ id: 'length', type: 'number', label: t('Length (characters)'), value: form.length, min: 1, max: 10_000, step: 1 }] : []),
       ...(form.type === 'numeric'
         ? [
@@ -199,7 +200,7 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
       fields: [
         layerField(true),
         { id: 'name', type: 'text', label: t('Field name'), value: form.name, submit: 'add', hint: error },
-        ...typeFields(form),
+        ...typeFields(form, { open: true }),
         { id: 'value', type: 'text', label: t('Value for all features'), value: form.value, placeholder: t('Optional'), submit: 'add' },
       ],
       message: forms.messages['add-field'],

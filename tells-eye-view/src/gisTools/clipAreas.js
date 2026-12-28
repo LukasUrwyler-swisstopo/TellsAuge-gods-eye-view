@@ -99,9 +99,10 @@ export function createClipAreas({ base, sketchArea, showPerimeter = () => {}, on
  * die erste Grundoption zurück.
  * @param {object} areas aus `createClipAreas` (oder das Whiteboard: dann ohne Zeichnen)
  * @param {{owner: string, id?: string, value: string, label?: string, base: {value: string, label: string}[]}} options
- *   `base`: Optionen ohne Zuschnitt (Kartenausschnitt, ganzes Raster …)
+ *   `base`: Optionen ohne Zuschnitt (Kartenausschnitt, ganzes Raster …),
+ *   `drawLabel`: Name der Option zum Zeichnen
  */
-export function clipField(areas, { owner, id = 'area', value, label = t('Area / clipping polygon (optional)'), base, hint = '' }) {
+export function clipField(areas, { owner, id = 'area', value, label = t('Area / clipping polygon (optional)'), drawLabel = t('Draw clip perimeter …'), base, hint = '' }) {
   const list = drawnAreas(areas?.list?.() || []);
   const drawing = Boolean(areas?.drawing?.(owner));
   const clipped = list.some((area) => area.id === value);
@@ -113,12 +114,20 @@ export function clipField(areas, { owner, id = 'area', value, label = t('Area / 
     value: drawing ? DRAW_CLIP : clipped || base.some((option) => option.value === value) ? value : base[0].value,
     options: [
       ...base,
-      ...(areas?.draw ? [{ value: DRAW_CLIP, label: t('Draw clip perimeter …'), strong: true }] : []),
+      ...(areas?.draw ? [{ value: DRAW_CLIP, label: drawLabel, strong: true }] : []),
       ...list.map((area) => ({ value: area.id, label: area.name, group: t('Polygons in the Contents Pane') })),
     ],
     hint: drawing ? t('Draw clip perimeter: click the vertices; double-click or Enter finishes, Esc cancels.') : clipped ? t('Only data inside the polygon is calculated and output.') : hint,
   };
 }
+
+/**
+ * Werkzeuge, die ein Polygon brauchen (Zonenstatistik): Solange es keines gibt,
+ * steht "Polygon erfassen …" schon im geschlossenen Dropdown (Vorgabe von Lukas,
+ * 2026-12-28). `hidden`: In der offenen Liste steht nur die Option, die das
+ * Zeichnen startet; eine schon gewählte Option löste kein Ereignis aus.
+ */
+export const zoneOptions = (hasAreas) => ({ drawLabel: t('Draw polygon …'), base: hasAreas ? [] : [{ value: '', label: t('Draw polygon …'), hidden: true }] });
 
 /** Eine Wahl im Feld übernehmen; "zeichnen" startet das Zeichnen. `set(id)` setzt den Wert. */
 export function takeClip(areas, owner, value, set, present) {

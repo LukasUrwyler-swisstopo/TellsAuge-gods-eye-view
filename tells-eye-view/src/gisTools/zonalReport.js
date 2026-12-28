@@ -1,92 +1,277 @@
-import { formatNumber, t } from '../i18n/index.js';
+import { formatDate, formatNumber, t } from '../i18n/index.js';
 import { ZONAL_DIFF_OPACITY, diffLegendStrip } from './diffRaster.js';
+import { classOf, defaultSymbology, diffScheme } from '../geoprocessing/diffClasses.js';
 import { rampRgb } from '../data/colorRamps.js';
 import { createPdfDocument } from '../export/pdfWriter.js';
 import { drawMapFurniture, mapExtent, niceScaleLength, overviewCaption, overviewLayer, wmsMapUrl } from '../geoprocessing/profilePdf.js';
 
 /**
- * @file Bericht der Zonenstatistik (Pop-up und PDF): eine Kurzfassung in
- * Worten, die Kennzahlen als Karten und das Histogramm der Werte in der
- * Fläche (Höhen im Höhenverlauf; DSM-DIFF rot = tiefer, grün = höher, wie
- * die Legende der DSM-DIFF), mit Mittel und Median. Darunter ein
- * Kartenausschnitt (Landeskarte 1:25 000, WMS swisstopo) mit der Fläche,
- * etwas herausgezoomt, damit die Lage erkennbar ist; Koordinaten in LV95.
- * Mit `info.diff` liegt das DSM-DIFF farbig über der (dann grauen) Karte,
- * die näher an die Fläche geht.
+ * @file Bericht der Zonenstatistik (Pop-up und PDF), aufgebaut wie ein
+ * technischer Bericht (Vorgabe von Lukas, 2026-12-28): Zusammenfassung,
+ * Tab. 1 Datengrundlage, Methode mit Quelle, Tab. 2 Kennzahlen mit
+ * Streuungsmassen, Abb. 1 Histogramm (Anteil der Fläche, runde Klassen),
+ * Tab. 3 Anteile je Höhenklasse und Abb. 2 Karte in LV95. Histogramm,
+ * Höhenklassen und Karte tragen dieselben Farben.
+ *
+ * Karte: Landeskarte (WMS swisstopo) mit dem Polygon; mit `info.diff` liegt
+ * das DSM-DIFF farbig über der grauen Karte, die näher an das Polygon geht.
  * @module gisTools/zonalReport
  */
 
-const m = (value, digits = 2) => `${formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits })} m`;
+const minus = (text) => text.replace(/^-/, '−');
+const fixed = (value, digits = 2) => minus(formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits }));
+const m = (value, digits = 2) => `${fixed(value, digits)} m`;
 const signedM = (value, digits = 2) => `${value > 0 ? '+' : ''}${m(value, digits)}`;
-const area = (m2) => (m2 >= 1e6 ? `${formatNumber(m2 / 1e6, { maximumFractionDigits: 3 })} km²` : `${formatNumber(Math.round(m2))} m²`);
-const volume = (m3) => (Math.abs(m3) >= 1e6 ? `${formatNumber(m3 / 1e6, { maximumFractionDigits: 3 })} Mio. m³` : `${formatNumber(Math.round(m3))} m³`);
+// Die Einheit richtet sich nach dem grössten Wert (`largest`), damit eine Tabelle nur eine Einheit hat.
+const areaUnit = (largest) => (largest >= 1e6 ? { unit: 'km²', text: (m2) => fixed(m2 / 1e6, 3) } : { unit: 'm²', text: (m2) => fixed(m2, 0) });
+const volumeUnit = (largest) => (Math.abs(largest) >= 1e6 ? { unit: 'Mio. m³', text: (m3) => fixed(m3 / 1e6, 3) } : { unit: 'm³', text: (m3) => fixed(m3, 0) });
+const area = (m2, largest = m2) => `${areaUnit(largest).text(m2)} ${areaUnit(largest).unit}`;
+const volume = (m3, largest = m3) => `${volumeUnit(largest).text(m3)} ${volumeUnit(largest).unit}`;
+const signedVolume = (m3, largest = m3) => `${m3 > 0 ? '+' : ''}${volume(m3, largest)}`;
+const percent = (share, digits = 1) => (share > 0 && 100 * share < 0.5 * 10 ** -digits ? `< ${fixed(10 ** -digits, digits)} %` : `${fixed(100 * share, digits)} %`);
+const YEAR_MS = 365.25 * 86_400_000;
+
+/** Aufnahmedaten von Bezug und Input: Zeitraum als Text, Jahre nur bei genauem Tag. */
+function periodOf(dates) {
+  const [from, to] = [dates?.reference, dates?.input];
+  if (!from?.start || !to?.start) return null;
+  const text = (date) => formatDate(new Date(date.start), date.year ? { year: 'numeric', timeZone: 'UTC' } : { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+  const years = (Date.parse(to.start) - Date.parse(from.start)) / YEAR_MS;
+  return { text: `${text(from)} – ${text(to)}`, years: from.year || to.year || !(years >= 0.5) ? null : years };
+}
+
+/** Rund `n` Werte, die gleich verteilt sind wie die Zellen (für die Farbstufen ohne Karte). */
+export function sampleDistribution({ first, step, counts }, n = 20_000) {
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  const every = Math.max(1, total / n);
+  const values = [];
+  let seen = 0;
+  let next = every / 2;
+  counts.forEach((count, i) => {
+    seen += count;
+    for (; next < seen; next += every) values.push(first + i * step);
+  });
+  return Float32Array.from(values);
+}
+
+/** Schritt 1, 2 oder 5 × 10^n, mindestens `value`. */
+const niceStep = (value) => {
+  const power = 10 ** Math.floor(Math.log10(Math.max(value, 1e-6)));
+  return [1, 2, 5, 10].find((factor) => factor * power >= value * 0.999) * power;
+};
+const tidy = (value) => Number(value.toPrecision(10));
+
+/**
+ * Histogramm in runden Klassen zwischen dem 0.5. und dem 99.5. Perzentil:
+ * Einzelne Ausreisser drücken die Verteilung sonst zu einem Strich zusammen;
+ * ihr Anteil steht in der Legende, Minimum und Maximum stehen in Tab. 2.
+ * @returns {{from: number, to: number, width: number, shares: number[], outside: number}} Anteile 0 … 1
+ */
+export function reportHistogram({ first, step, counts }, classes = 40) {
+  const total = counts.reduce((sum, count) => sum + count, 0) || 1;
+  const rank = (share) => {
+    let seen = 0;
+    for (let i = 0; i < counts.length; i += 1) {
+      seen += counts[i];
+      if (seen > share * total) return first + i * step;
+    }
+    return first + (counts.length - 1) * step;
+  };
+  const [low, high] = [rank(0.005), rank(0.995)];
+  const width = niceStep(Math.max(step, (high - low) / classes));
+  const from = Math.floor(low / width + 1e-6);
+  const to = Math.max(from + 1, Math.ceil(high / width - 1e-6));
+  const shares = new Array(to - from).fill(0);
+  let outside = 0;
+  counts.forEach((count, i) => {
+    const k = Math.floor((first + i * step) / width + 1e-6) - from;
+    // Der obere Rand gehört noch zur letzten Klasse.
+    const slot = k === shares.length && first + i * step <= to * width + step / 2 ? k - 1 : k;
+    if (slot < 0 || slot >= shares.length) outside += count;
+    else shares[slot] += count / total;
+  });
+  return { from: tidy(from * width), to: tidy(to * width), width: tidy(width), shares, outside: outside / total };
+}
+
+/** Anteil an Fläche und Volumen je Farbstufe (Tab. 3), von tief nach hoch. */
+export function classShares({ first, step, counts }, scheme, cellArea) {
+  const total = counts.reduce((sum, count) => sum + count, 0) || 1;
+  const cells = scheme.colors.map(() => 0);
+  const sums = scheme.colors.map(() => 0);
+  counts.forEach((count, i) => {
+    if (!count) return;
+    const value = tidy(Math.round((first + i * step) * 1e4) / 1e4);
+    const k = classOf(scheme, value);
+    cells[k] += count;
+    sums[k] += count * value;
+  });
+  return cells.map((count, k) => ({ share: count / total, area: count * cellArea, volume: sums[k] * cellArea }));
+}
 
 /**
  * Den Bericht aus den Kennzahlen bilden.
  * @param {object} stats aus zonal.js (`createZonalAccumulator().result`)
- * @param {{areaName: string, rasterLabel: string, difference: boolean, crsText: string, res: number, referenceGiven: boolean,
- *   polygon?: number[][]|null, diff?: {src: string, bbox: number[]}|null}} info `diff`: Bild des DSM-DIFF (diffRaster.js)
+ * @param {{areaName: string, inputLabel: string, referenceLabel?: string, difference: boolean, crsText: string, res: number, referenceGiven: boolean,
+ *   dates?: {input?: object|null, reference?: object|null}, lod?: number, environment?: string,
+ *   polygon?: number[][]|null, scheme?: object|null, diff?: {src: string, bbox: number[]}|null}} info `diff`: Bild des DSM-DIFF (diffRaster.js),
+ *   `scheme`: Farbstufen von Karte, Histogramm und Höhenklassen
  */
 export function buildZonalReport(stats, info) {
-  const share = stats.polygonArea > 0 ? Math.min(100, (100 * stats.area) / stats.polygonArea) : 0;
-  const cards = [
-    { label: t('Drawn area'), value: area(stats.polygonArea) },
-    { label: t('Area with data'), value: `${area(stats.area)} (${formatNumber(share, { maximumFractionDigits: 0 })} %)` },
+  const share = stats.polygonArea > 0 ? Math.min(1, stats.area / stats.polygonArea) : 0;
+  const scheme = info.difference ? (info.scheme ?? info.diff?.scheme ?? diffScheme(defaultSymbology())) : null;
+  const period = info.difference ? periodOf(info.dates) : null;
+  const { p5, p25, p75, p95 } = stats.percentiles;
+  const show = info.difference ? signedM : m;
+  const range = (low, high) => t('{low} to {high}', { low: show(low), high: show(high) });
+  const base = [
+    { label: t('Input layer'), value: info.inputLabel },
+    ...(info.referenceLabel ? [{ label: t('Reference layer'), value: info.referenceLabel }] : []),
+    ...(period ? [{ label: t('Period'), value: period.years ? `${period.text} (${t('{n} years', { n: fixed(period.years, 1) })})` : period.text }] : []),
+    { label: t('Polygon'), value: info.areaName },
+    { label: t('Coordinate system'), value: info.crsText },
+    { label: t('Cell size'), value: `${formatNumber(info.res, { maximumFractionDigits: 3 })} m` },
+    { label: t('Cells with data'), value: formatNumber(stats.count) },
+    ...(info.lod > 0 ? [{ label: t('Level of detection'), value: `${formatNumber(info.lod)} m` }] : []),
+    ...(info.environment ? [{ label: t('Environments'), value: info.environment }] : []),
   ];
+  const areas = {
+    title: t('Area'),
+    rows: [
+      { label: t('Area of the polygon'), value: area(stats.polygonArea) },
+      { label: t('Area with data'), value: `${area(stats.area, stats.polygonArea)} (${percent(share)})` },
+    ],
+  };
+  const spread = [
+    { label: t('Standard deviation'), value: m(stats.std) },
+    { label: 'NMAD', value: m(stats.nmad) },
+    { label: t('25th to 75th percentile'), value: range(p25, p75) },
+    { label: t('5th to 95th percentile'), value: range(p5, p95) },
+  ];
+  const most = info.difference ? Math.max(stats.gain, -stats.loss, Math.abs(stats.net)) : 0;
   let summary;
+  let figures;
   if (info.difference) {
-    const lower = stats.mean < 0;
-    summary = t('In "{area}" the surface lies on average {mean} {direction} than before; {balance}. The median change is {median}.', {
+    const values = {
       area: info.areaName,
-      mean: m(Math.abs(stats.mean)),
-      direction: lower ? t('lower') : t('higher'),
-      balance: stats.net < 0 ? t('in total {volume} are missing', { volume: volume(Math.abs(stats.net)) }) : t('in total {volume} were added', { volume: volume(stats.net) }),
+      size: area(stats.area),
+      mean: signedM(stats.mean),
       median: signedM(stats.median),
-    });
-    cards.push(
-      { label: t('Mean change'), value: signedM(stats.mean), tone: stats.mean < 0 ? 'down' : 'up' },
-      { label: t('Median'), value: signedM(stats.median) },
-      { label: t('Largest decrease'), value: signedM(stats.min), tone: 'down' },
-      { label: t('Largest increase'), value: signedM(stats.max), tone: 'up' },
-      { label: t('Volume higher'), value: volume(stats.gain), tone: 'up' },
-      { label: t('Volume lower'), value: volume(stats.loss), tone: 'down' },
-      { label: t('Net volume'), value: volume(stats.net), tone: stats.net < 0 ? 'down' : 'up', strong: true },
-      { label: t('Standard deviation'), value: m(stats.std) },
-    );
+      nmad: m(stats.nmad),
+      net: signedVolume(stats.net, most),
+      gain: signedVolume(stats.gain, most),
+      loss: signedVolume(stats.loss, most),
+      low: signedM(p5),
+      high: signedM(p95),
+    };
+    summary = [
+      t('In the polygon "{area}" ({size} with data) the mean height change is {mean} (median {median}, NMAD {nmad}).', values),
+      t('90 % of the area lies between {low} and {high}.', values),
+      t('The volume balance is {net} (gain {gain}, loss {loss}).', values),
+      ...(period?.years ? [t('Over {years} years this is {rate} m per year on average.', { years: fixed(period.years, 1), rate: `${stats.mean > 0 ? '+' : ''}${fixed(stats.mean / period.years)}` })] : []),
+    ].join(' ');
+    figures = [
+      areas,
+      {
+        title: t('Height change dh'),
+        rows: [
+          { label: t('Mean'), value: signedM(stats.mean), strong: true },
+          { label: t('Median'), value: signedM(stats.median) },
+          ...spread,
+          { label: t('Minimum'), value: signedM(stats.min) },
+          { label: t('Maximum'), value: signedM(stats.max) },
+          ...(period?.years ? [{ label: t('Mean change per year'), value: `${stats.mean > 0 ? '+' : ''}${fixed(stats.mean / period.years)} m/a` }] : []),
+        ],
+      },
+      {
+        title: t('Volume change'),
+        rows: [
+          { label: t('Gain (dh > 0)'), value: signedVolume(stats.gain, most) },
+          { label: t('Loss (dh < 0)'), value: signedVolume(stats.loss, most) },
+          { label: t('Balance'), value: signedVolume(stats.net, most), strong: true },
+          ...(period?.years ? [{ label: t('Balance per year'), value: `${signedVolume(stats.net / period.years, most)}/a` }] : []),
+        ],
+      },
+    ];
   } else {
-    summary = t('The heights in "{area}" range from {min} to {max} ({span}); on average {mean}, half of the area lies above {median}. Volume above {reference}: {volume}.', {
-      area: info.areaName,
-      min: m(stats.min, 1),
-      max: m(stats.max, 1),
-      span: m(stats.max - stats.min, 1),
-      mean: m(stats.mean, 1),
-      median: m(stats.median, 1),
-      reference: info.referenceGiven ? m(stats.reference, 1) : t('the lowest point'),
-      volume: volume(stats.volume),
-    });
-    cards.push(
-      { label: t('Mean height'), value: m(stats.mean), strong: true },
-      { label: t('Median'), value: m(stats.median) },
-      { label: t('Lowest point'), value: m(stats.min) },
-      { label: t('Highest point'), value: m(stats.max) },
-      { label: t('Height range'), value: m(stats.max - stats.min) },
-      { label: t('Standard deviation'), value: m(stats.std) },
-      { label: t('Reference height'), value: `${m(stats.reference)}${info.referenceGiven ? '' : ` (${t('lowest value')})`}` },
-      { label: t('Volume above the reference'), value: volume(stats.volume), strong: true },
-    );
+    const reference = info.referenceGiven ? m(stats.reference) : t('the lowest point');
+    summary = [
+      t('In the polygon "{area}" ({size} with data) the mean height is {mean} (median {median}, standard deviation {std}).', { area: info.areaName, size: area(stats.area), mean: m(stats.mean), median: m(stats.median), std: m(stats.std) }),
+      t('The heights range from {min} to {max} ({span}); 90 % of the area lies between {low} and {high}.', { min: m(stats.min), max: m(stats.max), span: m(stats.max - stats.min), low: m(p5), high: m(p95) }),
+      t('The volume above {reference} is {volume}.', { reference, volume: volume(stats.volume) }),
+    ].join(' ');
+    figures = [
+      areas,
+      {
+        title: t('Height'),
+        rows: [
+          { label: t('Mean'), value: m(stats.mean), strong: true },
+          { label: t('Median'), value: m(stats.median) },
+          ...spread,
+          { label: t('Minimum'), value: m(stats.min) },
+          { label: t('Maximum'), value: m(stats.max) },
+          { label: t('Span (maximum − minimum)'), value: m(stats.max - stats.min) },
+        ],
+      },
+      {
+        title: t('Volume'),
+        rows: [
+          { label: t('Reference height'), value: `${m(stats.reference)}${info.referenceGiven ? '' : ` (${t('lowest value')})`}` },
+          { label: t('Volume above the reference'), value: volume(stats.volume), strong: true },
+        ],
+      },
+    ];
   }
-  const diff = info.diff && validPolygon(info.polygon) ? { ...info.diff, opacity: ZONAL_DIFF_OPACITY, legend: diffLegendStrip(info.diff.scheme), note: legendNote(info.diff.scheme) } : null;
+  const legend = scheme ? diffLegendStrip(scheme) : null;
+  const shares = scheme ? classShares(stats.distribution, scheme, stats.area / stats.count) : null;
+  const areas3 = areaUnit(stats.area);
+  const volumes3 = volumeUnit(shares ? Math.max(...shares.map((entry) => Math.abs(entry.volume))) : 0);
+  const limit = scheme ? (scheme.edges.find((edge) => edge > 0) ?? 0) : 0;
+  const diff = info.diff && validPolygon(info.polygon) ? { ...info.diff, opacity: ZONAL_DIFF_OPACITY, legend, note: t('Height change in m (yellow-red-violet = lower, green = higher, below ±{limit} m not coloured)', { limit: formatNumber(limit) }) } : null;
+  const histogram = reportHistogram(stats.distribution);
+  const wide = formatNumber(histogram.width);
   return {
     title: `${t('Zonal statistics')} · ${info.areaName}`,
-    meta: `${info.rasterLabel} · ${formatNumber(info.res, { maximumFractionDigits: 3 })} m · ${info.crsText} · ${new Date().toLocaleString('de-CH')}`,
+    meta: `Tell's Auge · ${new Date().toLocaleString('de-CH')}`,
     summary,
-    cards,
+    base,
+    figures,
     difference: info.difference,
-    histogram: stats.histogram,
+    scheme,
+    histogram,
+    axis: info.difference ? t('Height change dh (m)') : t('Height (m)'),
+    heights: [stats.min, stats.max],
     mean: stats.mean,
     median: stats.median,
     cells: stats.count,
-    // Fläche in LV95 (nur in der Schweiz: dort gibt es die Landeskarte).
+    // Leere Farbstufen (keine Zelle) bleiben weg.
+    classes: scheme
+      ? legend.cells
+          .map((cell, k) => ({
+            color: scheme.colors[k] ? cell.color : cssRgb(NEUTRAL),
+            label: scheme.colors[k] ? cell.label : `${legend.breaks[k - 1]}…${legend.breaks[k]} m`,
+            share: percent(shares[k].share),
+            area: areas3.text(shares[k].area),
+            volume: `${shares[k].volume > 0 ? '+' : ''}${volumes3.text(shares[k].volume)}`,
+            empty: !shares[k].area,
+          }))
+          .filter((row) => !row.empty)
+      : [],
+    // Kopf von Tab. 3 mit den Einheiten.
+    classHead: [t('Height change dh'), t('Share of area'), `${t('Area')} (${areas3.unit})`, `${t('Volume change')} (${volumes3.unit})`],
+    captions: {
+      base: `${t('Tab. {n}', { n: 1 })} ${t('Data basis')}`,
+      figures: `${t('Tab. {n}', { n: 2 })} ${t('Key figures')}`,
+      histogram: [
+        `${t('Fig. {n}', { n: 1 })} ${info.difference ? t('Frequency distribution of the height change in the polygon, in classes of {width} m.', { width: wide }) : t('Frequency distribution of the heights in the polygon, in classes of {width} m.', { width: wide })}`,
+        ...(scheme && scheme.colors.includes(null) ? [t('Colours as in the map; grey: below ±{limit} m, not coloured in the map.', { limit: formatNumber(limit) })] : []),
+        ...(histogram.outside > 0 ? [t('{share} of the area lies outside the axis.', { share: percent(histogram.outside, 2) })] : []),
+      ].join(' '),
+      classes: `${t('Tab. {n}', { n: 3 })} ${t('Shares of area and volume per height class')}`,
+      map: `${t('Fig. {n}', { n: 2 })} ${diff ? t('Height change in the polygon (DSM-DIFF)') : t('Location of the polygon')}`,
+    },
+    method: methodText(info),
+    source: SOURCE,
+    // Polygon in LV95 (nur in der Schweiz: dort gibt es die Landeskarte).
     polygon: validPolygon(info.polygon) ? info.polygon.map(([east, north]) => [east, north]) : null,
     areaName: info.areaName,
     map: validPolygon(info.polygon) ? zonalMap(info.polygon, { diff, name: info.areaName }) : null,
@@ -94,10 +279,31 @@ export function buildZonalReport(stats, info) {
   };
 }
 
-/** Text unter dem Farbstreifen, mit dem Bereich ohne Farbe. */
-function legendNote(scheme) {
-  const limit = scheme ? scheme.edges.find((edge) => edge > 0) : 1;
-  return t('Height change in m (yellow-red-violet = lower, green = higher, below ±{limit} m not coloured)', { limit: formatNumber(limit ?? 0) });
+/** Grau für Werte, die auf der Karte keine Farbe haben. */
+const NEUTRAL = [188, 194, 202];
+const cssRgb = (rgb) => `rgb(${rgb.join(', ')})`;
+const SOURCE = 'Höhle, J. & Höhle, M. (2009): Accuracy assessment of digital elevation models by means of robust statistical methods. ISPRS Journal of Photogrammetry and Remote Sensing 64(4), 398–406.';
+
+/** Wie gerechnet wurde und was die Zahlen nicht aussagen. */
+function methodText(info) {
+  const cell = formatNumber(info.res, { maximumFractionDigits: 3 });
+  const size = formatNumber(info.res * info.res, { maximumFractionDigits: 4 });
+  return [
+    t('All cells of {cell} m whose centre lies in the polygon are counted.', { cell }),
+    ...(info.difference
+      ? [
+          info.referenceLabel ? t('dh = input − reference, cell by cell; positive = higher than the reference.') : t('dh = value of the input (height change); positive = higher.'),
+          t('Volume = sum of dh × cell area ({size} m²).', { size }),
+        ]
+      : [t('Volume = sum of the heights above the reference height × cell area ({size} m²).', { size })]),
+    t('Median, percentiles and NMAD come from classes of 1 cm; NMAD = 1.4826 × median of |value − median|, a measure of spread that outliers hardly influence (Höhle & Höhle 2009).'),
+    ...(info.difference
+      ? [
+          t('Standard deviation and NMAD describe how much the change varies within the polygon, not the accuracy of the measurement.'),
+          info.lod > 0 ? t('Height changes below the level of detection of {lod} m count as 0.', { lod: formatNumber(info.lod) }) : t('No level of detection is set; the uncertainty of the two height models is not included in the volumes.'),
+        ]
+      : []),
+  ];
 }
 /** Name der Fläche in der Kartenlegende, gekürzt. */
 const legendName = (name) => (String(name).length > 42 ? `${String(name).slice(0, 41)}…` : String(name));
@@ -241,113 +447,248 @@ export async function renderZonalMap(polygon, { widthPx, heightPx, unit, diff = 
   return { bytes: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height, layer, bbox };
 }
 
-/** Farbe einer Histogramm-Klasse (Höhenverlauf bzw. rot/grün für Differenzen). */
+/** Farbe eines Werts im Histogramm: Farbstufe der Karte bzw. Höhenverlauf. */
 function barColor(report, value) {
-  if (report.difference) return value < 0 ? [196, 58, 49] : [52, 150, 76];
-  const { min, max } = report.histogram;
-  return rampRgb('height', (value - min) / (max - min || 1)).map(Math.round);
-}
-
-/** Beschriftung von Mittel und Median im Histogramm, wie in den Kennzahlen auf cm. */
-const markerText = (label, value) => `${label} ${m(value)}`;
-
-/** Das Histogramm als SVG (Pop-up). */
-export function zonalHistogramSvg(report, { width = 560, height = 200 } = {}) {
-  const { min, max, counts } = report.histogram;
-  const pad = { l: 46, r: 12, t: 12, b: 30 };
-  const w = width - pad.l - pad.r;
-  const h = height - pad.t - pad.b;
-  const top = Math.max(1, ...counts);
-  const bw = w / counts.length;
-  const x = (v) => pad.l + ((v - min) / (max - min || 1)) * w;
-  const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
-  const bars = counts
-    .map((count, i) => {
-      const value = min + ((i + 0.5) / counts.length) * (max - min);
-      const bh = (count / top) * h;
-      const [r, g, b] = barColor(report, value);
-      return `<rect x="${(pad.l + i * bw + 0.5).toFixed(1)}" y="${(pad.t + h - bh).toFixed(1)}" width="${Math.max(0.5, bw - 1).toFixed(1)}" height="${bh.toFixed(1)}" fill="rgb(${r},${g},${b})"/>`;
-    })
-    .join('');
-  const marker = (value, label, dy) =>
-    value >= min && value <= max
-      ? `<line x1="${x(value).toFixed(1)}" x2="${x(value).toFixed(1)}" y1="${pad.t}" y2="${pad.t + h}" stroke="#ffffff" stroke-dasharray="4 3"/><text x="${(x(value) + 4).toFixed(1)}" y="${pad.t + dy}" fill="#ffffff" font-size="11">${esc(label)}</text>`
-      : '';
-  const zero = report.difference && min < 0 && max > 0 ? `<line x1="${x(0).toFixed(1)}" x2="${x(0).toFixed(1)}" y1="${pad.t}" y2="${pad.t + h}" stroke="#9aa4b2"/>` : '';
-  const ticks = [0, 0.25, 0.5, 0.75, 1]
-    .map((f) => {
-      const value = min + f * (max - min);
-      return `<text x="${(pad.l + f * w).toFixed(1)}" y="${height - 10}" fill="#aeb6c2" font-size="10" text-anchor="middle">${esc(formatNumber(value, { maximumFractionDigits: 1 }))}</text>`;
-    })
-    .join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${esc(t('Histogram of the values in the area'))}">
-<line x1="${pad.l}" x2="${pad.l + w}" y1="${pad.t + h}" y2="${pad.t + h}" stroke="#5d6673"/>${bars}${zero}${marker(report.mean, markerText(t('Mean'), report.mean), 12)}${marker(report.median, markerText(t('Median'), report.median), 26)}${ticks}
-<text x="10" y="${pad.t + h / 2}" fill="#aeb6c2" font-size="10" transform="rotate(-90 10 ${pad.t + h / 2})" text-anchor="middle">${esc(t('Share of the area'))}</text>
-<text x="${pad.l + w}" y="${height - 10}" fill="#aeb6c2" font-size="10" text-anchor="end" dx="0" dy="0"></text></svg>`;
+  if (report.scheme) return report.scheme.colors[classOf(report.scheme, value)] ?? NEUTRAL;
+  const [min, max] = report.heights;
+  return rampRgb('height', Math.min(1, Math.max(0, (value - min) / (max - min || 1)))).map(Math.round);
 }
 
 /**
- * Der Bericht als PDF (A4 hoch): Titel, Kurzfassung, Kennzahlen,
- * Histogramm und (in der Schweiz) die Karte der Fläche mit LV95-Marken.
+ * Balken als Rechtecke in Datenwerten: Enthält eine Klasse des Histogramms
+ * eine Grenze der Farbstufen, wechselt die Farbe genau dort. So passt jede
+ * Stelle der Achse zur Legende der Karte.
+ * @returns {Array<{low: number, high: number, share: number, color: number[], from: number, to: number}>}
+ */
+export function histogramBars(report) {
+  const { from, width, shares } = report.histogram;
+  return shares.flatMap((share, i) => {
+    if (!share) return [];
+    const [low, high] = [tidy(from + i * width), tidy(from + (i + 1) * width)];
+    const cuts = [low, ...(report.scheme?.edges ?? []).filter((edge) => edge > low && edge < high), high];
+    return cuts.slice(1).map((to, k) => ({ low, high, share, from: cuts[k], to, color: barColor(report, (cuts[k] + to) / 2) }));
+  });
+}
+
+/** Runde Teilstriche von `from` bis `to`, höchstens etwa `n`. */
+function axisTicks(from, to, n) {
+  const step = niceStep((to - from) / n);
+  const ticks = [];
+  for (let k = Math.ceil(from / step - 1e-6); k * step <= to + step * 1e-6; k += 1) ticks.push(tidy(k * step));
+  return ticks;
+}
+const axisLabel = (value) => minus(formatNumber(value, { maximumFractionDigits: 2 }));
+
+/** Achsen des Histogramms: Teilstriche und die Höhe der y-Achse (Anteil 0 … 1). */
+function histogramAxes({ from, to, shares }) {
+  const top = Math.max(...shares, 1e-6);
+  const y = axisTicks(0, top * 100, 4);
+  const step = y.length > 1 ? y[1] - y[0] : top * 100;
+  if (y.at(-1) < top * 100) y.push(tidy(y.at(-1) + step));
+  return { x: axisTicks(from, to, 7), y, top: y.at(-1) / 100 };
+}
+
+/** Das Histogramm als SVG (Pop-up), hell wie im PDF, damit die Farben der Karte entsprechen. */
+export function zonalHistogramSvg(report, { width = 560, height = 250 } = {}) {
+  const { from, to } = report.histogram;
+  const axes = histogramAxes(report.histogram);
+  const pad = { l: 38, r: 14, t: 44, b: 38 };
+  const w = width - pad.l - pad.r;
+  const h = height - pad.t - pad.b;
+  const x = (v) => pad.l + ((v - from) / (to - from || 1)) * w;
+  const y = (share) => pad.t + h - (share / axes.top) * h;
+  const n = (v) => v.toFixed(1);
+  const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+  const text = (px, py, value, extra = '') => `<text x="${n(px)}" y="${n(py)}" fill="#3c444e" font-size="10" ${extra}>${esc(value)}</text>`;
+  const grid = axes.y.map((v) => `<line x1="${pad.l}" x2="${pad.l + w}" y1="${n(y(v / 100))}" y2="${n(y(v / 100))}" stroke="${v ? '#dde1e6' : '#5d6673'}"/>${text(pad.l - 5, y(v / 100) + 3.5, axisLabel(v), 'text-anchor="end"')}`).join('');
+  const bars = histogramBars(report)
+    .map((bar) => {
+      const gapL = bar.from === bar.low ? 0.5 : 0;
+      const gapR = bar.to === bar.high ? 0.5 : 0;
+      return `<rect x="${n(x(bar.from) + gapL)}" y="${n(y(bar.share))}" width="${Math.max(0.4, x(bar.to) - x(bar.from) - gapL - gapR).toFixed(2)}" height="${n(pad.t + h - y(bar.share))}" fill="rgb(${bar.color.join(',')})"><title>${esc(`${axisLabel(bar.low)} … ${axisLabel(bar.high)} m: ${percent(bar.share, 2)}`)}</title></rect>`;
+    })
+    .join('');
+  const ticks = axes.x.map((v) => `<line x1="${n(x(v))}" x2="${n(x(v))}" y1="${pad.t + h}" y2="${pad.t + h + 4}" stroke="#5d6673"/>${text(x(v), pad.t + h + 15, axisLabel(v), 'text-anchor="middle"')}`).join('');
+  const marks = markersOf(report)
+    .map(({ value, label, dash }, i) => {
+      const key = pad.l + i * (w / 2);
+      const inside = value >= from && value <= to;
+      return `${inside ? `<line x1="${n(x(value))}" x2="${n(x(value))}" y1="${pad.t - 4}" y2="${pad.t + h}" stroke="#11151a" stroke-width="1.4"${dash ? ' stroke-dasharray="4 3"' : ''}/>` : ''}<line x1="${n(key)}" x2="${n(key + 18)}" y1="10" y2="10" stroke="#11151a" stroke-width="1.4"${dash ? ' stroke-dasharray="4 3"' : ''}/>${text(key + 23, 13.5, label)}`;
+    })
+    .join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${esc(report.captions.histogram)}">${text(4, 32, t('Share of the area (%)'))}${grid}${bars}${ticks}${marks}${text(pad.l + w / 2, height - 6, report.axis, 'text-anchor="middle"')}</svg>`;
+}
+
+/** Mittel (ausgezogen) und Median (gestrichelt) mit ihrer Beschriftung. */
+const markersOf = (report) => {
+  const show = report.difference ? signedM : m;
+  return [
+    { value: report.mean, label: `${t('Mean')} ${show(report.mean)}`, dash: false },
+    { value: report.median, label: `${t('Median')} ${show(report.median)}`, dash: true },
+  ];
+};
+
+const INK = [24, 30, 38];
+const DIM = [96, 104, 116];
+const RULE = [150, 156, 166];
+const MARGIN = 45;
+
+/**
+ * Der Bericht als PDF (A4 hoch), fortlaufend gesetzt: Was nicht mehr ganz auf
+ * die Seite passt (Tabelle, Abbildung), beginnt auf der nächsten.
  * `renderMap` liefert das Kartenbild (im Browser renderZonalMap).
  */
 export async function zonalReportPdf(report, { renderMap = renderZonalMap, fetchImpl = (...a) => globalThis.fetch(...a) } = {}) {
   const pdf = createPdfDocument({ title: report.title, subject: report.meta });
-  const page = pdf.addPage({ width: 595.28, height: 841.89 });
-  const M = 40;
-  const W = page.width - 2 * M;
-  const ink = [24, 30, 38];
-  const dim = [96, 104, 116];
-  page.text(report.title, M, M + 14, { size: 16, bold: true, color: ink });
-  // Untertitel umbrechen (lange Namen der Raster liefen über den Rand).
-  let y = M + 30;
-  for (const line of page.wrap(report.meta, W, { size: 8.5 })) {
-    page.text(line, M, y, { size: 8.5, color: dim });
-    y += 11;
-  }
-  y += 15;
-  for (const line of page.wrap(report.summary, W, { size: 11 })) {
-    page.text(line, M, y, { size: 11, color: ink });
-    y += 15;
-  }
-  y += 10;
-  // Kennzahlen in zwei Spalten.
-  const colW = W / 2;
-  report.cards.forEach((card, i) => {
-    const cx = M + (i % 2) * colW;
-    const cy = y + Math.floor(i / 2) * 34;
-    page.rect(cx, cy, colW - 8, 28, { fill: [244, 246, 249], stroke: [214, 219, 226] });
-    page.text(card.label, cx + 8, cy + 11, { size: 8, color: dim });
-    const color = card.tone === 'down' ? [176, 48, 40] : card.tone === 'up' ? [38, 128, 60] : ink;
-    page.text(card.value, cx + 8, cy + 23, { size: 11, bold: Boolean(card.strong), color });
-  });
-  y += Math.ceil(report.cards.length / 2) * 34 + 20;
-  // Histogramm.
-  page.text(t('Histogram of the values in the area'), M, y, { size: 11, bold: true, color: ink });
-  y += 10;
-  const hh = report.polygon ? 140 : 200;
-  const { min, max, counts } = report.histogram;
-  const top = Math.max(1, ...counts);
-  const bw = W / counts.length;
-  counts.forEach((count, i) => {
-    const value = min + ((i + 0.5) / counts.length) * (max - min);
-    const bh = (count / top) * hh;
-    page.rect(M + i * bw + 0.5, y + hh - bh, Math.max(0.5, bw - 1), bh, { fill: barColor(report, value) });
-  });
-  page.line(M, y + hh, M + W, y + hh, { color: dim });
-  const xAt = (v) => M + ((v - min) / (max - min || 1)) * W;
-  for (const [value, label] of [
-    [report.mean, markerText(t('Mean'), report.mean)],
-    [report.median, markerText(t('Median'), report.median)],
-  ])
-    if (value >= min && value <= max) {
-      page.line(xAt(value), y, xAt(value), y + hh, { color: ink, width: 0.8 });
-      page.text(label, xAt(value) + 3, y + (label.startsWith(t('Mean')) ? 10 : 22), { size: 8, color: ink });
+  const pages = [];
+  const flow = { page: null, y: 0, W: 0, bottom: 0 };
+  const next = () => {
+    flow.page = pdf.addPage({ width: 595.28, height: 841.89 });
+    pages.push(flow.page);
+    flow.W = flow.page.width - 2 * MARGIN;
+    flow.bottom = flow.page.height - MARGIN - 16;
+    flow.y = MARGIN;
+  };
+  /** Platz für `height` pt; sonst eine neue Seite. */
+  const need = (height) => {
+    if (flow.y + height > flow.bottom) next();
+  };
+  const paragraph = (value, { size = 9.5, color = INK, bold = false, gap = 6 } = {}) => {
+    for (const line of flow.page.wrap(value, flow.W, { size, bold })) {
+      need(size * 1.35);
+      flow.y += size * 1.35;
+      flow.page.text(line, MARGIN, flow.y, { size, color, bold });
     }
-  for (const f of [0, 0.25, 0.5, 0.75, 1]) page.text(formatNumber(min + f * (max - min), { maximumFractionDigits: 1 }), M + f * W, y + hh + 12, { size: 8, color: dim, align: f === 0 ? 'left' : f === 1 ? 'right' : 'center' });
-  page.text(`${formatNumber(report.cells)} ${t('cells')} · Tell's Auge`, M, page.height - M, { size: 7.5, color: dim });
-  if (report.polygon) await addMapToPdf(pdf, page, report, { top: y + hh + 30, M, W, ink, dim, renderMap, fetchImpl });
+    flow.y += gap;
+  };
+  const heading = (value) => {
+    need(60);
+    flow.y += 8;
+    paragraph(value, { size: 11.5, bold: true, gap: 3 });
+  };
+  next();
+  paragraph(report.title, { size: 16, bold: true, gap: 2 });
+  paragraph(report.meta, { size: 8.5, color: DIM, gap: 4 });
+  heading(t('Summary'));
+  paragraph(report.summary);
+  pdfTable(flow, need, report.captions.base, [{ width: 0.3 }, { width: 0.7 }], [{ rows: report.base.map((row) => ({ cells: [row.label, row.value] })) }]);
+  heading(t('Method'));
+  paragraph(report.method.join(' '), { size: 9 });
+  paragraph(`${t('Source')}: ${report.source}`, { size: 8, color: DIM });
+  heading(t('Results'));
+  pdfTable(flow, need, report.captions.figures, [{ width: 0.55 }, { width: 0.45, align: 'right' }], report.figures.map((group) => ({ title: group.title, rows: group.rows.map((row) => ({ cells: [row.label, row.value], bold: row.strong })) })));
+  pdfHistogram(flow, need, paragraph, report);
+  if (report.classes.length)
+    pdfTable(
+      flow,
+      need,
+      report.captions.classes,
+      [{ width: 0.34 }, { width: 0.16, align: 'right' }, { width: 0.23, align: 'right' }, { width: 0.27, align: 'right' }],
+      [{ rows: report.classes.map((row) => ({ color: row.color, cells: [row.label, row.share, row.area, row.volume] })) }],
+      report.classHead,
+    );
+  if (report.polygon) await addMapToPdf(pdf, flow, need, paragraph, report, { renderMap, fetchImpl });
+  pages.forEach((page, i) => {
+    page.line(MARGIN, page.height - MARGIN - 6, page.width - MARGIN, page.height - MARGIN - 6, { color: RULE, width: 0.4 });
+    page.text(report.title, MARGIN, page.height - MARGIN + 6, { size: 7.5, color: DIM });
+    page.text(t('Page {n} of {total}', { n: i + 1, total: pages.length }), page.width - MARGIN, page.height - MARGIN + 6, { size: 7.5, color: DIM, align: 'right' });
+  });
   return pdf.toBytes();
+}
+
+const rgbOf = (css) => /(\d+), (\d+), (\d+)/.exec(css)?.slice(1).map(Number) ?? [255, 255, 255];
+
+/** Tabelle mit waagrechten Linien (oben, unter dem Kopf, unten), Beschriftung darüber. */
+function pdfTable(flow, need, caption, columns, groups, head = null) {
+  const size = 8.5;
+  const lineH = 11;
+  const widths = columns.map((column) => column.width * flow.W);
+  const cellLines = (cells, bold) => cells.map((cell, i) => flow.page.wrap(cell, widths[i] - 8, { size, bold }));
+  const heightOf = (cells, bold) => Math.max(...cellLines(cells, bold).map((lines) => lines.length)) * lineH + 3;
+  const put = (cells, { bold = false, color = null } = {}) => {
+    const lines = cellLines(cells, bold);
+    let left = MARGIN;
+    lines.forEach((list, i) => {
+      const inset = i === 0 && color ? 16 : 2;
+      if (i === 0 && color) flow.page.rect(left + 2, flow.y + 3.5, 10, 7, { fill: rgbOf(color), stroke: RULE, width: 0.3 });
+      list.forEach((line, k) => {
+        const right = columns[i].align === 'right';
+        flow.page.text(line, right ? left + widths[i] - 2 : left + inset, flow.y + 10 + k * lineH, { size, bold, color: INK, align: right ? 'right' : 'left' });
+      });
+      left += widths[i];
+    });
+    flow.y += heightOf(cells, bold);
+  };
+  const rule = (width = 0.8) => flow.page.line(MARGIN, flow.y, MARGIN + flow.W, flow.y, { color: INK, width });
+  // Ganze Tabelle zusammenhalten, wenn sie auf eine Seite passt.
+  const total = 30 + groups.reduce((sum, group) => sum + (group.title ? 14 : 0) + group.rows.reduce((s, row) => s + heightOf(row.cells, row.bold), 0), 0) + (head ? 14 : 0);
+  need(Math.min(total, flow.bottom - MARGIN));
+  flow.y += 13;
+  flow.page.text(caption, MARGIN, flow.y, { size: 8.5, bold: true, color: INK });
+  flow.y += 5;
+  rule();
+  if (head) {
+    put(head, { bold: true });
+    rule(0.4);
+  }
+  groups.forEach((group, i) => {
+    if (group.title) {
+      if (i) flow.page.line(MARGIN, flow.y, MARGIN + flow.W, flow.y, { color: RULE, width: 0.3 });
+      need(28);
+      put([group.title, ...columns.slice(1).map(() => '')], { bold: true });
+    }
+    for (const row of group.rows) {
+      need(heightOf(row.cells, row.bold));
+      put(row.cells, row);
+    }
+  });
+  rule();
+  flow.y += 8;
+}
+
+/** Abb. 1 im PDF, gleiche Achsen und Farben wie im Pop-up. */
+function pdfHistogram(flow, need, paragraph, report) {
+  const plot = 150;
+  need(plot + 80);
+  const { page, W } = flow;
+  const { from, to } = report.histogram;
+  const axes = histogramAxes(report.histogram);
+  const left = MARGIN + 26;
+  const w = W - 30;
+  const x = (v) => left + ((v - from) / (to - from || 1)) * w;
+  let { y: top } = flow;
+  markersOf(report).forEach(({ label, dash }, i) => {
+    const key = left + i * (w / 2);
+    markLine(page, key, top + 13, key + 18, top + 13, dash);
+    page.text(label, key + 23, top + 16, { size: 8, color: INK });
+  });
+  page.text(t('Share of the area (%)'), MARGIN, top + 30, { size: 8, color: DIM });
+  top += 38;
+  const base = top + plot;
+  const y = (share) => base - (share / axes.top) * plot;
+  for (const v of axes.y) {
+    if (v) page.line(left, y(v / 100), left + w, y(v / 100), { color: [221, 225, 230], width: 0.4 });
+    page.text(axisLabel(v), left - 4, y(v / 100) + 2.8, { size: 8, color: DIM, align: 'right' });
+  }
+  for (const bar of histogramBars(report)) page.rect(x(bar.from), y(bar.share), Math.max(0.3, x(bar.to) - x(bar.from) - (bar.to === bar.high ? 0.6 : 0)), base - y(bar.share), { fill: bar.color });
+  page.line(left, base, left + w, base, { color: INK, width: 0.6 });
+  for (const v of axes.x) {
+    page.line(x(v), base, x(v), base + 3, { color: INK, width: 0.5 });
+    page.text(axisLabel(v), x(v), base + 12, { size: 8, color: DIM, align: 'center' });
+  }
+  for (const { value, dash } of markersOf(report)) if (value >= from && value <= to) markLine(page, x(value), top - 3, x(value), base, dash);
+  page.text(report.axis, left + w / 2, base + 24, { size: 8, color: DIM, align: 'center' });
+  flow.y = base + 28;
+  paragraph(report.captions.histogram, { size: 8.5, gap: 6 });
+}
+/** Senk- oder waagrechte Linie, auf Wunsch gestrichelt. */
+function markLine(page, x1, y1, x2, y2, dash) {
+  if (!dash) return page.line(x1, y1, x2, y2, { color: INK, width: 1 });
+  const length = Math.hypot(x2 - x1, y2 - y1);
+  for (let d = 0; d < length; d += 6) {
+    const e = Math.min(length, d + 3.5);
+    page.line(x1 + ((x2 - x1) * d) / length, y1 + ((y2 - y1) * d) / length, x1 + ((x2 - x1) * e) / length, y1 + ((y2 - y1) * e) / length, { color: INK, width: 1 });
+  }
 }
 
 /** Bildpixel je pt des Kartenbilds im PDF (≈ 216 dpi) und Einheit der Kartenzeichen. */
@@ -355,30 +696,24 @@ const MAP_PX_PER_PT = 3;
 const MAP_UNIT = MAP_PX_PER_PT * 0.8;
 
 /**
- * Karte der Fläche: unter das Histogramm, sonst auf eine neue Seite; mit
- * Rahmen, LV95-Marken (E unten, N links) und Mittelpunkt der Fläche.
+ * Abb. 2: Karte des Polygons mit Rahmen, LV95-Marken (E unten, N links) und
+ * Mittelpunkt; mit DSM-DIFF auf einer eigenen Seite, dort ist sie gross.
  */
-async function addMapToPdf(pdf, firstPage, report, { top, M, W, ink, dim, renderMap, fetchImpl }) {
-  let page = firstPage;
+async function addMapToPdf(pdf, flow, need, paragraph, report, { renderMap, fetchImpl }) {
+  const [ink, dim] = [INK, DIM];
   const labelW = 40;
-  const left = M + labelW;
-  const mw = W - labelW;
-  const footer = page.height - M - 14;
-  const legendH = report.diff ? 30 : 0;
-  let mh = Math.min(mw / 1.6, footer - top - 16 - 30 - legendH);
-  // Mit DSM-DIFF immer eine eigene Seite: dort ist die Karte gross.
-  if (mh < 150 || report.diff) {
-    page = pdf.addPage({ width: firstPage.width, height: firstPage.height });
-    top = M + 10;
-    mh = Math.min(mw / (report.diff ? 0.8 : 1.3), page.height - M - 14 - top - 16 - 30 - legendH);
-  }
-  page.text(report.diff ? t('DSM-DIFF in the area') : t('Location of the area'), M, top, { size: 11, bold: true, color: ink });
-  const mapTop = top + 10;
+  const left = MARGIN + labelW;
+  const mw = flow.W - labelW;
+  const mh = mw / (report.diff ? 0.95 : 1.6);
+  need(mh + 90);
+  const { page } = flow;
+  const mapTop = flow.y + 8;
+  flow.y = mapTop + mh + (report.diff ? 64 : 28);
   try {
     const map = await renderMap(report.polygon, { widthPx: mw * MAP_PX_PER_PT, heightPx: mh * MAP_PX_PER_PT, unit: MAP_UNIT, diff: report.diff, name: report.areaName, fetchImpl });
     const image = pdf.addImage({ bytes: map.bytes, width: map.width, height: map.height, filter: 'DCTDecode' });
     page.image(image, left, mapTop, mw, mh);
-    page.rect(left, mapTop, mw, mh, { stroke: dim, width: 0.6 });
+    page.rect(left, mapTop, mw, mh, { stroke: ink, width: 0.6 });
     const [e0, n0, e1, n1] = map.bbox;
     const step = niceScaleLength((e1 - e0) / 3);
     for (const east of lv95Ticks(e0, e1, step)) {
@@ -409,5 +744,7 @@ async function addMapToPdf(pdf, firstPage, report, { top, M, W, ink, dim, render
   } catch (error) {
     console.warn('[Zonal] map for the PDF failed:', error);
     page.text(t('The map could not be loaded ({error}).', { error: error?.message || error }), left, mapTop + 12, { size: 9, color: dim });
+    flow.y = mapTop + 20;
   }
+  paragraph(report.captions.map, { size: 8.5, gap: 6 });
 }

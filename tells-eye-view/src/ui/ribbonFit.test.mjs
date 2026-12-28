@@ -89,8 +89,8 @@ test('Schrittfolge: von rechts klein, dann von rechts nur Symbole', () => {
 
 test('Ribbon: "Projekt" und mehr als drei Werkzeuge immer klein, der Rest passt sich an', () => {
   const dock = fakeDock();
-  const many = Object.keys(MODEL).filter((id) => MODEL[id].tools > 3 || id === 'project-ribbon');
-  assert.deepEqual(many.sort(), ['view-ribbon', 'project-ribbon', 'create-features-ribbon', 'data-ribbon', 'analysis-ribbon', 'heights-ribbon', 'selection-ribbon', 'attributes-ribbon'].sort());
+  const many = Object.keys(MODEL).filter((id) => (MODEL[id].tools > 3 && id !== 'data-ribbon') || id === 'project-ribbon');
+  assert.deepEqual(many.sort(), ['view-ribbon', 'project-ribbon', 'create-features-ribbon', 'analysis-ribbon', 'heights-ribbon', 'selection-ribbon', 'attributes-ribbon'].sort());
   const expect = (large) => {
     for (const [id, size] of Object.entries(sizes(dock))) assert.equal(size, many.includes(id) ? 'icons' : large, id);
   };
@@ -110,8 +110,16 @@ test('Ribbon: "Projekt" und mehr als drei Werkzeuge immer klein, der Rest passt 
   win.listeners.get('resize')();
   win.flush();
   assert.equal(sizes(dock)['create-ribbon'], 'compact');
+  assert.equal(sizes(dock)['data-ribbon'], 'large');
   assert.equal(sizes(dock)['pointcloud-ribbon'], 'large');
   assert.ok(LEFT + dock.scrollWidth <= full - 60);
+
+  // "Daten" schrumpft erst, wenn alle anderen ganz klein sind.
+  win.document.documentElement.clientWidth = LEFT + 500 + 40 + 60 + 60 + 120 + 186 + 72 + 96 + 78 + 60 + 60 + 36 + 8;
+  win.listeners.get('resize')();
+  win.flush();
+  assert.equal(sizes(dock)['data-ribbon'], 'large');
+  assert.equal(sizes(dock)['project-ribbon'], 'tight');
 
   // Fenster breiter: wieder wie am Anfang.
   win.document.documentElement.clientWidth = 4200;

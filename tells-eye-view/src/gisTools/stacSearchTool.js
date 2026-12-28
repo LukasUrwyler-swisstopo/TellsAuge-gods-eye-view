@@ -2,14 +2,14 @@ import { formatNumber, t } from '../i18n/index.js';
 import { IMPORTED_LAYERS_ID, ImportError } from '../import/importedLayers.js';
 import { vectorAssetFiles } from '../import/vectorAsset.js';
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
+import { infoText } from './collectionInfo.js';
 import { createCoverage } from './stacCoverage.js';
 import { expandQuery, rankFields } from './stacKeywords.js';
 import {
-  FORMATS, formatsOf, PROVIDER_GROUPS, STAC_PROVIDERS, collectionFits, hasFormat, THEMES, createAccessChecker, createPcSigner, fetchIndexProviders, isStaticCatalogUrl, isoDate, assetLabel, downloadAsset, isVectorKind, layerAsset, layerAssets, searchItems, searchStaticItems, swissDate, urlKey,
+  FORMATS, formatsOf, PROVIDER_GROUPS, STAC_PROVIDERS, collectionFits, hasFormat, THEMES, createAccessChecker, createPcSigner, fetchIndexProviders, isStaticCatalogUrl, isoDate, assetLabel, isVectorKind, layerAsset, layerAssets, searchItems, searchStaticItems, swissDate, urlKey,
 } from './stacApi.js';
 import { searchNearest, sortByDistance } from './stacNearest.js';
 import { groupByTopic } from './stacTopics.js';
-import { isInternal } from './publicCopies.js';
 import { createPerimeter, itemTouches } from './stacPerimeter.js';
 
 /**
@@ -26,7 +26,7 @@ import { createPerimeter, itemTouches } from './stacPerimeter.js';
  * von–bis (13.03.2023).
  *
  * Je Item: hinzoomen, ein Asset als Layer zeigen (COG, COPC in LV95, Shapefile
- * im ZIP, GeoJSON, KML) oder herunterladen bzw. die Downloadseite öffnen. Antworten sind fremde Eingaben: Mengen und Texte sind begrenzt.
+ * im ZIP, GeoJSON, KML) oder herunterladen. Was sich nicht als Layer zeigen lässt, ist nicht gelistet. Antworten sind fremde Eingaben: Mengen und Texte sind begrenzt.
  * @module gisTools/stacSearchTool
  */
 
@@ -133,9 +133,18 @@ export function createStacSearchTool(ctx) {
     if (!listed) state.auto = true;
     const preferred = state.keyword.trim() ? list.find((entry) => FAVOURITES.includes(entry.id)) : list.find((entry) => entry.id === FAVOURITES[0]);
     const next = (preferred ?? list[0])?.key ?? null;
-    if (next !== state.collection) setItems(null);
+    if (next !== state.collection) {
+      setItems(null);
+      state.assetKey = 'auto';
+    }
     state.collection = next;
   }
+
+  /**
+   * Das Asset eines Items: das gewählte, sonst das passendste. Die Wahl stammt
+   * vielleicht von einem anderen Item und fehlt hier.
+   */
+  const assetOf = (item) => (state.assetKey === 'auto' ? null : layerAsset(item.raw, state.assetKey, state.format)) ?? layerAsset(item.raw, null, state.format);
 
   function setItems(items, more = null) {
     state.items = items;
@@ -144,6 +153,10 @@ export function createStacSearchTool(ctx) {
 
   const yearsText = (years) => (!years ? '' : years[0] === years[1] ? `${years[0]}` : `${years[0] ?? '…'}–${years[1] ?? t('today')}`);
   const collectionLabel = (entry) => `${entry.title}${entry.years ? ` · ${yearsText(entry.years)}` : ''}`;
+
+  /** Hinweis beim Überfahren: GSD, Koordinatensystem, Zeitraum, Herkunft … (collectionInfo.js). */
+  const aboutCollection = (entry, provider) =>
+    infoText(entry, { provider: provider.title, years: yearsText(entry.years), formats: Object.values(FORMATS).filter(({ kinds }) => kinds?.some((kind) => entry.kinds?.includes(kind))).map(({ label }) => t(label)) });
 
   function providerField(groups) {
     const count = groups.reduce((sum, group) => sum + group.list.length, 0);
@@ -180,7 +193,7 @@ export function createStacSearchTool(ctx) {
     // Nach Sachthema, darin das Nächste zur Bildmitte zuerst (stacTopics.js).
     const center = ctx.area?.()?.wgs84 ?? state.area?.bbox ?? null;
     const topics = groupByTopic(shown.flatMap(({ provider, list }) => list.map((entry) => ({ provider, entry }))), center);
-    const options = topics.flatMap(({ topic, list }) => list.map(({ provider, entry }) => ({ value: keyOf(provider, entry), label: `${collectionLabel(entry)}${many ? ` · ${provider.title}` : ''}`, hint: entry.id, group: t(topic.label) })));
+    const options = topics.flatMap(({ topic, list }) => list.map(({ provider, entry }) => ({ value: keyOf(provider, entry), label: `${collectionLabel(entry)}${many ? ` · ${provider.title}` : ''}`, hint: aboutCollection(entry, provider), group: t(topic.label) })));
     const busy = coverage.busy || !indexProviders;
     if (!options.length) options.push({ value: '', label: busy ? (state.area ? t('Looking for data in the perimeter …') : t('Looking for data nearby …')) : t('Nothing found') });
     return {
@@ -236,7 +249,7 @@ export function createStacSearchTool(ctx) {
         collectionField(groups),
         ...periodFields(),
         ...(current?.collection.cloud ? [{ id: 'cloud', type: 'number', label: t('Max. cloud cover (%)'), value: state.maxCloud, min: 0, max: 100, step: 5 }] : []),
-        ...(keys.length > 1 ? [{ id: 'assetKey', type: 'select', label: t('Asset for "As layer"'), value: state.assetKey, options: [{ value: 'auto', label: t('Automatic (visual, data …)') }, ...keys.map((key) => ({ value: key, label: titleOf(key) }))] }] : []),
+        ...(keys.length > 1 ? [{ id: 'assetKey', type: 'select', label: t('Asset for "As layer"'), value: keys.includes(state.assetKey) ? state.assetKey : 'auto', options: [{ value: 'auto', label: t('Automatic (visual, data …)') }, ...keys.map((key) => ({ value: key, label: titleOf(key) }))] }] : []),
       ],
       busy: Boolean(controller || sketch),
       progress: null,
@@ -251,18 +264,17 @@ export function createStacSearchTool(ctx) {
             title: t('Items'),
             empty: state.area ? t('No items of this collection in the perimeter.') : t('No items of this collection nearby.'),
             items: state.items.map((item) => {
-              const asset = layerAsset(item.raw, state.assetKey === 'auto' ? null : state.assetKey, state.format);
-              const file = asset ?? downloadAsset(item.raw);
+              const asset = assetOf(item);
               return {
                 id: item.id,
                 title: item.id,
-                subtitle: [swissDate(item.date), item.cloud != null ? `☁ ${formatNumber(item.cloud, { maximumFractionDigits: 0 })} %` : '', asset ? (KIND_LABELS[asset.kind] ?? `${assetLabel(asset)} · ${asset.kind.toUpperCase()}`) : file?.page ? t('download page only, no layer') : file ? t('download only, no layer') : Object.values(item.raw?.assets || {}).some(isInternal) ? t('only on the internal server of the provider, not public') : t('download only, no layer'), `${item.assets} ${t('assets')}`].filter(Boolean).join(' · '),
+                subtitle: [swissDate(item.date), item.cloud != null ? `☁ ${formatNumber(item.cloud, { maximumFractionDigits: 0 })} %` : '', KIND_LABELS[asset.kind] ?? `${assetLabel(asset)} · ${asset.kind.toUpperCase()}`, `${item.assets} ${t('assets')}`].filter(Boolean).join(' · '),
                 click: 'zoom',
                 hover: 'hover',
                 buttons: [
                   { id: 'zoom', icon: 'zoom_in_map', label: t('Zoom to the item') },
-                  { id: 'layer', icon: 'layers', label: asset ? t('Show as layer (Imported layers)') : t('Not possible as layer: the provider offers no COG, COPC, shapefile, GeoJSON or KML here'), disabled: !asset },
-                  file?.page ? { id: 'download', icon: 'open_in_new', label: t('Open the download page') } : { id: 'download', icon: 'download', label: t('Download the asset'), disabled: !file },
+                  { id: 'layer', icon: 'layers', label: t('Show as layer (Imported layers)') },
+                  { id: 'download', icon: 'download', label: t('Download the asset') },
                 ],
               };
             }),
@@ -275,9 +287,9 @@ export function createStacSearchTool(ctx) {
     if (state) soon ||= setTimeout(present, PRESENT_MS);
   }
 
-  /** Gefiltert: Collections ohne Angabe zu Format oder Thema an ihren Items ablesen. */
+  /** Collections ohne Angabe zu Format oder Thema an ihren Items ablesen; ohne Zeigbares fallen sie weg. */
   function learn() {
-    if (state.format !== 'all' || state.theme !== 'all' || state.keyword.trim()) void coverage.learnKinds(providers());
+    void coverage.learnKinds(providers());
   }
 
   /** Umkreis prüfen: Schweizer und ausgewählte Anbieter zuerst, dann der STAC Index. */
@@ -335,10 +347,15 @@ export function createStacSearchTool(ctx) {
     void checkNearby();
   }
 
-  /** Was gelistet wird: zuerst das Datenformat, dann der Perimeter. */
+  /** Was gelistet wird: nur als Layer Zeigbares im gewählten Datenformat, dann der Perimeter. */
   function keeper() {
     const { format, area } = state;
-    return (item) => hasFormat(item.raw, format) && (!area || itemTouches(area, item.raw));
+    state.hidden = 0;
+    return (item) => {
+      const shown = hasFormat(item.raw, format);
+      if (!shown) state.hidden += 1;
+      return shown && (!area || itemTouches(area, item.raw));
+    };
   }
 
   /** Items einer STAC-API nach `keep`; schliesst es eine Antwort ganz aus, geht die Suche weiter. */
@@ -387,6 +404,7 @@ export function createStacSearchTool(ctx) {
   function resultMessage({ items, more, partial, where }) {
     const n = formatNumber(items.length);
     if (!items.length) {
+      if (state.hidden) return { kind: 'warn', text: t('The items here have no file that can be shown as a layer; they are not listed.') };
       const cloud = state.maxCloud < 100 ? ` ${t('Raise the cloud cover limit to see more.')}` : '';
       return { kind: 'warn', text: `${partial ? (state.area ? t('Only part of this static catalogue could be searched; nothing was found in the perimeter.') : t('Only part of this static catalogue could be searched; nothing was found nearby.')) : state.area ? t('No items of this collection in the perimeter.') : t('No items of this collection nearby.')}${cloud}` };
     }
@@ -440,7 +458,7 @@ export function createStacSearchTool(ctx) {
 
   async function showAsLayer(item) {
     const module = ctx.dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module;
-    const asset = layerAsset(item.raw, state.assetKey === 'auto' ? null : state.assetKey, state.format);
+    const asset = assetOf(item);
     if (!module?.importUrl || !asset) return;
     if (isVectorKind(asset.kind)) return showVector(item, asset);
     // Original eines ganzen Flugs (publicCopies.js): einmal laden, dann nur noch hinzoomen.
@@ -467,9 +485,10 @@ export function createStacSearchTool(ctx) {
       state.message = result.zoom ? { kind: 'warn', text: `${text} ${t('The file has no overview levels: it is visible only when zoomed in.')}` } : { kind: 'ok', text };
     } catch (error) {
       state.message = { kind: 'error', text: error instanceof ImportError ? error.message : error?.message || String(error) };
-      // Kein Zugriff (CORS, 401/403): diese Collection nicht mehr listen.
+      // Kein Zugriff (CORS, 401/403) oder gar kein COG: diese Collection nicht mehr listen.
       const current = chosen();
-      if (/CORS|\b40[13]\b/.test(state.message.text) && current && !current.provider.static) {
+      const unusable = /CORS|\b40[13]\b/.test(state.message.text) || state.message.text === t('This GeoTIFF is not a COG (not tiled).');
+      if (unusable && current && !current.provider.static) {
         access.set(`col:${urlKey(current.provider.url)}|${current.collection.id}`, false);
         coverage.drop(current.provider, current.collection.id);
         state.message.text += ` ${t('This collection is no longer listed.')}`;
@@ -504,7 +523,7 @@ export function createStacSearchTool(ctx) {
   }
 
   async function download(item) {
-    const asset = layerAsset(item.raw, state.assetKey === 'auto' ? null : state.assetKey, state.format) ?? downloadAsset(item.raw);
+    const asset = assetOf(item);
     if (!asset) return;
     try {
       const sign = signerFor(item);
@@ -598,6 +617,8 @@ export function createStacSearchTool(ctx) {
         state.auto = true;
         state.message = null;
       } else if (id === 'collection') {
+        // Die Assets heissen in jeder Collection anders.
+        if (value !== state.collection) state.assetKey = 'auto';
         state.collection = value;
         state.auto = false;
         state.message = null;

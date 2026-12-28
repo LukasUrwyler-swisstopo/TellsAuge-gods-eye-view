@@ -66,16 +66,22 @@ const num = (value) => {
 };
 const rgb = (color) => color.map((c) => num(c / 255)).join(' ');
 
-/** Grobe Breite (Helvetica-Mittel), wenn kein Messer da ist (z.B. Tests). */
+/** Zeichenbreiten der Standard-14-Schriften (Adobe Font Metrics, 1/1000 em) für U+0020 … U+007E. */
+const HELVETICA = '278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584'.split(' ').map(Number);
+const HELVETICA_BOLD = '278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584'.split(' ').map(Number);
+/** Übrige Zeichen aus WinAnsi; Buchstaben mit Akzent sind so breit wie ohne. */
+const OTHER_WIDTHS = new Map([['²', 333], ['³', 333], ['·', 278], ['±', 584], ['×', 584], ['°', 400], ['…', 1000], ['—', 1000], ['’', 222], ['‘', 222], ['\u00a0', 278]]);
+
+/** Textbreite in Helvetica: Rechtsbündige Zahlen stehen damit genau untereinander. */
 export function approximateWidth(text, size, bold = false) {
+  const widths = bold ? HELVETICA_BOLD : HELVETICA;
   let units = 0;
   for (const char of String(text)) {
-    if (' .,:;\'|il!'.includes(char)) units += 0.28;
-    else if ('mwMW'.includes(char)) units += 0.83;
-    else if (/[A-Z0-9]/.test(char)) units += 0.64;
-    else units += 0.52;
+    // Ersatzzeichen (−, ≤ …) so messen, wie sie gesetzt werden.
+    for (const sign of FALLBACK.get(char.codePointAt(0)) ?? char)
+      units += widths[sign.codePointAt(0) - 32] ?? OTHER_WIDTHS.get(sign) ?? widths[(sign.normalize('NFD').codePointAt(0) ?? 0) - 32] ?? 556;
   }
-  return units * size * (bold ? 1.06 : 1);
+  return (units * size) / 1000;
 }
 
 /** Deflate (zlib, für /FlateDecode) über die Compression Streams API. */

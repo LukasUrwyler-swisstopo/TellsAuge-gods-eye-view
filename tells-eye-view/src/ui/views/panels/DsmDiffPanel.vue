@@ -33,20 +33,16 @@ const start = () => activateTool('dsm-diff', () => act('openDsmDiff'), { display
     <template v-if="view">
       <p class="tool-pane-note">{{ t('DSM-DIFF = DSM-1 minus DSM-2. Positive: DSM-1 higher, negative: lower. Offered are your imported and calculated elevation rasters (any coordinate system) and all DSM-Rasters of GLAMOS and Rapid Mapping of all years with data in the map view, whether or not their layers are on.') }}</p>
       <p v-if="view.loading" class="draw-export-status is-info" role="status">{{ t('Reading flight index …') }}</p>
-      <AssetPickButton target="dsm-diff:aId" :disabled="busy" />
-      <label class="draw-export-field">
-        <span>DSM-1</span>
-        <select :value="view.aId ?? ''" :disabled="busy || !view.assets.length" @change="act('setDsmDiff', { aId: $event.target.value })">
+      <AssetPickButton target="dsm-diff:aId" label="DSM-1" :disabled="busy">
+        <select aria-label="DSM-1" :value="view.aId ?? ''" :disabled="busy || !view.assets.length" @change="act('setDsmDiff', { aId: $event.target.value })">
           <option v-for="asset in view.assets" :key="asset.id" :value="asset.id" translate="no">{{ asset.label }}</option>
         </select>
-      </label>
-      <AssetPickButton target="dsm-diff:bId" :disabled="busy" />
-      <label class="draw-export-field">
-        <span>DSM-2</span>
-        <select :value="view.bId ?? ''" :disabled="busy || !view.assets.length" @change="act('setDsmDiff', { bId: $event.target.value })">
+      </AssetPickButton>
+      <AssetPickButton target="dsm-diff:bId" label="DSM-2" :disabled="busy">
+        <select aria-label="DSM-2" :value="view.bId ?? ''" :disabled="busy || !view.assets.length" @change="act('setDsmDiff', { bId: $event.target.value })">
           <option v-for="asset in view.assets" :key="asset.id" :value="asset.id" translate="no">{{ asset.label }}</option>
         </select>
-      </label>
+      </AssetPickButton>
       <p v-if="view.aId && view.aId === view.bId" class="draw-export-status is-warn">{{ t('Choose two different DSM-Rasters.') }}</p>
       <label class="draw-export-field">
         <span>{{ t('Cell size') }}</span>

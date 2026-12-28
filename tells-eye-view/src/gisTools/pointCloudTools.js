@@ -8,7 +8,7 @@ import { pointInRing, ringArea, ringBbox } from './zonal.js';
 import { advanced, numberOrNull } from './environment.js';
 import { defaultPointFilter, fillGaps, pointFilterFields, pointLimit, pointTest, setPointFilter } from './pointFilter.js';
 import { boxVisible, rankByFocus } from '../geoprocessing/viewFocus.js';
-import { clipField, takeClip } from './clipAreas.js';
+import { clipField, takeClip, zoneOptions } from './clipAreas.js';
 import { MAX_TOOL_CELLS, areaText, drawnAreas, maskGrid, sourceAbout } from './rasterSources.js';
 
 /**
@@ -437,8 +437,8 @@ export function createPointCloudStatsTool(ctx) {
           owner: 'pc-stats',
           value: state.areaId,
           label: t('Zone (clipping polygon)'),
-          base: areas.length ? [] : [{ value: '', label: t('No polygon yet') }],
-          hint: areas.length ? '' : t('No area yet: choose "Draw clip perimeter …" or show a polygon layer.'),
+          ...zoneOptions(areas.length > 0),
+          hint: areas.length ? '' : t('Draw a polygon in the map or show a polygon layer.'),
         }),
         ...pointFilterFields(state.points, MAX_POINTS),
       ],

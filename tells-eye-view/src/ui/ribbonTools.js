@@ -328,7 +328,7 @@ export function useRibbonTools() {
     },
   ]);
 
-  // Daten (rechts neben "Viewer"): zuerst Add Data, dann Exportieren.
+  // Daten (rechts neben "Viewer"), in dieser Reihenfolge (Vorgabe von Lukas, 2026-12-28).
   const data = computed(() => [
     {
       id: 'import',
@@ -341,15 +341,7 @@ export function useRibbonTools() {
       // Derselbe Dateidialog wie im Bereich "Werkzeuge" (GeoImport.vue).
       run: () => document.getElementById('geo-import-button')?.click(),
     },
-    {
-      id: 'export',
-      icon: 'download',
-      label: t('Export'),
-      title: t('Export the layers of the contents pane: coordinate system, extent, format, only selected features'),
-      pressed: Boolean(assetExport.value?.open),
-      run: () => toggle('export', assetExport.value?.open, 'openAssetExport', 'closeAssetExport'),
-    },
-    // Rechts daneben STAC: Suche in allen Katalogen und der Monitor.
+    // STAC: Suche in allen Katalogen und der Monitor.
     gisTool(
       'stac-search',
       'travel_explore',
@@ -364,6 +356,14 @@ export function useRibbonTools() {
       pressed: stacActive.value,
       // Aktiv: zurück zur Karte (openStacMonitor schaltet um).
       run: () => toggle('stac-monitor', stacActive.value, 'openStacMonitor'),
+    },
+    {
+      id: 'export',
+      icon: 'download',
+      label: t('Export'),
+      title: t('Export the layers of the contents pane: coordinate system, extent, format, only selected features'),
+      pressed: Boolean(assetExport.value?.open),
+      run: () => toggle('export', assetExport.value?.open, 'openAssetExport', 'closeAssetExport'),
     },
   ]);
 

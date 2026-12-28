@@ -3,7 +3,7 @@ import { cogBox, gridFromBand } from '../data/cogBands.js';
 import { PLAUSIBLE_HEIGHTS } from '../data/cogReader.js';
 import { metresPerDegree } from '../data/rasterGrid.js';
 import { crsSync, transformBox } from '../data/crsRegistry.js';
-import { createBandTileCache, needsZoom } from '../import/styledRaster.js';
+import { createBandTileCache, needsZoom, tooCoarse } from '../import/styledRaster.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
 import { maskGrid } from './rasterSources.js';
 import { terrainDerivative } from './terrain.js';
@@ -98,7 +98,7 @@ export function createTerrainFunction(source, params, { clip = null, ring = null
     }
     const { stage, sy, c0, c1, r0, r1 } = span;
     if (c1 < c0 || r1 < r0) return null;
-    if (count > MAX_COG_TILES && needsZoom(cog)) return null;
+    if (needsZoom(cog) && tooCoarse(stage, (lattice.eastMax - lattice.eastMin) / TILE)) return null;
     const win = await window(levelIndex, c0, r0, c1, r1);
     const derived = terrainDerivative({ values: win.values, width: win.width, height: win.height, cellSize: cellSizeOf(crs, cog.originY - r0 * sy, stage.pixelSize, sy) }, params);
     const { step, nodes, eastAt, northAt } = lattice;

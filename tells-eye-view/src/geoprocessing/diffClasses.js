@@ -114,12 +114,13 @@ export function diffScheme(symbology, values = [], { adapt = false } = {}) {
 }
 
 /** Stufe von Δh; Grenzwerte gehören zur Stufe mit dem grösseren |Δh|. */
-export function schemeColor({ edges, colors }, value) {
-  if (value !== value) return null;
+export function classOf({ edges }, value) {
   let k = 0;
   while (k < edges.length && (edges[k] > 0 ? value >= edges[k] : value > edges[k])) k += 1;
-  return colors[k];
+  return k;
 }
+/** Farbe von Δh; null = durchsichtig oder keine Daten. */
+export const schemeColor = (scheme, value) => (value !== value ? null : scheme.colors[classOf(scheme, value)]);
 
 const signed = (value) => (value < 0 ? `−${formatNumber(-value)}` : value > 0 ? `+${formatNumber(value)}` : '0');
 export const cssColor = (rgb) => (rgb ? `rgb(${rgb.join(', ')})` : 'transparent');

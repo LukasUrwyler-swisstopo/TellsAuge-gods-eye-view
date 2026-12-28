@@ -21,7 +21,7 @@ import {
   textureGrain,
   viewSpot,
 } from './loaderIntro.js';
-import { strokeDistance, swell, SUB } from './introReveal.js';
+import { blendAt, progressAt } from './introReveal.js';
 import { geoidShape } from './introGeoid.js';
 import { landAt } from './introLandMask.js';
 
@@ -166,17 +166,23 @@ test('Sehstrahl: Mitte trifft das Ziel, schräg liegt oben weiter weg, neben der
   assert.ok(out.miss > 0.08);
 });
 
-test('Zeichen → Bildpunkte: der Strich wächst, bis die Zelle voll ist', () => {
-  const coverage = new Float32Array(SUB * SUB);
-  coverage[0] = 1;
-  const distance = strokeDistance(coverage);
-  const count = (t) => distance.filter((d) => swell(d, t) >= 1).length;
-  assert.equal(distance[0], 0);
-  assert.equal(count(0), 1);
-  assert.ok(count(0.4) > 1 && count(0.4) < SUB * SUB);
-  assert.equal(count(1), SUB * SUB);
-  // Auch eine Zelle ohne Zeichen füllt sich.
-  assert.ok(strokeDistance(new Float32Array(SUB * SUB)).every((d) => swell(d, 0) === 0 && swell(d, 1) === 1));
+test('Zeichen → echtes Bild: weich und stetig, Farbe vor Grund vor Zeichen, am Schluss ganz weg', () => {
+  assert.deepEqual(blendAt(0), { color: 0, ground: 1, glyph: 1 });
+  assert.deepEqual(blendAt(1), { color: 1, ground: 0, glyph: 0 });
+  let before = blendAt(0);
+  for (let own = 0.02; own <= 1; own += 0.02) {
+    const now = blendAt(own);
+    assert.ok(now.color >= before.color && now.ground <= before.ground && now.glyph <= before.glyph);
+    // Kein Sprung von Bild zu Bild und die Zeichen bleiben länger als ihr Grund.
+    assert.ok(before.ground - now.ground < 0.08 && before.glyph - now.glyph < 0.08);
+    assert.ok(now.glyph >= now.ground - 1e-9);
+    before = now;
+  }
+  // Die Welle beginnt in der Mitte, erreicht den Rand, und Nachbarn liegen nah beieinander.
+  assert.equal(progressAt(0, 0), 0);
+  assert.ok(progressAt(0.3, 0) > progressAt(0.3, 0.5));
+  assert.equal(progressAt(1, 1), 1);
+  assert.ok(progressAt(0.5, 0.3) - progressAt(0.5, 0.31) < 0.01);
 });
 
 test('Tonwerte: ein heller Gletscher füllt den ganzen Bereich, die Reihenfolge bleibt', () => {
