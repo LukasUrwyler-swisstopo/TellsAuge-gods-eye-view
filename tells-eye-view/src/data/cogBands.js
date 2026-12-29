@@ -18,10 +18,13 @@ const PARALLEL = 6;
 /** Zahl der Bänder eines COG. */
 export const bandCount = (cog) => cog.samples || cog.levels?.[0]?.samples || 1;
 
+/** Die Stufen für Berechnungen: ohne die gerechneten Übersichten (nur jede n-te Zelle, chunkTiff.js). */
+export const storedLevels = (cog) => cog.levels.filter((level) => !level.decimated).map(({ pixelSize }) => ({ pixelSize }));
+
 /** Natürlicher Wertebereich eines Bands nach Bittiefe (für "keine Streckung"). */
 export function typeRange(cog) {
   if (cog.sampleFormat === 3) return null;
-  if (cog.bits === 8) return [0, 255];
+  if (cog.bits === 8) return cog.sampleFormat === 2 ? [-128, 127] : [0, 255];
   if (cog.bits === 16) return cog.sampleFormat === 2 ? [-32768, 32767] : [0, 65535];
   return null;
 }
@@ -232,11 +235,12 @@ export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fe
   // Zellgrösse im System des COG (Grad bei geografischen Rastern).
   const cogArea = crs.epsg === work.epsg ? [originX, originY - height * res, originX + width * res, originY] : transformBox([originX, originY - height * res, originX + width * res, originY], work, crs);
   const cogRes = ((cogArea[2] - cogArea[0]) / width + (cogArea[3] - cogArea[1]) / height) / 2;
-  const levelIndex = chooseCogLevel(cog.levels.map((level) => ({ pixelSize: level.pixelSize })), cogRes);
+  const levelIndex = chooseCogLevel(storedLevels(cog), cogRes);
   const sampler = createBandSampler(cog, levelIndex, band, { fetchImpl, signal, edge, heights });
   await sampler.prefetch(cogArea, (done, total) => onProgress(0.8 * (done / Math.max(1, total))));
   const at = gridTransform(grid, work, crs);
-  const nearest = resampling === 'nearest';
+  // Farbtabelle: die Werte sind Nummern von Farben, dazwischen gibt es nichts.
+  const nearest = resampling === 'nearest' || Boolean(cog.palette);
   const values = new Float32Array(width * height);
   for (let row = 0; row < height; row += 1) {
     for (let col = 0; col < width; col += 1) {

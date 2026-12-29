@@ -64,6 +64,7 @@ test('jedes Ribbon-Werkzeug ist erfasst', () => {
       'dsm-diff',
       'export',
       'feature-tool',
+      'flood-sim',
       'hillshade',
       'map-layout',
       'measure',

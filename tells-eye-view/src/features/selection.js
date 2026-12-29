@@ -1,32 +1,47 @@
-import { bboxOf, boxesWithin, distanceBetween, intersects, within } from './geometry.js';
+import { bboxOf, boxesWithin, distanceBetween } from './geometry.js';
+import { DEFAULT_TOLERANCE, MIN_TOLERANCE, covered, near, prepare, touches } from './relate.js';
 import { fieldText, fieldValue } from './style.js';
 
 /**
  * @file Auswahl nach Lagebezug und nach Attribut (wie "Select By Location"
  * und "Select By Attributes" in ArcGIS Pro), gegen die Layer des Hubs.
- * Lagebezüge nach OGC Simple Features (ISO 19125-1): Intersects, Within,
- * Contains; dazu ein Höchstabstand in Metern.
+ * Lagebezüge nach OGC Simple Features (ISO 19125-1) mit Lagetoleranz:
+ * Intersects, Touches, CoveredBy und Covers (Within und Contains, bei denen
+ * der Rand dazuzählt); dazu ein Höchstabstand in Metern.
  * @module features/selection
  */
 
-export const RELATIONS = Object.freeze(['intersects', 'within', 'contains', 'distance']);
+export const RELATIONS = Object.freeze(['intersects', 'touches', 'within', 'contains', 'distance']);
 export const OPERATORS = Object.freeze(['=', '!=', '>', '>=', '<', '<=', 'contains', 'empty']);
 
-/** Features aus `targets`, die im Lagebezug zu mindestens einem aus `sources` stehen. */
-export function byLocation(targets, sources, relation, metres = 0) {
-  const boxes = sources.map((source) => ({ source, box: bboxOf(source.geometry) })).filter(({ box }) => box);
-  const test = {
-    intersects: (a, b) => intersects(a, b),
-    within: (a, b) => within(a, b),
-    contains: (a, b) => within(b, a),
-    distance: (a, b) => distanceBetween(a, b) <= metres,
-  }[relation];
-  if (!test) return [];
+const TESTS = {
+  intersects: near,
+  touches,
+  within: covered,
+  contains: (a, b, tolerance) => covered(b, a, tolerance),
+};
+
+/**
+ * Features aus `targets`, die im Lagebezug zu mindestens einem aus `sources`
+ * stehen. `distance` gilt für den Höchstabstand, `tolerance` für die übrigen
+ * Bezüge (beides in Metern).
+ */
+export function byLocation(targets, sources, relation, { distance = 0, tolerance = DEFAULT_TOLERANCE } = {}) {
+  const test = TESTS[relation];
+  if (!test && relation !== 'distance') return [];
+  const reach = Math.max(MIN_TOLERANCE, test ? tolerance : distance);
+  const candidates = sources.map((source) => ({ source, box: bboxOf(source.geometry), shape: prepare(source.geometry) })).filter(({ box }) => box);
   return targets.filter((target) => {
     const box = bboxOf(target.geometry);
     if (!box) return false;
-    // Dasselbe Objekt ist kein Nachbar von sich selbst.
-    return boxes.some(({ source, box: other }) => source !== target && boxesWithin(box, other, relation === 'distance' ? metres : 0) && test(target.geometry, source.geometry));
+    const shape = prepare(target.geometry);
+    return candidates.some(({ source, box: other, shape: sourceShape }) => {
+      // Dasselbe Objekt ist kein Nachbar von sich selbst.
+      if (source === target || !boxesWithin(box, other, reach)) return false;
+      if (!test) return distanceBetween(target.geometry, source.geometry) <= reach;
+      const latitude = (Math.max(box[1], other[1]) + Math.min(box[3], other[3])) / 2;
+      return test(shape(latitude), sourceShape(latitude), reach);
+    });
   });
 }
 

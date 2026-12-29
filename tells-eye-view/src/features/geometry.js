@@ -176,35 +176,6 @@ export function intersects(a, b) {
   return pb.points.some((p) => on(p, sa));
 }
 
-/** Ob `a` ganz in den Polygonen von `b` liegt (OGC "Within"; Rand erlaubt). */
-export function within(a, b) {
-  const { polygons } = partsOf(b);
-  if (!polygons.length) return false;
-  const boxA = bboxOf(a);
-  const boxB = bboxOf(b);
-  if (!boxA || !boxB || !boxesTouch(boxA, boxB)) return false;
-  const edges = segmentsOf(b);
-  const covered = (p) => polygons.some((rings) => inPolygon(p, rings)) || edges.some(([c, d]) => Math.abs(cross(c, d, p)) < 1e-15 && between(c, d, p));
-  if (!allPoints(a).every(covered)) return false;
-  // Kanten an den Schnittpunkten teilen: jedes Stück muss innen liegen.
-  for (const [p, q] of segmentsOf(a)) {
-    const cuts = [0, 1];
-    for (const [c, d] of edges) {
-      const hit = crossing(p, q, c, d);
-      if (hit) cuts.push(hit.t);
-    }
-    cuts.sort((x, y) => x - y);
-    for (let i = 1; i < cuts.length; i += 1) {
-      if (cuts[i] - cuts[i - 1] < 1e-9) continue;
-      const t = (cuts[i] + cuts[i - 1]) / 2;
-      if (!covered([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t])) return false;
-    }
-  }
-  // Ein Loch von `b`, das ganz in `a` liegt, gehört nicht zu `b`.
-  const inner = partsOf(a).polygons;
-  return !polygons.some((rings) => rings.slice(1).some((hole) => inner.some((own) => inPolygon(interiorPoint(hole), own))));
-}
-
 /** Abstand Punkt–Strecke mit Fusspunkt (Ebene). */
 export function nearestOnSegment(p, a, b) {
   const dx = b[0] - a[0];
@@ -398,7 +369,8 @@ export function measureGeometry(geometry) {
 function interiorPoint(ring) {
   return interiorOf([ring]);
 }
-function interiorOf(rings) {
+/** Wie `interiorPoint`, mit Löchern (Ringliste). */
+export function interiorOf(rings) {
   const ys = rings[0].map((p) => p[1]);
   const low = Math.min(...ys);
   const high = Math.max(...ys);

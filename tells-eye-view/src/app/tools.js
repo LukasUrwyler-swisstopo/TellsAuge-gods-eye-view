@@ -10,6 +10,7 @@ import { initCursorReadout } from '../coordinates/cursorReadout.js';
 import { initMap2d } from '../map2d/map2dView.js';
 import { createClipAreas } from '../gisTools/clipAreas.js';
 import { initGisTools } from '../gisTools/index.js';
+import { createSourcePainter } from '../simulation/floodView.js';
 import { initActiveLayerSettings } from '../settings/activeLayerSettings.js';
 import { drawOrder } from '../ui/layerPanel.js';
 import { resortAllRankedImagery, setDrawRankProvider } from '../data/swissImageryOrder.js';
@@ -388,6 +389,7 @@ export function createApplicationTools({
   // Panels im Bereich "Werkzeuge", Ergebnisse unter "Temporäre Layer".
   let flashPainter = null;
   let perimeterPainter = null;
+  let floodPainter = null;
   const gisTools = initGisTools({
     viewer,
     dataManager,
@@ -401,6 +403,7 @@ export function createApplicationTools({
     // STAC-Suche: Shapefile, GeoJSON und KML wie lokale Dateien.
     importFiles: (files) => localFiles?.importFiles(files),
     showPerimeter: (area) => perimeterPainter?.show(area),
+    showFloodMarks: (marks) => floodPainter?.show(marks),
     flashBox: (box, options) => (box ? flashPainter?.show(box, options) : flashPainter?.cancel()),
     // Werkzeuge (z.B. Zonenstatistik) können eine Fläche zeichnen lassen.
     startDrawing: (shape) => {
@@ -434,6 +437,9 @@ export function createApplicationTools({
   // STAC-Suche: Umriss des gezeichneten Such-Perimeters (kein Layer).
   perimeterPainter = createPerimeterPainter({ refresh: () => overlay.refresh() });
   overlay.addPainter(perimeterPainter);
+  // Hochwassersimulation: Wasserquellen und Durchlässe.
+  floodPainter = createSourcePainter({ refresh: () => overlay.refresh() });
+  overlay.addPainter(floodPainter);
   let localFiles = null;
   const featureEditor = initFeatureEditor({
     viewer,
@@ -535,7 +541,7 @@ export function createApplicationTools({
         () => displayStore.measure?.open,
         () => displayStore.measure?.mode,
         () => displayStore.probe?.active,
-        () => displayStore.gisTools?.['point-series']?.picking,
+        () => displayStore.gisTools?.['point-series']?.picking || displayStore.gisTools?.['flood-sim']?.picking,
         () => Boolean(displayStore.assetPick),
         () => Boolean(displayStore.gisTools?.['stac-search']?.sketching || displayStore.clipSketch),
       ],

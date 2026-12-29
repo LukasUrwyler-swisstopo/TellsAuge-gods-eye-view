@@ -93,6 +93,11 @@ function optionBlocks(options = []) {
           <span>{{ field.label }}</span>
           <input type="text" :value="field.value" :placeholder="field.placeholder" spellcheck="false" :disabled="view.busy" @input="field.lazy || setField(field.id, $event.target.value)" @change="field.lazy && setField(field.id, $event.target.value)" @keydown.enter="field.submit && act(field.submit)" />
         </label>
+        <!-- Schieberegler (Zeit einer Simulation), auch während der Rechnung sichtbar. -->
+        <label v-else-if="field.type === 'range'" class="tool-pane-range">
+          <span>{{ field.label }}<output translate="no">{{ field.output }}</output></span>
+          <input type="range" :value="field.value" :min="field.min" :max="field.max" :step="field.step" :disabled="view.busy" @input="setField(field.id, numberOf($event))" />
+        </label>
         <!-- Datum in Schweizer Schreibweise (13.03.2023), getippt oder aus dem Kalender. -->
         <div v-else-if="field.type === 'date'" class="draw-export-field">
           <span>{{ field.label }}</span>

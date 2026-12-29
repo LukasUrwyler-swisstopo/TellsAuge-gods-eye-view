@@ -1,7 +1,9 @@
 import { readableUrl } from '../gisTools/publicCopies.js';
 import * as Cesium from 'cesium';
 import { formatNumber, msg, t } from '../i18n/index.js';
-import { openCog } from '../data/cogReader.js';
+import { OVERVIEW_BYTES, openCog } from '../data/cogReader.js';
+import { onlinePrj, onlineWorldFile, parseWorldFile } from '../data/worldFile.js';
+import { epsgOfPrj } from './shapefileReader.js';
 import { lv95ToWgs84 } from '../data/lv95.js';
 import { NO_IMAGERY_HOST, resolveImageryHost } from '../maps/imageryHost.js';
 import { SWISS_IMAGERY_RANK, addRankedImageryLayer } from '../data/swissImageryOrder.js';
@@ -21,7 +23,8 @@ import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
 /**
  * @file Layer "Importierte Layer" im Contents Pane: alles, was über
  * Daten ▸ Import hereinkommt, je als Unterzeile (Auge, Name, Papierkorb):
- * - Online (Href): ein COG (GeoTIFF) oder eine COPC-Punktwolke im Netz,
+ * - Online (Href): ein GeoTIFF (COG oder gewöhnlich, auch mit World-File
+ *   daneben; data/chunkTiff.js) oder eine COPC-Punktwolke im Netz,
  *   gelesen per HTTP-Range wie die Spezialbefliegungen und genauso
  *   dargestellt (Sanduhr bis zum ersten Anzeigen). COG: jedes
  *   Koordinatensystem mit EPSG-Code (data/crsRegistry.js), 8/16/32 Bit, ein
@@ -40,6 +43,8 @@ import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
 
 export const IMPORTED_LAYERS_ID = 'imported-layers';
 const LV95_EPSG = 2056;
+/** Von der eigenen Platte darf eine gerechnete Übersicht mehr lesen als über das Netz. */
+const LOCAL_OVERVIEW_BYTES = 5 * OVERVIEW_BYTES;
 /** So lange wartet Data-Info höchstens auf die Angaben der STAC-Collection. */
 const COLLECTION_WAIT_MS = 2500;
 /** Raster, die keine Höhen sind (heightRaster.js rasterMeasure): Name in Liste und Data-Info. */
@@ -107,7 +112,7 @@ export function checkImportUrl(text) {
   }
   if (!/^https?:$/.test(url.protocol)) throw new ImportError(t('Only http and https addresses can be imported.'));
   const kind = importKind(url.href);
-  if (!kind) throw new ImportError(t('Unknown file type: COG (.tif, .tiff) or COPC (.copc.laz, .laz).'));
+  if (!kind) throw new ImportError(t('Unknown file type: GeoTIFF (.tif, .tiff) or COPC (.copc.laz, .laz).'));
   return { url: url.href, kind };
 }
 
@@ -144,11 +149,17 @@ function readFailure(error) {
   if (/Failed to fetch|NetworkError|Load failed|CORS/i.test(text))
     return t('The server does not answer or does not allow access from Tell’s Auge (CORS).');
   if (/not a TIFF|Not a TIFF/i.test(text)) return t('This is not a GeoTIFF.');
-  if (/not tiled/i.test(text)) return t('This GeoTIFF is not a COG (not tiled).');
+  if (error?.code === 'no-georeference') return t('This TIFF names no position. Choose its world file (.tfw) together with it; online it must be next to the TIFF.');
+  if (error?.code === 'rotated') return t('This TIFF is rotated or positioned by control points: rectify it first (e.g. gdalwarp).');
+  if (error?.code === 'one-piece') return t('This TIFF is compressed in one single piece and too large to read in parts.');
+  if (error?.code === 'encoding') return error.compression ? t('TIFF compression {name} cannot be read.', { name: error.compression }) : t('This kind of TIFF cannot be read.');
   if (/COPC info VLR|VLR not found/i.test(text)) return t('This LAZ file is not a COPC (cloud-optimized point cloud).');
   if (/NotReadable|NotFound|could not be read/i.test(`${error?.name} ${text}`)) return t('The file could not be read.');
   return text || t('The file could not be read.');
 }
+
+/** World-File aus einer Projektdatei: sechs Zahlen oder nichts. */
+const savedWorldFile = ({ worldFile }) => (Array.isArray(worldFile) ? parseWorldFile(worldFile.join(' ')) : null);
 
 /** Zeitachse ohne Wirkung: ein Import zeigt immer seine eine Datei. */
 const STILL_CLOCK = Object.freeze({
@@ -321,7 +332,7 @@ export function createImportedLayers({
     if (typeof sign === 'function') signers.set(url, { sign, url: null, until: 0 });
     const fileName = decodeURIComponent(new URL(url).pathname.split('/').pop() || url);
     try {
-      return announce(await importSource({ url, kind, fileName, name, origin: 'online', stacDate: date, stac: stac ? stacContext(stac) : null, itemBox: flatBox(stac?.item?.bbox) }));
+      return announce(await importSource({ url, kind, fileName, name, origin: 'online', stacDate: date, stac: stac ? stacContext(stac) : null, itemBox: flatBox(stac?.item?.bbox), assets: stac?.item?.assets ?? null }));
     } catch (error) {
       if (!entries.some((entry) => entry.url === url)) signers.delete(url);
       throw error;
@@ -329,22 +340,26 @@ export function createImportedLayers({
   }
 
   /**
-   * Eine lokale Datei importieren (COG .tif/.tiff oder COPC .laz). Die
+   * Eine lokale Datei importieren (GeoTIFF .tif/.tiff oder COPC .laz). Die
    * Datei bleibt auf dem Gerät; gelesen wird nur, was die Ansicht braucht.
    * @param {File} file
-   * @param {{name?: string}} [options]
+   * @param {{name?: string, epsg?: number|null, companions?: {world?: File, prj?: File}|null, worldFile?: number[]|null}} [options]
+   *   `companions`: World-File und .prj daneben; `worldFile`: schon gelesen (Projekt)
    * @throws {ImportError} mit einer Meldung für die Anzeige.
    */
-  async function importFile(file, { name = '', epsg = null } = {}) {
+  async function importFile(file, { name = '', epsg = null, companions = null, worldFile = null } = {}) {
     const fileName = String(file?.name || 'file');
     const kind = fileKind(fileName);
     if (!kind || typeof file?.slice !== 'function')
-      throw new ImportError(t('Unknown file type: COG (.tif, .tiff) or COPC (.copc.laz, .laz).'));
+      throw new ImportError(t('Unknown file type: GeoTIFF (.tif, .tiff) or COPC (.copc.laz, .laz).'));
     localSeq += 1;
     const url = `local-file://${localSeq}/${encodeURIComponent(fileName)}`;
     localFiles.set(url, file);
     try {
-      return await importSource({ url, kind, fileName, name, origin: 'local', epsg });
+      const world = worldFile ?? (companions?.world ? parseWorldFile(await companions.world.text()) : null);
+      if (companions?.world && !world) throw new ImportError(t('The world file {name} cannot be read: it needs six numbers.', { name: companions.world.name }));
+      const prj = companions?.prj ? await companions.prj.text() : null;
+      return await importSource({ url, kind, fileName, name, origin: 'local', epsg, worldFile: world, prj });
     } catch (error) {
       localFiles.delete(url);
       throw error;
@@ -368,7 +383,7 @@ export function createImportedLayers({
     return epsg;
   }
 
-  async function importSource({ url, kind, fileName, name, origin, stacDate = null, stac = null, itemBox = null, epsg: givenEpsg = null }) {
+  async function importSource({ url, kind, fileName, name, origin, stacDate = null, stac = null, itemBox = null, epsg: givenEpsg = null, worldFile = null, prj = null, assets = null }) {
     // EPSG-Code, der nicht aus der Datei stammt.
     let assumedEpsg = null;
     const label = String(name || '').trim().slice(0, 120) || fileName;
@@ -385,12 +400,18 @@ export function createImportedLayers({
     if (kind === 'cog') {
       let cog;
       try {
-        cog = await open(url, { fetchImpl: readAny });
+        cog = await open(url, {
+          fetchImpl: readAny,
+          // Nur gefragt, wenn die Datei selbst keine Lage nennt.
+          worldFile: async () => worldFile ?? (origin === 'online' ? onlineWorldFile({ href: url, assets, fetchImpl: readAny }) : null),
+          ...(origin === 'local' ? { overviewBytes: LOCAL_OVERVIEW_BYTES } : {}),
+        });
       } catch (error) {
         throw new ImportError(readFailure(error));
       }
       if (!cog.epsg) {
-        assumedEpsg = givenEpsg ?? stacEpsg(stac?.properties) ?? (await missingEpsg({ name: label, box: cogBox(cog), itemBox }));
+        const wkt = prj ?? (origin === 'online' && cog.worldFile ? await onlinePrj(url, readAny) : null);
+        assumedEpsg = givenEpsg ?? stacEpsg(stac?.properties) ?? epsgOfPrj(wkt) ?? (await missingEpsg({ name: label, box: cogBox(cog), itemBox }));
         cog = { ...cog, epsg: assumedEpsg };
       }
       try {
@@ -398,7 +419,6 @@ export function createImportedLayers({
       } catch {
         throw new ImportError(t('Unknown coordinate system EPSG:{code}.', { code: cog.epsg }));
       }
-      if (cog.samples > 1 && cog.bits > 16) throw new ImportError(t('Multi-band rasters with more than 16 bits cannot be shown.'));
       const about = stac ? `${stac.asset.key} ${stac.asset.title ?? ''} ${stac.collection.id} ${stac.collection.title}` : '';
       // Exposition, Neigung, Relief …: einbandig wie Höhen, aber keine.
       measure = cog.samples === 1 ? rasterMeasure(`${label} ${fileName} ${stac?.asset.key ?? ''} ${stac?.asset.title ?? ''}`) : null;
@@ -412,7 +432,7 @@ export function createImportedLayers({
       const metres = crs.geographic ? cog.pixelSize * 111_320 * Math.cos((lat * Math.PI) / 180) : cog.pixelSize;
       maximumLevel = maximumLevelFor(metres, lat);
       const pixel = `${crs.geographic ? '≈ ' : ''}${formatNumber(metres, { maximumFractionDigits: metres < 10 ? 3 : 0 })} m`;
-      info = `COG · ${heights ? t('heights ({type})', { type: dataTypeName(cog) }) : MEASURE_TITLES[measure] ? `${t(MEASURE_TITLES[measure])} (${dataTypeName(cog)})` : `${cog.samples} × ${cog.bits} Bit`} · ${pixel} · ${cog.epsg === LV95_EPSG ? 'LV95' : `EPSG:${cog.epsg}`}`;
+      info = `${cog.layout === 'strips' ? 'GeoTIFF' : 'COG'}${cog.worldFile ? ` + ${t('world file')}` : ''} · ${heights ? t('heights ({type})', { type: dataTypeName(cog) }) : MEASURE_TITLES[measure] ? `${t(MEASURE_TITLES[measure])} (${dataTypeName(cog)})` : `${cog.samples} × ${cog.bits} Bit`} · ${pixel} · ${cog.epsg === LV95_EPSG ? 'LV95' : `EPSG:${cog.epsg}`}`;
       style = defaultStyle(cog, { heights, measure });
       cogInfo = cog;
     } else {
@@ -513,6 +533,7 @@ export function createImportedLayers({
       file: localFiles.get(entry.url) ?? null,
       stac: entry.stac,
       epsg: entry.assumedEpsg ?? null,
+      worldFile: entry.cog?.worldFile ?? null,
       dataDate: entry.dataDate ?? null,
       visible: entry.visible,
       opacity: entry.opacity,
@@ -528,12 +549,12 @@ export function createImportedLayers({
   async function restoreEntry(saved, { sign = null } = {}) {
     let id;
     const name = String(saved.sourceName || saved.name || '');
-    if (saved.file) ({ id } = await importFile(saved.file, { name, epsg: Number(saved.epsg) || null }));
+    if (saved.file) ({ id } = await importFile(saved.file, { name, epsg: Number(saved.epsg) || null, worldFile: savedWorldFile(saved) }));
     else {
       const { protocol, href: url, pathname } = new URL(saved.url);
       if (!/^https?:$/.test(protocol) || !['cog', 'copc'].includes(saved.kind)) throw new ImportError(t('Only http and https addresses can be imported.'));
       if (sign) signers.set(url, { sign, url: null, until: 0 });
-      ({ id } = await importSource({ url, kind: saved.kind, fileName: decodeURIComponent(pathname.split('/').pop() || url), name, origin: 'online', stac: savedContext(saved.stac), epsg: Number(saved.epsg) || null }));
+      ({ id } = await importSource({ url, kind: saved.kind, fileName: decodeURIComponent(pathname.split('/').pop() || url), name, origin: 'online', stac: savedContext(saved.stac), epsg: Number(saved.epsg) || null, worldFile: savedWorldFile(saved) }));
     }
     const entry = byId(id);
     entry.dataDate = saved.dataDate ?? entry.dataDate;
@@ -562,7 +583,8 @@ export function createImportedLayers({
     const box = entry.cloudBox ? [...entry.cloudBox.min.slice(0, 2), ...entry.cloudBox.max.slice(0, 2)] : cogBox(cog);
     return {
       source: [
-        { label: t('Data type'), value: entry.kind === 'copc' ? 'COPC (LAZ)' : 'COG / GeoTIFF' },
+        { label: t('Data type'), value: entry.kind === 'copc' ? 'COPC (LAZ)' : cog.layout === 'strips' ? 'GeoTIFF' : 'COG / GeoTIFF' },
+        ...(cog?.worldFile ? [{ label: t('Position'), value: t('from the world file') }] : []),
         { label: local ? t('Local file') : t('Address'), value: local ? (entry.fileName ?? entry.name) : entry.url },
         { label: t('Access'), value: local ? t('stays on this computer') : t('read in parts from the network (HTTP range)') },
       ],
@@ -814,7 +836,7 @@ export function createImportedLayers({
       baseName: base,
       bbox: entry.flight.bbox,
       sourceEpsg: entry.cog.epsg,
-      raster: { cog: entry.cog, crs: entry.crs, fetchImpl: readAny, bands: entry.cog.samples, heights: entry.descriptor.product === 'dsmRaster', url: entry.url, style: entry.resolved },
+      raster: { cog: entry.cog, crs: entry.crs, fetchImpl: readAny, bands: entry.cog.samples, heights: entry.descriptor.product === 'dsmRaster', url: entry.url, style: entry.resolved?.ramp === 'palette' ? { ...entry.resolved, palette: entry.cog.palette } : entry.resolved },
     };
   }
 

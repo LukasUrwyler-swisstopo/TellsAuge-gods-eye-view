@@ -515,6 +515,9 @@
       > #pointcloud-ribbon {
         order: 3 !important;
       }
+      > #simulation-ribbon {
+        order: 4 !important;
+      }
       > #create-ribbon {
         order: 5 !important;
       }
@@ -525,7 +528,7 @@
       /* Gruppen mit Werkzeugen aus Symbol und Name (AnalysisRibbon.vue,
          GeoprocessingRibbon.vue, RasterRibbon.vue, PointCloudRibbon.vue,
          CreateRibbon.vue, DataRibbon.vue). */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon) {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon) {
         position: relative;
         flex: 0 0 auto;
         display: flex;
@@ -543,6 +546,9 @@
       }
       > #pointcloud-ribbon::after {
         content: 'DSM/DTM point cloud tools';
+      }
+      > #simulation-ribbon::after {
+        content: 'Simulations';
       }
       > #selection-ribbon::after {
         content: 'Selection';
@@ -565,7 +571,7 @@
       > #data-ribbon::after {
         content: 'Data';
       }
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon)::after {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon)::after {
         position: absolute;
         inset: auto 0 0 0;
         text-align: center;
@@ -648,7 +654,7 @@
       /* Adaptives Ribbon (ribbonFit.js): zu schmales Fenster → kleine
          Schaltflächen, drei je Spalte, Symbol links vom Namen (wie ArcGIS Pro).
          Die Gruppenbeschriftung steht dann im Raster und gibt die Mindestbreite. */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact {
         display: grid;
         grid-auto-flow: column;
         grid-template-columns: repeat(var(--ribbon-cols, 1), max-content);
@@ -657,7 +663,7 @@
         gap: 1px 2px;
         padding: 2px 8px 0;
       }
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact::after {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact::after {
         position: static;
         grid-row: calc(var(--ribbon-rows, 3) + 1);
         grid-column: 1 / -1;
@@ -690,7 +696,7 @@
       }
       /* Noch schmaler: nur die Symbole; der Name bleibt für Screenreader und
          steht im Tooltip (title). */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-icons {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-icons {
         padding-inline: 4px;
       }
       .ribbon-icons > .analysis-tool {
@@ -3156,6 +3162,9 @@
     }
     #command-dock > #pointcloud-ribbon::after {
       content: 'DSM/DTM-PointCloud Tools';
+    }
+    #command-dock > #simulation-ribbon::after {
+      content: 'Simulationen';
     }
     #command-dock > #create-ribbon::after {
       content: 'Karte generieren';

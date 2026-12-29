@@ -39,6 +39,8 @@ function gridWgs84(grid) {
 export const ANALYSIS_LAYER_ID = 'analysis-results';
 const MEASURE_NAMES = Object.freeze({ hillshade: msg('Hillshade'), slope: msg('Slope'), aspect: msg('Aspect') });
 const TILE_SIZE = 256;
+/** So lange bleibt beim Wechsel eines Zeitbilds das alte unter dem neuen liegen (ms). */
+const SWAP_MS = 600;
 const RAD = Math.PI / 180;
 
 /** Farbverläufe: Höhen (hypsometrisch) und Dichte (viridis), von tief nach hoch. */
@@ -418,6 +420,26 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     return id;
   }
 
+  /**
+   * Andere Werte im selben Gitter zeigen (Zeitbilder einer Simulation). Die
+   * alten Kacheln bleiben, bis die neuen stehen: kein Blinken.
+   */
+  function replaceValues(id, values) {
+    const entry = byId(id);
+    if (entry?.kind !== 'grid' || values.length !== entry.grid.values.length) return false;
+    entry.grid = { ...entry.grid, values };
+    entry.shade = null;
+    const old = owned.get(id);
+    owned.delete(id);
+    sync();
+    if (old)
+      setTimeout(() => {
+        if (usable(old.collection) && old.collection.contains(old.layer)) old.collection.remove(old.layer, true);
+        viewer?.scene?.requestRender?.();
+      }, SWAP_MS);
+    return true;
+  }
+
   function removeResult(id) {
     if (!byId(id)) return false;
     detach(id);
@@ -664,6 +686,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     addResult,
     removeResult,
     updateResult,
+    replaceValues,
     getResultById: (id) => byId(id),
     /** Für die Werkzeuge: Ergebnisse mit Raster (Zonenstatistik), ohne Rohdaten zu kopieren. */
     getResults: () =>

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   GeometryError, cutHole, distanceBetween, explodeGeometry, insertVertex, intersects, joinLines, keyholeRing, labelPoint, localPlane,
-  measureGeometry, mergeGeometries, midpointsOf, moveVertex, problemOf, removeVertex, reshapeGeometry, rotateScale, splitGeometry, verticesOf, within,
+  measureGeometry, mergeGeometries, midpointsOf, moveVertex, problemOf, removeVertex, reshapeGeometry, rotateScale, splitGeometry, verticesOf,
 } from './geometry.js';
 import { ringArea } from '../gisTools/zonal.js';
 import { wgs84ToLv95 } from '../data/lv95.js';
@@ -96,16 +96,13 @@ test('Vereinigen, verbinden, auflösen', () => {
   assert.throws(() => mergeGeometries([square, g('Point', [0, 0])]), /mixed/);
 });
 
-test('Lagebezug: schneidet, liegt in, Abstand in Metern', () => {
+test('Lagebezug: schneidet, Abstand in Metern', () => {
   const inner = g('Polygon', [box(20, 20, 30, 30)]);
   assert.ok(intersects(square, inner) && intersects(inner, square));
-  assert.ok(within(inner, square) && !within(square, inner));
   const holed = cutHole(square, line([10, 10], [60, 10], [60, 60], [10, 60]));
   assert.ok(!intersects(holed, inner), 'inside the hole is outside the polygon');
-  assert.ok(!within(square, holed));
   assert.ok(!intersects(square, g('Point', [150, 50])));
   assert.ok(intersects(g('LineString', [[-10, 50], [110, 50]]), square));
-  assert.ok(!within(g('LineString', [[-10, 50], [110, 50]]), square));
   near(distanceBetween(square, g('Point', [150, 50])), 50);
   assert.equal(distanceBetween(square, inner), 0);
 });

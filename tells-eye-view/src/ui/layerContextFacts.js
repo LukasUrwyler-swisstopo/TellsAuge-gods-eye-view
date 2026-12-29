@@ -213,7 +213,7 @@ const LAYER_FACTS = {
   'imported-layers': {
     about: msg('Your own data from Import: files from this computer stay on this device, online sources are read from their URL.'),
     facts: [
-      fact('type', 'GeoJSON, KML, KMZ, GPX, COG (.tif), COPC (.laz)', true),
+      fact('type', 'GeoJSON, KML, KMZ, GPX, GeoTIFF (.tif), COPC (.laz)', true),
       fact('crs', msg('Vectors WGS 84; COG and COPC in LV95 (EPSG:2056)')),
     ],
     tools: ['data-info', 'measure', 'map-layout'],

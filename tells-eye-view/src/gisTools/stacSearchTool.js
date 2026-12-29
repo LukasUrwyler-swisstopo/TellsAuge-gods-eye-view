@@ -485,9 +485,9 @@ export function createStacSearchTool(ctx) {
       state.message = result.zoom ? { kind: 'warn', text: `${text} ${t('The file has no overview levels: it is visible only when zoomed in.')}` } : { kind: 'ok', text };
     } catch (error) {
       state.message = { kind: 'error', text: error instanceof ImportError ? error.message : error?.message || String(error) };
-      // Kein Zugriff (CORS, 401/403) oder gar kein COG: diese Collection nicht mehr listen.
+      // Kein Zugriff (CORS, 401/403): diese Collection nicht mehr listen.
       const current = chosen();
-      const unusable = /CORS|\b40[13]\b/.test(state.message.text) || state.message.text === t('This GeoTIFF is not a COG (not tiled).');
+      const unusable = /CORS|\b40[13]\b/.test(state.message.text);
       if (unusable && current && !current.provider.static) {
         access.set(`col:${urlKey(current.provider.url)}|${current.collection.id}`, false);
         coverage.drop(current.provider, current.collection.id);

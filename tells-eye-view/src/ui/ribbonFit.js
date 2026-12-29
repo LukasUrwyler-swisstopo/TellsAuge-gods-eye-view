@@ -15,6 +15,7 @@ export const RIBBON_FIT_GROUPS = Object.freeze([
   'analysis-ribbon',
   'heights-ribbon',
   'pointcloud-ribbon',
+  'simulation-ribbon',
   'selection-ribbon',
   'create-features-ribbon',
   'attributes-ribbon',

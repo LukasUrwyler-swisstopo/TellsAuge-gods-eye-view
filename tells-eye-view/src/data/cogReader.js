@@ -24,18 +24,23 @@
  *
  * Höhenraster (DSM-Raster: Float32, LZW, NoData −3.4e38; per Tag-Lesung
  * geprüft) liest `readCogRaster` als Werte statt als Bild: unkomprimiert,
- * LZW oder Deflate, Predictor 1, 2 oder 3, 8/16/32 Bit, ein Band. Alles
- * andere (Streifen statt Kacheln, mehrere Bänder als Werte …) wird mit einer
- * klaren Fehlermeldung abgelehnt statt falsch dargestellt.
+ * LZW oder Deflate, Predictor 1, 2 oder 3, 8/16/32 Bit, ein Band.
+ *
+ * Alles andere (Streifen statt Kacheln, getrennte Bänder, viele Bänder, 64 Bit,
+ * keine Übersichten …) liest `chunkTiff.js` und bietet es in derselben Form an:
+ * Stufen mit `virtual`. Was auch dort nicht geht (ZSTD, LERC, gedrehte Bilder),
+ * wird mit einer klaren Fehlermeldung abgelehnt statt falsch dargestellt.
  *
  * Georeferenz: ModelPixelScale + ModelTiepoint (achsparallel), wie GDAL sie
- * für projizierte Raster schreibt; das Koordinatensystem kennt der Aufrufer
- * (hier LV95, EPSG:2056).
+ * für projizierte Raster schreibt, oder eine achsparallele ModelTransformation;
+ * ohne eigene Angabe ein World-File (worldFile.js).
  * @module data/cogReader
  */
 
 import { decodeJpeg } from './jpegDecoder.js';
 import { decodeTiffLzw } from './tiffLzw.js';
+import { fetchRange, inflate, stripChunks, virtualLevels } from './chunkTiff.js';
+import { worldFrame } from './worldFile.js';
 
 /** Kompressionen, die `readCogRaster` liest (keine, LZW, Deflate). */
 const VALUE_COMPRESSIONS = new Set([1, 5, 8, 32946]);
@@ -91,6 +96,12 @@ const TAG = Object.freeze({
   compression: 259,
   photometric: 262,
   samplesPerPixel: 277,
+  stripOffsets: 273,
+  rowsPerStrip: 278,
+  stripByteCounts: 279,
+  colorMap: 320,
+  extraSamples: 338,
+  modelTransformation: 34264,
   tileWidth: 322,
   tileHeight: 323,
   tileOffsets: 324,
@@ -178,27 +189,10 @@ export function epsgFromGeoTiff(keys, doubles = [], asciiBytes = []) {
   return null;
 }
 
-async function fetchRange(fetchImpl, url, start, length, signal) {
-  const response = await fetchImpl(url, {
-    headers: { Range: `bytes=${start}-${start + length - 1}` },
-    // Am HTTP-Cache vorbei: Chrome bricht parallele Teilabrufe derselben
-    // Datei sonst mit ERR_CACHE_OPERATION_NOT_SUPPORTED ab.
-    cache: 'no-store',
-    signal,
-  });
-  if (!response.ok)
-    throw new Error(`COG request failed (${response.status})`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  // Ein Server ohne Range-Unterstützung schickt die ganze Datei (200).
-  return response.status === 206 || start === 0
-    ? bytes.subarray(0, length)
-    : bytes.subarray(start, start + length);
-}
-
 /** Bytes der Datei, blockweise nachgeladen und gemerkt (nur für den Kopf). */
 function createByteSource(fetchImpl, url) {
   const blocks = []; // { start, bytes }
-  return async function read(offset, length, signal) {
+  async function read(offset, length, signal) {
     for (const block of blocks) {
       if (offset >= block.start && offset + length <= block.start + block.bytes.length)
         return block.bytes.subarray(offset - block.start, offset - block.start + length);
@@ -206,18 +200,66 @@ function createByteSource(fetchImpl, url) {
     const want = Math.max(length, offset === 0 ? HEAD_BYTES : BLOCK_BYTES);
     const bytes = await fetchRange(fetchImpl, url, offset, want, signal);
     if (bytes.length < length) throw new Error('COG is truncated');
-    blocks.push({ start: offset, bytes });
+    // Ein Server ohne Teilabrufe hat schon die ganze Datei geschickt: behalten.
+    if (offset === 0 && bytes.buffer.byteLength > want) read.whole = new Uint8Array(bytes.buffer);
+    blocks.push({ start: offset, bytes: read.whole ?? bytes });
     return bytes.subarray(0, length);
-  };
+  }
+  read.whole = null;
+  return read;
+}
+
+/** Ein Stück der geöffneten Datei. */
+const bytesAt = (cog, fetchImpl, start, length, signal) =>
+  cog.whole ? Promise.resolve(cog.whole.subarray(start, start + length)) : fetchRange(fetchImpl, cog.url, start, length, signal);
+
+/** Ob die Kacheln dieses Bilds der direkte Weg unten liest (sonst chunkTiff.js). */
+function isPlainCogImage({ tileWidth, offsets, counts, compression, bits, samples, planar, predictor, sampleFormat }) {
+  if (!tileWidth || !offsets || !counts || (samples > 1 && planar !== 1)) return false;
+  if (compression === 7) return bits === 8 && [1, 3, 4].includes(samples);
+  if (!VALUE_COMPRESSIONS.has(compression)) return false;
+  if (samples === 1) return [8, 16, 32].includes(bits) && !(bits === 16 && sampleFormat === 3) && !(bits === 32 && predictor === 2);
+  return [3, 4].includes(samples) && (bits === 8 || (bits === 16 && sampleFormat === 1)) && predictor !== 3;
+}
+
+/** Ist auch die gröbste Stufe grösser, entstehen weitere (chunkTiff.js). */
+const NO_OVERVIEW_PIXELS = 2048;
+/** So viele Bytes darf die gröbste gerechnete Übersicht kosten (über das Netz). */
+export const OVERVIEW_BYTES = 100 * 1024 * 1024;
+
+/** Lage laut Datei: { scaleX, scaleY, originX, originY }, oder null ohne Angabe. */
+function frameOf(tags, half) {
+  const scale = tags.get(TAG.pixelScale);
+  const tie = tags.get(TAG.tiepoint);
+  const matrix = tags.get(TAG.modelTransformation);
+  if (scale && tie?.length >= 6 && scale[0] > 0 && scale[1] > 0)
+    return { scaleX: scale[0], scaleY: scale[1], originX: tie[3] - (tie[0] + half) * scale[0], originY: tie[4] + (tie[1] + half) * scale[1] };
+  if (matrix?.length >= 8) {
+    const [a, b, , c, d, e, , f] = matrix;
+    if (a > 0 && e < 0 && Math.abs(b) <= a * 1e-6 && Math.abs(d) <= a * 1e-6) return { scaleX: a, scaleY: -e, originX: c - half * a, originY: f - half * e };
+  }
+  if (matrix || tie) throw Object.assign(new Error('COG has no axis-aligned georeference'), { code: 'rotated' });
+  return null;
+}
+
+/** Farbtabelle (Tag 320, 16 Bit je Kanal) als r, g, b je Wert, oder null. */
+function paletteOf(tags) {
+  const map = tags.get(TAG.colorMap);
+  if (tags.get(TAG.photometric)?.[0] !== 3 || !map?.length) return null;
+  const size = map.length / 3;
+  // Manche Programme schreiben nur 8 Bit.
+  const shift = map.some((value) => value > 255) ? 8 : 0;
+  return Uint8Array.from({ length: map.length }, (_, i) => map[(i % 3) * size + Math.floor(i / 3)] >> shift);
 }
 
 /**
  * Kopf eines COG lesen.
  * @param {string} url Adresse der Datei.
- * @param {{fetchImpl?: typeof fetch, signal?: AbortSignal}} [options]
+ * @param {{fetchImpl?: typeof fetch, signal?: AbortSignal, worldFile?: number[]|(() => Promise<number[]|null>)|null, overviewBytes?: number}} [options]
+ *   `worldFile`: Lage für eine Datei ohne eigene (worldFile.js), nur dann gefragt
  * @returns {Promise<object>} Beschreibung mit `levels` (feinste zuerst).
  */
-export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a), signal } = {}) {
+export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a), signal, worldFile = null, overviewBytes = OVERVIEW_BYTES } = {}) {
   const read = createByteSource(fetchImpl, url);
   const head = await read(0, 16, signal);
   const little = head[0] === 0x49 && head[1] === 0x49;
@@ -296,18 +338,23 @@ export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a
     sampleFormat: tags.get(TAG.sampleFormat)?.[0] ?? 1,
     jpegTables: tags.get(TAG.jpegTables) || null,
     isMask: ((tags.get(TAG.subfileType)?.[0] ?? 0) & 4) !== 0,
+    isReduced: ((tags.get(TAG.subfileType)?.[0] ?? 0) & 1) !== 0,
+    photometric: tags.get(TAG.photometric)?.[0] ?? 1,
+    // 1 und 2: Deckkraft; 0 (z.B. NIR) sagt nichts.
+    alpha: [1, 2].includes(tags.get(TAG.extraSamples)?.at(-1)),
+    stripOffsets: tags.get(TAG.stripOffsets),
+    stripCounts: tags.get(TAG.stripByteCounts),
+    rowsPerStrip: tags.get(TAG.rowsPerStrip)?.[0],
   });
+  const chunksOf = (image) => (image.tileWidth ? { ...image, chunkWidth: image.tileWidth, chunkHeight: image.tileHeight } : stripChunks(image));
   const all = directories.map(describe);
-  const images = all.filter((entry) => !entry.isMask);
+  // Weitere Seiten eines mehrseitigen TIFF sind keine Übersichten.
+  const first = all.find((entry) => !entry.isMask);
+  const isOverview = (entry) => entry.isReduced || (entry.width < first.width && Math.abs(entry.width / entry.height / (first.width / first.height) - 1) < 0.05);
+  const images = all.filter((entry) => !entry.isMask && (entry === first || isOverview(entry)));
   const masks = all.filter((entry) => entry.isMask);
   for (const image of images) {
-    if (!image.tileWidth || !image.offsets || !image.counts)
-      throw new Error('COG is not tiled');
-    const jpeg = image.compression === 7 && image.bits === 8;
-    const values =
-      VALUE_COMPRESSIONS.has(image.compression) && [8, 16, 32].includes(image.bits);
-    if (!jpeg && !values)
-      throw new Error(`Unsupported COG encoding (compression ${image.compression}, ${image.bits} bit)`);
+    if (!isPlainCogImage(image)) continue;
     image.mask =
       masks.find(
         (mask) =>
@@ -321,10 +368,6 @@ export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a
   }
   images.sort((left, right) => right.width - left.width);
 
-  const scale = directories[0].get(TAG.pixelScale);
-  const tie = directories[0].get(TAG.tiepoint);
-  if (!scale || !tie || tie.length < 6)
-    throw new Error('COG has no axis-aligned georeference');
   const full = images[0];
   // PixelIsPoint (z.B. Copernicus DEM): der Bezugspunkt ist die Zellmitte,
   // nicht die Ecke – wie GDAL um eine halbe Zelle versetzen.
@@ -332,44 +375,59 @@ export async function openCog(url, { fetchImpl = (...a) => globalThis.fetch(...a
   let half = 0;
   for (let i = 4; geoKeys && i + 3 < geoKeys.length; i += 4)
     if (geoKeys[i] === RASTER_TYPE_KEY && geoKeys[i + 1] === 0 && geoKeys[i + 3] === 2) half = 0.5;
+  let frame = frameOf(directories[0], half);
+  let world = null;
+  if (!frame) {
+    world = typeof worldFile === 'function' ? await worldFile() : worldFile;
+    if (!world) throw Object.assign(new Error('COG has no axis-aligned georeference'), { code: 'no-georeference' });
+    frame = worldFrame(world);
+    if (!frame) throw Object.assign(new Error('COG has no axis-aligned georeference'), { code: 'rotated' });
+  }
   // GDAL_NODATA ist Text (ASCII-Bytes).
   const noDataBytes = directories[0].get(TAG.gdalNoData);
   const noDataText = noDataBytes
     ? String.fromCharCode(...noDataBytes.filter((byte) => byte !== 0)).trim()
     : '';
-  const noData = noDataText === '' ? null : Number(noDataText);
+  const noDataNumber = noDataText === '' ? null : Number(noDataText);
+  const noData = Number.isFinite(noDataNumber) ? noDataNumber : null;
+  const file = { url, little, noData, whole: read.whole };
+  const maskOf = (image) => {
+    const mask = masks.find((entry) => entry.width === image.width && entry.height === image.height);
+    return mask && mask.bits === 1 && [1, 5, 8, 32946, 32773].includes(mask.compression) ? chunksOf(mask) : null;
+  };
+  const levels = images.flatMap((image) => (isPlainCogImage(image) ? [image] : virtualLevels(chunksOf(image), file, { mask: maskOf(image) })));
+  const coarsest = images.at(-1);
+  if (Math.max(coarsest.width, coarsest.height) > NO_OVERVIEW_PIXELS)
+    levels.push(...virtualLevels(chunksOf(coarsest), file, { mask: maskOf(coarsest), own: false, overviews: overviewBytes }));
   return {
     url,
     little,
+    whole: read.whole,
+    layout: full.tileWidth ? 'tiles' : 'strips',
+    worldFile: world,
+    palette: paletteOf(directories[0]),
     width: full.width,
     height: full.height,
     // Linke obere Ecke des Pixels (0,0) und Pixelgrösse in Karteneinheiten.
-    originX: tie[3] - (tie[0] + half) * scale[0],
-    originY: tie[4] + (tie[1] + half) * scale[1],
-    pixelSize: scale[0],
+    originX: frame.originX,
+    originY: frame.originY,
+    pixelSize: frame.scaleX,
     samples: full.samples,
-    bits: full.bits,
+    bits: levels[0].bits,
     sampleFormat: full.sampleFormat,
     compression: full.compression,
-    noData: Number.isFinite(noData) ? noData : null,
+    noData,
     // Koordinatensystem laut GeoKeys (z.B. 2056 für LV95), null ohne Angabe.
     // TIFF-Tag DateTime "YYYY:MM:DD HH:MM:SS" (falls geschrieben), sonst null.
     dateTime: directories[0].get(TAG.dateTime) ? String.fromCharCode(...Array.from(directories[0].get(TAG.dateTime), Number).filter((byte) => byte !== 0)).trim() || null : null,
     epsg: epsgFromGeoTiff(directories[0].get(TAG.geoKeys), directories[0].get(TAG.geoDoubles), directories[0].get(TAG.geoAscii)),
-    levels: images.map((image) => ({
+    levels: levels.map((image) => ({
       ...image,
       // Pixelgrösse dieser Stufe (Übersichten sind gerundet verkleinert).
-      pixelSize: (scale[0] * full.width) / image.width,
-      pixelSizeY: (scale[1] * full.height) / image.height,
+      pixelSize: (frame.scaleX * full.width) / image.width,
+      pixelSizeY: (frame.scaleY * full.height) / image.height,
     })),
   };
-}
-
-async function inflate(bytes) {
-  const stream = new Blob([bytes])
-    .stream()
-    .pipeThrough(new DecompressionStream('deflate'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 /** Bits der Maske einer Kachel (1 = gültig), oder null ohne Maske. */
@@ -377,7 +435,7 @@ async function readMaskBits(cog, level, index, fetchImpl, signal) {
   const size = level.mask?.counts[index] || 0;
   if (!level.mask) return null;
   if (!size) return new Uint8Array(0); // Maske leer: nichts gültig
-  const bytes = await fetchRange(fetchImpl, cog.url, level.mask.offsets[index], size, signal);
+  const bytes = await bytesAt(cog, fetchImpl, level.mask.offsets[index], size, signal);
   return inflate(bytes);
 }
 
@@ -407,6 +465,11 @@ export async function readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl =
   const level = cog.levels[levelIndex];
   if (!VALUE_COMPRESSIONS.has(level.compression) || level.samples !== 1)
     throw new Error(`COG is not a single-band value raster (compression ${level.compression}, ${level.samples} bands)`);
+  if (level.virtual) {
+    const { values, valid } = await level.virtual.read(tileX, tileY, { fetchImpl, signal });
+    const isNoData = noDataTest(cog.noData, level.sampleFormat);
+    return Float32Array.from(values, (value, i) => (valid[i] && !isNoData(value) ? value : Number.NaN));
+  }
   const across = Math.ceil(level.width / level.tileWidth);
   const index = tileY * across + tileX;
   const size = level.counts[index];
@@ -414,7 +477,7 @@ export async function readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl =
   const pixels = level.tileWidth * level.tileHeight;
   const bytesPerSample = level.bits / 8;
   const [raw, maskBits] = await Promise.all([
-    fetchRange(fetchImpl, cog.url, level.offsets[index], size, signal),
+    bytesAt(cog, fetchImpl, level.offsets[index], size, signal),
     readMaskBits(cog, level, index, fetchImpl, signal),
   ]);
   let bytes =
@@ -461,21 +524,7 @@ export async function readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl =
       for (let x = 1; x < level.tileWidth; x += 1)
         values[y * level.tileWidth + x] = wrap(values[y * level.tileWidth + x] + values[y * level.tileWidth + x - 1]);
   }
-  const noData = cog.noData;
-  // Float32-NoData (−3.4e38) relativ vergleichen; Ganzzahlen exakt.
-  const isDeclared =
-    noData === null
-      ? () => false
-      : Math.abs(noData) > 1e30
-        ? (value) => Math.abs(value - noData) <= Math.abs(noData) * 1e-6
-        : (value) => value === noData;
-  // Gleitkomma-Raster: Beträge ab 1e30 sind nie Messwerte. Sie entstehen in
-  // Übersichten, die NoData (−3.4e38) mitgemittelt haben (z.B. −1.3e38,
-  // +2.8e37 in einzelnen GLAMOS-DSM 2026), und gelten deshalb als NoData.
-  const isNoData =
-    level.sampleFormat === 3
-      ? (value) => isDeclared(value) || Math.abs(value) >= MAX_FLOAT_DATA
-      : isDeclared;
+  const isNoData = noDataTest(cog.noData, level.sampleFormat);
   const rowBytes = Math.ceil(level.tileWidth / 8);
   for (let y = 0; y < level.tileHeight; y += 1) {
     for (let x = 0; x < level.tileWidth; x += 1) {
@@ -488,6 +537,31 @@ export async function readCogRaster(cog, levelIndex, tileX, tileY, { fetchImpl =
     }
   }
   return values;
+}
+
+/** Prüft einen Wert auf NoData, laut Datei und bei Gleitkomma nach Betrag. */
+function noDataTest(noData, sampleFormat) {
+  // Als Float32 gespeichert ist auch ein NoData wie −9999.9 gerundet.
+  const stored = noData === null ? null : Math.fround(noData);
+  // Float32-NoData (−3.4e38) relativ vergleichen; Ganzzahlen exakt.
+  const isDeclared =
+    noData === null
+      ? () => false
+      : Math.abs(noData) > 1e30
+        ? (value) => Math.abs(value - noData) <= Math.abs(noData) * 1e-6
+        : (value) => value === noData || value === stored;
+  // Gleitkomma-Raster: Beträge ab 1e30 sind nie Messwerte. Sie entstehen in
+  // Übersichten, die NoData (−3.4e38) mitgemittelt haben (z.B. −1.3e38,
+  // +2.8e37 in einzelnen GLAMOS-DSM 2026), und gelten deshalb als NoData.
+  return sampleFormat === 3 ? (value) => isDeclared(value) || Math.abs(value) >= MAX_FLOAT_DATA : isDeclared;
+}
+
+/** Eine Kachel aus chunkTiff.js: Werte und Gültigkeit (Bild, Maske, NoData in allen Bändern). */
+async function readVirtualSamples(cog, level, tileX, tileY, options) {
+  const { values, valid } = await level.virtual.read(tileX, tileY, options);
+  const present = noDataValidity(values, level.samples, cog.noData);
+  if (present) for (let i = 0; i < valid.length; i += 1) valid[i] &= present[i];
+  return { values, valid };
 }
 
 /** 4-Band-Kachel mit dem eigenen Decoder: gewählte Bänder → RGB, Alpha 255. */
@@ -520,7 +594,7 @@ function decodeFourBandTile(parts, level, bands) {
 
 /** Quellbänder für Rot, Grün, Blau je Bandzahl, Bandwahl und Bandfolge. */
 function bandMap(samples, bands, order) {
-  if (samples === 1) return [0, 0, 0];
+  if (samples < 3) return [0, 0, 0];
   if (samples !== 4) return COG_BAND_MAPS.rgb;
   const maps = order === 'nrgb' ? COG_BAND_MAPS_NRGB : COG_BAND_MAPS;
   return maps[bands] || maps.rgb;
@@ -642,13 +716,14 @@ function losslessRgba(values, level, { bands, order, stretch }) {
  */
 export async function readCogSamples(cog, levelIndex, tileX, tileY, { fetchImpl = (...a) => globalThis.fetch(...a), signal } = {}) {
   const level = cog.levels[levelIndex];
+  if (level.virtual) return readVirtualSamples(cog, level, tileX, tileY, { fetchImpl, signal });
   if (level.compression === 7) throw new Error('JPEG-compressed COG tiles have no raw samples');
   const across = Math.ceil(level.width / level.tileWidth);
   const index = tileY * across + tileX;
   const size = level.counts[index];
   if (!size) return null;
   const [raw, maskBits] = await Promise.all([
-    fetchRange(fetchImpl, cog.url, level.offsets[index], size, signal),
+    bytesAt(cog, fetchImpl, level.offsets[index], size, signal),
     readMaskBits(cog, level, index, fetchImpl, signal),
   ]);
   const values = await decodeLosslessSamples(raw, level, cog.little);
@@ -697,6 +772,12 @@ export async function readCogTile(
   { fetchImpl = (...a) => globalThis.fetch(...a), signal, bands = 'rgb', order = 'rgbn', stretch = null } = {},
 ) {
   const level = cog.levels[levelIndex];
+  if (level.virtual) {
+    const { values, valid } = await readVirtualSamples(cog, level, tileX, tileY, { fetchImpl, signal });
+    const rgba = losslessRgba(values, level, { bands, order, stretch });
+    for (let p = 0; p < valid.length; p += 1) if (!valid[p]) rgba[p * 4 + 3] = 0;
+    return rgba;
+  }
   const across = Math.ceil(level.width / level.tileWidth);
   const index = tileY * across + tileX;
   const offset = level.offsets[index];
@@ -704,9 +785,9 @@ export async function readCogTile(
   if (!size) return null;
   const maskSize = level.mask?.counts[index] || 0;
   const [tile, maskBytes] = await Promise.all([
-    fetchRange(fetchImpl, cog.url, offset, size, signal),
+    bytesAt(cog, fetchImpl, offset, size, signal),
     maskSize
-      ? fetchRange(fetchImpl, cog.url, level.mask.offsets[index], maskSize, signal)
+      ? bytesAt(cog, fetchImpl, level.mask.offsets[index], maskSize, signal)
       : null,
   ]);
   let rgba;

@@ -101,8 +101,10 @@ export const frameText = (frame) => [frame.label, frame.heights].filter(Boolean)
 /**
  * Wählbare Punktwolken (COPC) im Kartenausschnitt: importierte, dann die
  * Spezialbefliegungen; je das Nächste zur Bildmitte und dort das Neuste zuerst.
+ * `onImports` bekommt die importierten sofort, ohne auf das Verzeichnis der
+ * Befliegungen (STAC) zu warten.
  */
-export async function cloudSources(ctx) {
+export async function cloudSources(ctx, { onImports = () => {} } = {}) {
   const front = [];
   const area = ctx.area();
   for (const item of ctx.imports?.list?.() ?? []) {
@@ -124,6 +126,8 @@ export async function cloudSources(ctx) {
       frame,
     });
   }
+  const own = rankByFocus(front, area, (cloud) => ({ box: cloud.bbox, time: Date.parse(cloud.dataDate?.start ?? '') }));
+  onImports(own);
   let flights = [];
   try {
     await ctx.index.ensure?.();
@@ -132,7 +136,7 @@ export async function cloudSources(ctx) {
   } catch (error) {
     console.warn('[GIS] point cloud list failed:', error);
   }
-  return [...rankByFocus(front, area, (cloud) => ({ box: cloud.bbox, time: Date.parse(cloud.dataDate?.start ?? '') })), ...flights];
+  return [...own, ...flights];
 }
 
 /**

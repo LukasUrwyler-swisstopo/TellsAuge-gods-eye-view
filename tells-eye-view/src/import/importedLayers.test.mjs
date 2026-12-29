@@ -44,7 +44,7 @@ test('Adresse: http(s), Dateityp aus dem Pfad, verständliche Fehler', () => {
   assert.equal(importKind('https://x/y/z.jpg'), null);
   assert.throws(() => checkImportUrl('data.geo.admin.ch/a.tif'), ImportError);
   assert.throws(() => checkImportUrl('ftp://x/a.tif'), /http/);
-  assert.throws(() => checkImportUrl('https://x/a.zip'), /COG/);
+  assert.throws(() => checkImportUrl('https://x/a.zip'), /GeoTIFF/);
 });
 
 test('Koordinatensystem: LV95 an Name oder EPSG-Code erkannt, anderes nicht', () => {

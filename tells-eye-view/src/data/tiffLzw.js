@@ -10,6 +10,9 @@
 
 const CLEAR = 256;
 const EOI = 257;
+/** Tabellen für alle Aufrufe (das Entpacken läuft in einem Zug). */
+const starts = new Int32Array(4096);
+const lengths = new Int32Array(4096);
 
 /**
  * @param {Uint8Array} input LZW-Daten einer Kachel.
@@ -28,23 +31,22 @@ export function decodeTiffLzw(input, expected = input.length * 4) {
 
   // Tabelle: je Code Anfang und Länge in `out` (Einträge zeigen auf bereits
   // geschriebene Folgen; neue Einträge = vorherige Folge + 1 Byte).
-  const starts = new Int32Array(4096);
-  const lengths = new Int32Array(4096);
   let next = 258;
   let width = 9;
   let previous = -1;
 
-  let bitPos = 0;
-  const totalBits = input.length * 8;
+  let position = 0;
+  let buffer = 0;
+  let filled = 0;
   const read = () => {
-    if (bitPos + width > totalBits) return EOI;
-    let code = 0;
-    for (let i = 0; i < width; i += 1) {
-      const bit = (input[(bitPos + i) >> 3] >> (7 - ((bitPos + i) & 7))) & 1;
-      code = (code << 1) | bit;
+    while (filled < width) {
+      if (position >= input.length) return EOI;
+      buffer = (buffer << 8) | input[position];
+      position += 1;
+      filled += 8;
     }
-    bitPos += width;
-    return code;
+    filled -= width;
+    return (buffer >>> filled) & ((1 << width) - 1);
   };
 
   for (;;) {

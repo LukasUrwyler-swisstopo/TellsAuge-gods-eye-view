@@ -5,6 +5,7 @@ import {
   MAX_IMPORTED_FILES,
   loadGeoFile,
 } from '../data/geoFileImport.js';
+import { pairCompanions } from '../data/worldFile.js';
 import { formatNumber, t, tn, translateKnown } from '../i18n/index.js';
 import { flyToDataSource } from './flyToDataSource.js';
 
@@ -260,15 +261,19 @@ export function initGeoFileImport({
     return run;
   }
 
-  async function importBatch(list, generation, intent) {
+  async function importBatch(chosen, generation, intent) {
     const outcomes = [];
-    if (destroyed || !list.length) return outcomes;
+    if (destroyed || !chosen.length) return outcomes;
+    // World-File (.tfw …) und .prj gehören zum TIFF mit gleichem Namen.
+    const { files: list, companions, orphans } = pairCompanions(chosen);
+    for (const { name } of orphans) outcomes.push({ name, ok: false, error: t('Choose this file together with its TIFF (same name).') });
     for (const file of list) {
       if (destroyed) break;
       const fileName = String(file?.name || 'file');
       // COG/COPC read elsewhere; only the first landed file of a batch may fly.
       const firstLanded = !outcomes.some((o) => o.ok);
       const routed = route?.(file, {
+        companions: companions.get(file) ?? null,
         mayFly: () => firstLanded && intent === cameraIntent && autoFlyStillOwns(generation),
       });
       if (routed) {

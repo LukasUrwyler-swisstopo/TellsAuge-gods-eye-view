@@ -40,6 +40,8 @@ export const PANE_TOOLS = Object.freeze(
     'pc-stats',
     'pc-section',
     'vpc',
+    // Simulationen (simulation/).
+    'flood-sim',
     // Selection und Edit Features (features/editController.js).
     'create-feature',
     'start-edit',
@@ -69,9 +71,9 @@ export const STAY_IN_CONTENTS = Object.freeze(new Set(['stac-monitor', 'coordina
  * Reihenfolge der Gruppen wie im Ribbon (Vorgabe von Lukas, 2026-12-27):
  * Projekt, Ansicht, (Projektion/Modell, Viewer), Daten mit den
  * STAC-Werkzeugen, Analyse, Selection, Create/Edit Features, Attributtabelle,
- * DSM/DTM-Raster Tools, DSM/DTM-PointCloud Tools, Karte generieren.
+ * DSM/DTM-Raster Tools, DSM/DTM-PointCloud Tools, Simulationen, Karte generieren.
  */
-export const TOOL_GROUPS = Object.freeze(['project', 'view', 'data', 'analysis', 'selection', 'createFeatures', 'attributes', 'heights', 'pointcloud', 'create']);
+export const TOOL_GROUPS = Object.freeze(['project', 'view', 'data', 'analysis', 'selection', 'createFeatures', 'attributes', 'heights', 'pointcloud', 'simulation', 'create']);
 
 /**
  * Die Werkzeuge je Ribbon-Gruppe, als Vue-`computed` (Beschriftung in der
@@ -184,6 +186,11 @@ export function useRibbonTools() {
     gisTool('vpc', 'stacks', t('Virtual point cloud'), t('All point clouds of the map view as one virtual point cloud (VPC) for QGIS and PDAL')),
   ]);
 
+  // Simulationen: weitere Werkzeuge kommen hier dazu.
+  const simulation = computed(() => [
+    gisTool('flood-sim', 'flood', t('Flood simulation'), t('Water from a source or from rain spreads over a height model: depth, velocity, intensity and arrival time')),
+  ]);
+
   // Selection und Edit Features: Kartenwerkzeuge schalten um, Befehle wirken sofort.
   const mapTool = (id, tool, icon, label, title, { disabled = false, pane = null } = {}) => ({
     id,
@@ -210,7 +217,7 @@ export function useRibbonTools() {
     return [
       mapTool('select-features', 'select', 'highlight_alt', t('Select Feature'), t('Drag a rectangle over the features or click one; Shift adds to the selection, Ctrl removes'), { disabled: empty }),
       command('deselect-features', 'deselectFeatures', 'deselect', t('Deselect'), t('Clear the selection in all layers'), none),
-      paneTool('select-location', 'join_inner', t('Select by location'), t('Select features by their position relative to other features (intersect, within, contain, distance)')),
+      paneTool('select-location', 'join_inner', t('Select by location'), t('Select features by their position relative to other features (intersect, touch, within, contain, distance)')),
       paneTool('select-attributes', 'filter_alt', t('Select by attribute'), t('Select features by the value of an attribute, their area or length')),
       command('select-all-features', 'selectAllFeatures', 'select_all', t('Select all'), t('Select all features of the visible vector layers (while editing: of the edited layer)'), empty),
       command('invert-selection', 'invertFeatureSelection', 'swap_horiz', t('Switch selection'), t('Selected features become unselected and the others selected'), empty),
@@ -335,7 +342,7 @@ export function useRibbonTools() {
       icon: 'note_add',
       label: t('Add Data'),
       title: t(
-        'Import GeoJSON, KML, KMZ, GPX, COG (.tif) or COPC (.laz) — from this computer or online. Local files stay on this device.',
+        'Import GeoJSON, KML, KMZ, GPX, GeoTIFF (COG or plain, also with a world file) or COPC (.laz) — from this computer or online. Local files stay on this device.',
       ),
       pressed: false,
       // Derselbe Dateidialog wie im Bereich "Werkzeuge" (GeoImport.vue).
@@ -367,5 +374,5 @@ export function useRibbonTools() {
     },
   ]);
 
-  return { project: projectTools, view, analysis, heights, pointcloud, selection, createFeatures, attributes, create, data };
+  return { project: projectTools, view, analysis, heights, pointcloud, simulation, selection, createFeatures, attributes, create, data };
 }

@@ -37,6 +37,7 @@ const LABELS = {
   analysis: () => t('Analysis', { context: 'tool group' }),
   heights: () => t('DSM/DTM raster tools'),
   pointcloud: () => t('DSM/DTM point cloud tools'),
+  simulation: () => t('Simulations'),
   selection: () => t('Selection', { context: 'tool group' }),
   createFeatures: () => t('Create/Edit Features'),
   attributes: () => t('Attribute table'),
@@ -55,7 +56,7 @@ const PANELS = {
   'map-layout': { component: MapLayoutDialog, persistent: true },
   // Nach RustGIS (gisTools/): ein Formular-Panel für alle, je mit seiner Id.
   ...Object.fromEntries(
-    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'vpc'].map((id) => [
+    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'vpc', 'flood-sim'].map((id) => [
       id,
       { component: { name: `ToolForm-${id}`, render: () => h(ToolFormPanel, { toolId: id, embedded: true }) }, persistent: true },
     ]),

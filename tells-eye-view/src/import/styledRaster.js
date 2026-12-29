@@ -34,6 +34,7 @@ export function defaultStyle(cog, { heights = false, measure = null } = {}) {
   if (bands >= 3)
     return { mode: 'rgb', bands: [0, 1, 2], stretch: eightBit ? 'none' : 'percent', min: [], max: [], gamma: 1, brightness: 0, contrast: 0, ramp: 'gray', invert: false, dra: false };
   const fixed = eightBit ? null : MEASURE_STYLES[measure];
+  const palette = cog.palette && bands === 1;
   return {
     mode: 'single',
     bands: [0],
@@ -44,7 +45,7 @@ export function defaultStyle(cog, { heights = false, measure = null } = {}) {
     gamma: 1,
     brightness: 0,
     contrast: 0,
-    ramp: fixed ? fixed.ramp : heights ? 'height' : 'gray',
+    ramp: palette ? 'palette' : fixed ? fixed.ramp : heights ? 'height' : 'gray',
     invert: fixed?.invert ?? false,
     dra: false,
   };
@@ -221,7 +222,7 @@ export async function paintStyledTile({ cog, crs, style, tiles, bbox }, x, y, le
         const v = data ? data[offset] : Number.NaN;
         if (!Number.isFinite(v) || (cog.noData != null && v === cog.noData)) continue;
         // Exposition: ebene Zellen tragen −1 und haben keine Richtung (grau).
-        const [cr, cg, cb] = style.ramp === 'aspect' && v < 0 ? FLAT_RGB : rampRgb(style.ramp, toneValue(v, style.min[0], style.max[0], tone), style.invert);
+        const [cr, cg, cb] = style.ramp === 'palette' && cog.palette ? cog.palette.subarray(v * 3, v * 3 + 3) : style.ramp === 'aspect' && v < 0 ? FLAT_RGB : rampRgb(style.ramp, toneValue(v, style.min[0], style.max[0], tone), style.invert);
         rgba[target] = cr;
         rgba[target + 1] = cg;
         rgba[target + 2] = cb;

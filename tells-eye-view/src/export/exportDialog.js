@@ -219,7 +219,7 @@ export function colorizeBands(bands, style, heights) {
     } else {
       const v = bands[0][i];
       if (!Number.isFinite(v)) continue;
-      const [r, g, b] = rampRgb(style?.ramp || (heights ? 'height' : 'gray'), (v - lo) / (hi - lo || 1), style?.invert);
+      const [r, g, b] = style?.palette ? style.palette.subarray(v * 3, v * 3 + 3) : rampRgb(style?.ramp || (heights ? 'height' : 'gray'), (v - lo) / (hi - lo || 1), style?.invert);
       rgba.set([r, g, b, 255], i * 4);
     }
   }

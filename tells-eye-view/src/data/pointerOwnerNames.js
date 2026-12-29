@@ -14,6 +14,7 @@ const POINTER_OWNER_NAMES = Object.freeze({
   measure: msg('Measure'),
   profile: msg('Elevation profile'),
   'stac-search': msg('STAC search'),
+  'flood-sim': msg('Flood simulation'),
   'feature-edit': msg('Create/Edit Features'),
 });
 

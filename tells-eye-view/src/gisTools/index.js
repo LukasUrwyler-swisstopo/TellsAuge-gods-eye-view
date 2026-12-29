@@ -13,6 +13,7 @@ import { createPointCloudSectionTool } from './pointCloudSection.js';
 import { createStacSearchTool } from './stacSearchTool.js';
 import { createTerrainTool } from './terrainTools.js';
 import { createVpcTool } from './vpcTool.js';
+import { createFloodTool } from '../simulation/floodTool.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { initExportDialog, requestExport } from '../export/exportDialog.js';
 import { createFileSaver } from '../export/fileSaver.js';
@@ -49,6 +50,7 @@ export const GIS_TOOL_IDS = Object.freeze([
   'pc-stats',
   'pc-section',
   'vpc',
+  'flood-sim',
 ]);
 
 /**
@@ -73,6 +75,7 @@ export function initGisTools({
   importFiles = null,
   flashBox = null,
   showPerimeter = null,
+  showFloodMarks = null,
   connect,
   toast = () => {},
   index = sharedSpecialFlightIndex(),
@@ -107,6 +110,8 @@ export function initGisTools({
     flashBox,
     /** Den Umriss des Such-Perimeters zeigen bzw. (null) wegnehmen. */
     showPerimeter,
+    /** Quellen und Durchlässe der Hochwassersimulation zeigen (simulation/floodView.js). */
+    showFloodMarks,
     /**
      * Eine Fläche nur für ein Werkzeug zeichnen, ohne sie als Zeichnung
      * abzulegen. In der 2D-Karte zeichnet diese selbst und meldet sich über
@@ -185,6 +190,7 @@ export function initGisTools({
     createPointCloudStatsTool(ctx),
     createPointCloudSectionTool(ctx),
     createVpcTool(ctx),
+    createFloodTool(ctx),
   ];
   const byId = new Map(tools.map((tool) => [tool.id, tool]));
   const exportDialog = initExportDialog({
@@ -231,8 +237,8 @@ export function initGisTools({
     tools: byId,
     /** Die Asset-Liste eines offenen Werkzeugs für den aktuellen Ausschnitt neu lesen. */
     refresh: (id) => byId.get(id)?.refresh?.(),
-    /** 2D-Karte: Klick für die Punkt-Zeitreihe. */
-    pickAt: (lonLat) => byId.get('point-series')?.pickAt?.(lonLat),
+    /** 2D-Karte: Klick für die Hochwassersimulation (Quelle setzen) bzw. die Punkt-Zeitreihe. */
+    pickAt: (lonLat) => byId.get(byId.get('flood-sim')?.picking ? 'flood-sim' : 'point-series')?.pickAt?.(lonLat),
     /** Eine Fläche nur für ein Werkzeug zeichnen (clipAreas.js). */
     sketchArea: (options) => ctx.sketchArea(options),
     /** 2D-Karte: die dort fertig gezeichnete Fläche ([Länge, Breite] in Grad). */

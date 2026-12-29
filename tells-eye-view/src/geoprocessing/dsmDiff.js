@@ -1,5 +1,6 @@
 import { maskImplausibleHeights, readCogRaster } from '../data/cogReader.js';
 import { bilinearAt, gridAnchor, sameRes, snapGridIn } from '../data/rasterGrid.js';
+import { storedLevels } from '../data/cogBands.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
 
 /**
@@ -245,10 +246,7 @@ export async function computeDsmDiff({
   if (grid.width * grid.height > MAX_DIFF_PIXELS)
     throw new Error('The area is too large for this cell size');
   const levelOf = (cog) =>
-    chooseCogLevel(
-      cog.levels.map((level) => ({ pixelSize: level.pixelSize })),
-      res,
-    );
+    chooseCogLevel(storedLevels(cog), res);
   const samplers = [cogA, cogB].map((cog) =>
     createRasterSampler(cog, levelOf(cog), { fetchImpl, signal, edge: 'nan' }),
   );

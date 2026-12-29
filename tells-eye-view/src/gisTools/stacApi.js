@@ -96,7 +96,7 @@ export const THEMES = Object.freeze({
 });
 
 /**
- * Datenformate je Thema (Vorgabe von Lukas, 2026-12-27): Raster nur als COG,
+ * Datenformate je Thema (Vorgabe von Lukas, 2026-12-27): Raster nur als COG oder GeoTIFF,
  * Punktwolken nur als COPC. Zu Satellitendaten gibt es neben Bildern auch
  * abgeleitete Vektordaten (z.B. Überflutungsflächen), aber keine Punktwolken.
  */
@@ -147,13 +147,13 @@ export function s3ToHttps(href) {
 }
 
 /**
- * Ob ein Asset als Layer zeigbar ist: COG (GeoTIFF), COPC oder Vektordaten
+ * Ob ein Asset als Layer zeigbar ist: GeoTIFF (COG oder gewöhnlich, Art 'cog'), COPC oder Vektordaten
  * (Shapefile im ZIP, GeoJSON, KML/KMZ; import/vectorAsset.js).
  */
 export function assetKind(asset) {
   const type = String(asset?.type || '').toLowerCase();
   const href = String(asset?.href || '').toLowerCase().split('?')[0];
-  if (type.includes('cloud-optimized') || (/geotiff|image\/tiff/.test(type) && /\.tiff?$/.test(href)) || (!type && /\.tiff?$/.test(href))) return 'cog';
+  if (type.includes('cloud-optimized') || (/geotiff|image\/tiff/.test(type) && !/\.(zip|gz|tar|tgz|7z|png|jpe?g)$/.test(href)) || (!type && /\.tiff?$/.test(href))) return 'cog';
   if (type.includes('copc') || /\.copc\.laz$/.test(href)) return 'copc';
   if ((/shape-?file/.test(type) && !/\.(shp|gz|7z)$/.test(href)) || /\.shp\.zip$/.test(href)) return 'shapefile';
   if (/\.geojson$/.test(href) || (type.includes('geo+json') && !/\.(gz|zip)$/.test(href))) return 'geojson';
@@ -168,7 +168,7 @@ export const isVectorKind = (kind) => VECTOR_KINDS.includes(kind);
 /** Datenformate zur Auswahl in der Suche: alles, was Tell’s Auge als Layer zeigen kann. */
 export const FORMATS = Object.freeze({
   all: { label: msg('All'), kinds: null },
-  cog: { label: msg('COG (GeoTIFF)'), kinds: ['cog'] },
+  cog: { label: msg('COG / GeoTIFF'), kinds: ['cog'] },
   copc: { label: msg('COPC (point cloud)'), kinds: ['copc'] },
   shapefile: { label: 'Shapefile', kinds: ['shapefile'] },
   geojson: { label: 'GeoJSON', kinds: ['geojson'] },
@@ -478,7 +478,7 @@ export async function fetchIndexProviders({ fetchImpl, signal } = {}) {
 }
 
 // v2: Server ohne CORS liest jetzt der lokale Server (publicCopies.js), alte Absagen gelten nicht mehr.
-const ACCESS_KEY = 'gev-stac-access-2';
+const ACCESS_KEY = 'gev-stac-access-3';
 const ACCESS_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const ACCESS_PARALLEL = 6;
 const ACCESS_MAX_PROBES = 400;

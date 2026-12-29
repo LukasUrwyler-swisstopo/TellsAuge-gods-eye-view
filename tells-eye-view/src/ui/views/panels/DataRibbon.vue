@@ -64,8 +64,8 @@ onBeforeUnmount(() => listen(false));
       <span class="analysis-tool-label">{{ tool.label }}</span>
     </button>
     <div v-if="menuOpen" class="ribbon-choice import-choice" role="menu" :aria-label="t('Import')">
-      <button type="button" class="ribbon-choice-pill" role="menuitem" :title="t('Own GeoJSON, KML, KMZ, GPX, COG (.tif) or COPC (.laz) files from this computer')" @click="chooseLocal">{{ t('Local') }}</button>
-      <button type="button" class="ribbon-choice-pill" role="menuitem" :title="t('A COG (GeoTIFF) or COPC point cloud from an address (href)')" @click="chooseOnline">{{ t('Online') }}</button>
+      <button type="button" class="ribbon-choice-pill" role="menuitem" :title="t('Own GeoJSON, KML, KMZ, GPX, GeoTIFF (.tif, with .tfw if needed) or COPC (.laz) files from this computer')" @click="chooseLocal">{{ t('Local') }}</button>
+      <button type="button" class="ribbon-choice-pill" role="menuitem" :title="t('A GeoTIFF (COG or plain) or COPC point cloud from an address (href)')" @click="chooseOnline">{{ t('Online') }}</button>
     </div>
   </div>
 </template>

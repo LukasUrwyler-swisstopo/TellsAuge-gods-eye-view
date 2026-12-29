@@ -281,7 +281,7 @@ export function resolutionChoices(native) {
 }
 
 /** Zellecke, an der das Zielgitter ausgerichtet wird (Gitter des Eingangs, wenn möglich). */
-async function sourceAnchor(ctx, source, work, res) {
+export async function sourceAnchor(ctx, source, work, res) {
   if (source.kind === 'grid') return gridAnchor(source.grid, source.grid.res, res, (source.grid.epsg || 2056) === work.epsg);
   if (source.kind === 'asset') {
     const cog = await ctx.getCog(source.asset.href);

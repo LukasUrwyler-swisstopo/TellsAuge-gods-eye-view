@@ -139,6 +139,7 @@ function rasterSections({ cog, resolved, grid, res, epsg, unit, statistics }) {
   const size = (value) => `${formatNumber(value, { maximumSignificantDigits: 6 })} ${geographic ? '°' : 'm'}`;
   if (cog) {
     const [full] = cog.levels;
+    const stored = cog.levels.filter((level) => !level.decimated);
     sections.push(
       {
         title: t('Raster information'),
@@ -156,8 +157,8 @@ function rasterSections({ cog, resolved, grid, res, epsg, unit, statistics }) {
         title: t('Storage'),
         rows: rows(
           row(t('Compression'), cog.compression === 1 ? t('none') : (COMPRESSION[cog.compression] ?? String(cog.compression))),
-          row(t('Tiles'), `${full.tileWidth} × ${full.tileHeight} px`),
-          row(t('Overview levels'), cog.levels.length > 1 ? cog.levels.slice(1).map((level) => `${formatNumber(level.width)} × ${formatNumber(level.height)}`).join('\n') : t('none')),
+          full.rowsPerStrip ? row(t('Strips'), t('{count} rows each', { count: formatNumber(Math.min(full.rowsPerStrip, cog.height)) })) : row(t('Tiles'), `${full.tileWidth} × ${full.tileHeight} px`),
+          row(t('Overview levels'), stored.length > 1 ? stored.slice(1).map((level) => `${formatNumber(level.width)} × ${formatNumber(level.height)}`).join('\n') : t('none')),
         ),
       },
     );

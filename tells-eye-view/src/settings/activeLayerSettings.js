@@ -217,6 +217,10 @@ function diffControls({ method, count, threshold, custom, palette, invert, schem
   ];
 }
 
+/** Raster mit eigener Farbtabelle (z.B. Pixelkarten): sie steht zuoberst in der Farbwahl. */
+const withPalette = (controls, cog) =>
+  cog?.palette ? controls.map((control) => (control.param === 'ramp' ? { ...control, options: [{ value: 'palette', label: t('Colours of the file') }, ...control.options] } : control)) : controls;
+
 /** Die eingeschalteten Layer mit Reglern. */
 export function activeLayerItems(dataManager, { hub = null, scopes = new Map() } = {}) {
   const items = [...vectorItems(hub, scopes, rampOptions()), ...resultItems(dataManager?.layers?.get(ANALYSIS_ID)?.module)];
@@ -241,7 +245,7 @@ export function activeLayerItems(dataManager, { hub = null, scopes = new Map() }
       if (item.kind !== 'cog' || !item.visible) continue;
       const source = imports.sourceOf?.(item.id);
       if (!source?.style) continue;
-      items.push({ key: `raster:${item.id}`, kind: 'importRaster', name: item.name, group: t('Imported layers'), icon: 'grid_on', controls: [...controlsFor('importRaster', source.style, { single: source.style.mode !== 'rgb' }), ...(Number.isFinite(item.opacity) ? [transparencyControl(item.opacity)] : [])] });
+      items.push({ key: `raster:${item.id}`, kind: 'importRaster', name: item.name, group: t('Imported layers'), icon: 'grid_on', controls: [...withPalette(controlsFor('importRaster', source.style, { single: source.style.mode !== 'rgb' }), source.cog), ...(Number.isFinite(item.opacity) ? [transparencyControl(item.opacity)] : [])] });
     }
   }
   return items;

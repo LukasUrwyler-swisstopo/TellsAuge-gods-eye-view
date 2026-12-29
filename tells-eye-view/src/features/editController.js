@@ -9,6 +9,7 @@ import { DRAWINGS_ID } from './featureHub.js';
 import { typed } from './attributes.js';
 import { screenLine, tracePath } from './overlay.js';
 import { SELECTION_COLOR } from './painters.js';
+import { DEFAULT_TOLERANCE, MIN_TOLERANCE } from './relate.js';
 import { byAttribute, byLocation, fieldChoices } from './selection.js';
 import { VIRTUAL_FIELDS } from './style.js';
 import { parseCoordinates } from '../coordinates/coordinateInput.js';
@@ -33,6 +34,8 @@ const CLICK_PX = 5;
 const GRAB_PX = 11;
 const SNAP_PX = 12;
 const HISTORY = 100;
+/** Grösste Lagetoleranz (m) der Selektion nach Lagebezug. */
+const MAX_TOLERANCE = 1;
 /** Grösste Kopie eines Linien-Ergebnisses zum Editieren. */
 const MAX_COPY_FEATURES = 4000;
 const MAX_COPY_POINTS = 200_000;
@@ -103,7 +106,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   let savedDouble = null;
   let destroyed = false;
   const forms = {
-    location: { target: 'all', relation: 'intersects', source: '', distance: 10, mode: 'new', message: null },
+    location: { target: 'all', relation: 'intersects', source: '', distance: 10, tolerance: DEFAULT_TOLERANCE, mode: 'new', message: null },
     attributes: { layer: '', field: '', operator: '=', value: '', mode: 'new', message: null },
     create: { geometry: '', name: '' },
     vertex: { system: null, page: 0, shownFor: null, active: null },
@@ -163,12 +166,15 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
           value: form.relation,
           options: [
             { value: 'intersects', label: t('intersect') },
-            { value: 'within', label: t('lie completely within') },
-            { value: 'contains', label: t('completely contain') },
+            { value: 'touches', label: t('touch (boundaries only)') },
+            { value: 'within', label: t('lie within (boundary included)') },
+            { value: 'contains', label: t('contain (boundary included)') },
             { value: 'distance', label: t('are within a distance of') },
           ],
         },
-        ...(form.relation === 'distance' ? [{ id: 'distance', type: 'number', label: t('Distance (m)'), value: form.distance, min: 0, step: 1 }] : []),
+        form.relation === 'distance'
+          ? { id: 'distance', type: 'number', label: t('Distance (m)'), value: form.distance, min: 0, step: 'any' }
+          : { id: 'tolerance', type: 'number', label: t('Tolerance (m)'), value: form.tolerance, min: 0, max: MAX_TOLERANCE, step: 'any', hint: t('Up to this distance, a gap or an overlap counts as a shared boundary.') },
         { id: 'source', type: 'select', label: t('the features of'), value: form.source, options: sources, hint: sources.length ? '' : t('No vector layer is switched on: draw something or add a file.') },
         modeField(form.mode),
       ],
@@ -1134,7 +1140,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
       if (form.target !== 'all' && layer.id !== form.target) continue;
       // Bei "alle Layer" zählen die Bezugsobjekte nicht zu ihrem eigenen Ergebnis.
       if (form.target === 'all' && layer.id === form.source) continue;
-      for (const feature of byLocation(hub.shownOf(layer).filter((entry) => !entry.hidden), sources, form.relation, Math.max(0, Number(form.distance) || 0))) pairs.push([layer.id, feature.id]);
+      for (const feature of byLocation(hub.shownOf(layer).filter((entry) => !entry.hidden), sources, form.relation, { distance: form.distance, tolerance: form.tolerance })) pairs.push([layer.id, feature.id]);
     }
     hub.select(pairs, form.mode);
     form.message = { kind: pairs.length ? 'ok' : 'warn', text: tn(pairs.length, '{count} feature meets the condition.', '{count} features meet the condition.', { count: formatNumber(pairs.length) }) };
@@ -1148,7 +1154,9 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
 
   function setField(pane, field, value) {
     if (pane === 'select-location') {
-      forms.location[field] = field === 'distance' ? Math.max(0, Number(value) || 0) : value;
+      if (field === 'distance') forms.location.distance = Math.max(0, Number(value) || 0);
+      else if (field === 'tolerance') forms.location.tolerance = Math.min(MAX_TOLERANCE, Math.max(MIN_TOLERANCE, Number(value) || 0));
+      else forms.location[field] = value;
       forms.location.message = null;
     } else if (pane === 'select-attributes') {
       const form = forms.attributes;

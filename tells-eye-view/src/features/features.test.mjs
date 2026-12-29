@@ -85,7 +85,7 @@ test('Selektion nach Lagebezug und Attribut', () => {
   assert.deepEqual(ids(byLocation(all, [area], 'intersects')), ['in']);
   assert.deepEqual(ids(byLocation(all, [area], 'within')), ['in']);
   assert.deepEqual(ids(byLocation([area], all, 'contains')), ['area']);
-  assert.deepEqual(ids(byLocation(all, [area], 'distance', 50)), ['in', 'near']);
+  assert.deepEqual(ids(byLocation(all, [area], 'distance', { distance: 50 })), ['in', 'near']);
   assert.deepEqual(ids(byAttribute(all, 'h', '>=', "1'200")), ['in']);
   assert.deepEqual(ids(byAttribute(all, 'ort', '=', 'thun')), ['near']);
   assert.deepEqual(ids(byAttribute(all, 'h', 'empty', '')), ['far']);

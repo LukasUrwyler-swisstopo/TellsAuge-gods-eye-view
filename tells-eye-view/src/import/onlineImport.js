@@ -23,19 +23,19 @@ async function showImported(dataManager, module, result, { fly = true, toast = (
 
 /**
  * Weiche für Import ▸ Lokal (Dateidialog und Ablegen auf dem Globus): ein
- * COG (.tif, .tiff) oder eine COPC (.laz) geht an "Importierte Layer".
- * @returns {(file: File, options?: {mayFly?: () => boolean}) =>
+ * GeoTIFF (.tif, .tiff, auch mit World-File) oder eine COPC (.laz) geht an "Importierte Layer".
+ * @returns {(file: File, options?: {mayFly?: () => boolean, companions?: {world?: File, prj?: File}|null}) =>
  *   Promise<{name: string, ok: boolean, id?: string, error?: string}>|null}
  *   null für alle anderen Dateien (die liest ui/geoFileImport.js).
  */
 export function localImportRoute({ dataManager, toast = () => {} }) {
-  return (file, { mayFly = () => true } = {}) => {
+  return (file, { mayFly = () => true, companions = null } = {}) => {
     const module = dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module ?? null;
     const name = String(file?.name || 'file');
     if (!module?.importFile || !fileKind(name)) return null;
     return (async () => {
       try {
-        const result = await module.importFile(file);
+        const result = await module.importFile(file, { companions });
         await showImported(dataManager, module, result, { fly: mayFly(), toast });
         return { name, ok: true, id: result.id };
       } catch (error) {

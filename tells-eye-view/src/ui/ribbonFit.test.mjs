@@ -13,6 +13,7 @@ const MODEL = {
   'analysis-ribbon': { tools: 4, widths: [291, 200, 120, 72] },
   'heights-ribbon': { tools: 7, widths: [824, 290, 160, 96] },
   'pointcloud-ribbon': { tools: 3, widths: [330, 170, 130, 78] },
+  'simulation-ribbon': { tools: 1, widths: [110, 110, 60, 60] },
   'selection-ribbon': { tools: 7, widths: [500, 330, 100, 60] },
   'attributes-ribbon': { tools: 6, widths: [420, 240, 100, 60] },
   'create-ribbon': { tools: 2, widths: [187, 120, 60, 36] },
@@ -115,7 +116,7 @@ test('Ribbon: "Projekt" und mehr als drei Werkzeuge immer klein, der Rest passt 
   assert.ok(LEFT + dock.scrollWidth <= full - 60);
 
   // "Daten" schrumpft erst, wenn alle anderen ganz klein sind.
-  win.document.documentElement.clientWidth = LEFT + 500 + 40 + 60 + 60 + 120 + 186 + 72 + 96 + 78 + 60 + 60 + 36 + 8;
+  win.document.documentElement.clientWidth = LEFT + 500 + 40 + 60 + 60 + 120 + 186 + 72 + 96 + 78 + 60 + 60 + 60 + 36 + 8;
   win.listeners.get('resize')();
   win.flush();
   assert.equal(sizes(dock)['data-ribbon'], 'large');

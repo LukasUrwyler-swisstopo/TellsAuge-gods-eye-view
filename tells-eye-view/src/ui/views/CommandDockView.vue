@@ -145,6 +145,7 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   <AnalysisRibbon />
   <ToolGroupRibbon group-id="heights-ribbon" group="heights" :label="t('DSM/DTM raster tools')" />
   <ToolGroupRibbon group-id="pointcloud-ribbon" group="pointcloud" :label="t('DSM/DTM point cloud tools')" />
+  <ToolGroupRibbon group-id="simulation-ribbon" group="simulation" :label="t('Simulations')" />
   <ToolGroupRibbon group-id="create-ribbon" group="create" :label="t('Generate map')" />
   <DataRibbon />
   <ProbePopup />

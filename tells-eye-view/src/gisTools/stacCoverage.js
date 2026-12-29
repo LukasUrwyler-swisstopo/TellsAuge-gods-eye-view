@@ -1,5 +1,6 @@
 import { collectionKinds, extentOf, fetchCollections, fetchStaticCollections, layerAsset, layerAssets, collectionThemes, learnFromItems, searchStaticItems, searchText, urlKey } from './stacApi.js';
 import { openCog } from '../data/cogReader.js';
+import { onlineWorldFile } from '../data/worldFile.js';
 import { collectionInfo, infoFromItems } from './collectionInfo.js';
 import { boxesOverlap } from './stacKeywords.js';
 import { boxTouches, itemTouches } from './stacPerimeter.js';
@@ -37,11 +38,11 @@ const CRAWL_BUDGET = 150;
 /** Kataloge des STAC Index: viele, meist klein und ohne Bezug; nur anlesen. */
 const CRAWL_BUDGET_INDEX = 40;
 const CRAWL_EACH = 30;
-const CACHE_KEY = 'gev-stac-coverage-2';
+const CACHE_KEY = 'gev-stac-coverage-3';
 /** So viele Rasterdateien eines Items prüfen, bevor es als nicht zeigbar gilt. */
 const HEADER_SAMPLE = 3;
-/** Fehler von openCog, die an der Datei liegen (nicht am Netz): So ist sie nicht streambar. */
-const NOT_STREAMABLE = /not tiled|unsupported cog|no axis-aligned|no image|not a tiff/i;
+/** Fehler von openCog, die an der Datei liegen (nicht am Netz): So lässt sie sich nicht zeigen. */
+const NOT_STREAMABLE = /one piece|unsupported cog|no axis-aligned|no image|not a tiff/i;
 const CACHE_AGE_MS = 7 * 24 * 3600 * 1000;
 const CACHE_PERIMETERS = 4;
 /** Gezeichneter Perimeter: so viele Items je Seite und Seiten je Collection prüfen. */
@@ -219,8 +220,8 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
 
   /**
    * Ob sich ein Item wirklich als Layer zeigen lässt: Der Browser darf die Datei
-   * lesen, und ein als COG beschriftetes Raster ist gekachelt. Der Swiss Data
-   * Cube nennt z.B. ein zeilenweise gespeichertes GeoTIFF (450 MB) "COG".
+   * lesen, und das TIFF hat eine Bauart und Lage, die data/cogReader.js kennt
+   * (COG oder gewöhnliches GeoTIFF, nicht z.B. ZSTD oder gedreht).
    * @returns {Promise<boolean|undefined>} undefined: nicht zu klären (Netz)
    */
   async function showable(item, get) {
@@ -231,7 +232,7 @@ export function createCoverage({ fetchImpl, access, onChange = () => {}, storage
     const others = layerAssets(item).filter((entry) => entry.kind === 'cog' && entry.href !== asset.href);
     for (const { href } of [asset, ...others].slice(0, HEADER_SAMPLE)) {
       try {
-        await openCog(href, { fetchImpl: get });
+        await openCog(href, { fetchImpl: get, worldFile: () => onlineWorldFile({ href, assets: item.assets, fetchImpl: get }) });
         return true;
       } catch (error) {
         if (!NOT_STREAMABLE.test(error?.message || '')) return true;
