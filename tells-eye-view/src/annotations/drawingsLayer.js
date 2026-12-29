@@ -59,6 +59,8 @@ export function createDrawingsLayer() {
   const titleOf = (mark) => mark.name || drawMarkFallbackName(mark);
   const colorOf = (mark) =>
     DRAW_COLORS.includes(mark.color) ? mark.color : 'primary';
+  /** Eigene Farbe aus der Symbologie (z.B. Perimeter der Werkzeuge), oder null. */
+  const ownColor = (mark) => (mark.type === 'pin' ? mark.symbol?.pointColor : mark.symbol?.strokeColor) ?? null;
 
   /** Formen ausblenden (Layer aus) bzw. die so versteckten wieder zeigen. */
   function syncBoard() {
@@ -154,8 +156,8 @@ export function createDrawingsLayer() {
         return {
           id: mark.id,
           name,
-          title: `${drawMarkFallbackName({ type: mark.type })} · ${t(DRAW_COLOR_NAMES[color])}`,
-          color: DRAW_COLOR_CSS[color],
+          title: [drawMarkFallbackName({ type: mark.type }), ownColor(mark) ? '' : t(DRAW_COLOR_NAMES[color])].filter(Boolean).join(' · '),
+          color: ownColor(mark) ?? DRAW_COLOR_CSS[color],
           visible: !mark.hidden,
           visibleLabel: t('Show {name} on the map', { name }),
           removeLabel: t('Remove {name}', { name }),

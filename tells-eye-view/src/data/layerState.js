@@ -703,6 +703,11 @@ export const LAYER_STATE_REGISTRY = Object.freeze([
     disposition: 'enabled-only',
   }),
   Object.freeze({
+    id: 'ch-swissalti3d-raster',
+    token: '0f',
+    disposition: 'enabled-only',
+  }),
+  Object.freeze({
     id: 'ch-swissalti3d-relief',
     token: '02',
     disposition: 'enabled-only',
@@ -710,6 +715,11 @@ export const LAYER_STATE_REGISTRY = Object.freeze([
   Object.freeze({
     id: 'ch-swissimage',
     token: '03',
+    disposition: 'enabled-only',
+  }),
+  Object.freeze({
+    id: 'ch-swisssurface3d-raster',
+    token: '0g',
     disposition: 'enabled-only',
   }),
   Object.freeze({

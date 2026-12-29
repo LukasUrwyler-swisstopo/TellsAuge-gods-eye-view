@@ -39,9 +39,11 @@ export const PANE_TOOLS = Object.freeze(
     'pc-dsm',
     'pc-stats',
     'pc-section',
+    'pc-tin',
     'vpc',
     // Simulationen (simulation/).
     'flood-sim',
+    'rockslide-sim',
     // Selection und Edit Features (features/editController.js).
     'create-feature',
     'start-edit',
@@ -71,7 +73,7 @@ export const STAY_IN_CONTENTS = Object.freeze(new Set(['stac-monitor', 'coordina
  * Reihenfolge der Gruppen wie im Ribbon (Vorgabe von Lukas, 2026-12-27):
  * Projekt, Ansicht, (Projektion/Modell, Viewer), Daten mit den
  * STAC-Werkzeugen, Analyse, Selection, Create/Edit Features, Attributtabelle,
- * DSM/DTM-Raster Tools, DSM/DTM-PointCloud Tools, Simulationen, Karte generieren.
+ * DEM-Raster Tools, DEM-PointCloud Tools, Simulationen, Karte generieren.
  */
 export const TOOL_GROUPS = Object.freeze(['project', 'view', 'data', 'analysis', 'selection', 'createFeatures', 'attributes', 'heights', 'pointcloud', 'simulation', 'create']);
 
@@ -165,7 +167,7 @@ export function useRibbonTools() {
       run: () => toggle('dsm-diff', dsmDiff.value?.open, 'openDsmDiff', 'closeDsmDiff'),
   });
 
-  // DSM/DTM-Raster Tools: alles, was ein Höhenraster auswertet.
+  // DEM-Raster Tools: alles, was ein Höhenraster auswertet.
   // Reihenfolge (Vorgabe von Lukas): Hillshade, Neigung & Exposition, DSM-Differenz,
   // dann Höhenprofil, Höhenlinien, Punkt-Höhen-Zeitreihe, Zonenstatistik.
   const heights = computed(() => [
@@ -178,9 +180,10 @@ export function useRibbonTools() {
     gisTool('zonal-stats', 'query_stats', t('Zonal statistics'), t('Heights, area and volume of a raster inside a drawn area')),
   ]);
 
-  // DSM/DTM-PointCloud Tools: rastern, Statistik, Querprofil, virtuelle Punktwolke (VPC).
+  // DEM-PointCloud Tools: rastern, TIN, Statistik, Querprofil, virtuelle Punktwolke (VPC).
   const pointcloud = computed(() => [
     gisTool('pc-dsm', 'blur_on', t('Rasterize point cloud'), t('DSM, lowest/mean point or point density per cell from a COPC point cloud')),
+    gisTool('pc-tin', 'change_history', 'TIN', t('Triangulation of a point cloud (Delaunay or Thiessen) with thresholds: height raster and triangles')),
     gisTool('pc-stats', 'scatter_plot', t('Point cloud statistics'), t('Points, density, heights and classes of a point cloud inside a drawn area')),
     gisTool('pc-section', 'ssid_chart', t('Cross-section'), t('Section through a point cloud along a line: terrain, vegetation and buildings from the side, coloured by class or height')),
     gisTool('vpc', 'stacks', t('Virtual point cloud'), t('All point clouds of the map view as one virtual point cloud (VPC) for QGIS and PDAL')),
@@ -188,7 +191,8 @@ export function useRibbonTools() {
 
   // Simulationen: weitere Werkzeuge kommen hier dazu.
   const simulation = computed(() => [
-    gisTool('flood-sim', 'flood', t('Flood simulation'), t('Water from a source or from rain spreads over a height model: depth, velocity, intensity and arrival time')),
+    gisTool('flood-sim', 'flood', t('Flood'), t('Water from a source or from rain spreads over a height model: depth, velocity, intensity and arrival time')),
+    gisTool('rockslide-sim', 'landslide', t('Rock avalanche'), t('Rock avalanche or glacier collapse on a height model: reach, thickness, velocity and deposit, with a 3D animation of mass, boulders and dust')),
   ]);
 
   // Selection und Edit Features: Kartenwerkzeuge schalten um, Befehle wirken sofort.

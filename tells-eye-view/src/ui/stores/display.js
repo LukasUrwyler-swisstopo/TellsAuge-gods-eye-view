@@ -87,6 +87,8 @@ export const useDisplayStore = defineStore('gev-display', () => {
   const project = shallowRef(null);
   /** Pop-up "Projektion wechseln?" nach einem Import (import/projectionPrompt.js). */
   const projectionPrompt = shallowRef(null);
+  /** Pop-up für den Namen eines gezeichneten Perimeters (gisTools/perimeterName.js). */
+  const perimeterName = shallowRef(null);
   /** Attributtabellen (features/attributeController.js): { tables, panes }. */
   const attributes = shallowRef(null);
   /** Vektor-Layer für das Contents Pane (features/contentsController.js): { layers, properties }. */
@@ -104,7 +106,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
   }
   /** @param {string} slot @param {object|null} next */
   function publishGeo(slot, next) {
-    const target = { dsmDiff, profileTool, measure, assetExport, swipe, assetPick, clipSketch, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, features, viewHistory, attributes, contents, basemapGallery, project, projectionPrompt }[slot];
+    const target = { dsmDiff, profileTool, measure, assetExport, swipe, assetPick, clipSketch, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, features, viewHistory, attributes, contents, basemapGallery, project, projectionPrompt, perimeterName }[slot];
     if (target) target.value = next && markRaw(next);
   }
 
@@ -232,6 +234,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
     viewHistory,
     project,
     projectionPrompt,
+    perimeterName,
     attributes,
     contents,
     basemapGallery,

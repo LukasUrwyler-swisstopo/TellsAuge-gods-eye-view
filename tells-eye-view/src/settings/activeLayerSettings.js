@@ -20,6 +20,8 @@ import { layerNameForId, localizeLayerName } from '../ui/layerNames.js';
  *   Nachbearbeitung der ganzen Szene, es gilt die stärkste Einstellung).
  * - DSM-Raster der Spezialbefliegungen: Farbverlauf, Umkehren, Streckung,
  *   Schattierung (Hillshade über den Farben).
+ * - swissALTI3D und swissSURFACE3D (Raster): ebenso, gestreckt über den
+ *   Kartenausschnitt oder die ganze Schweiz.
  * - Importierte Raster (COG): Farbverlauf (ein Band), Umkehren, Streckung,
  *   DRA, Gamma.
  * Spezialbefliegungen gehen über `dataManager.setLayerParams` (bleibt im
@@ -55,6 +57,12 @@ export const LAYER_CONTROLS = Object.freeze({
     { param: 'ramp', type: 'select', label: msg('Colour ramp'), options: rampOptions, fallback: 'height' },
     { param: 'invert', type: 'check', label: msg('Invert colour ramp'), fallback: false },
     { param: 'stretch', type: 'select', label: msg('Stretch'), options: () => [{ value: 'percent', label: t('Percent clip 2 – 98 %') }, { value: 'minmax', label: t('Minimum – maximum') }], fallback: 'minmax' },
+    { param: 'shade', type: 'slider', label: msg('Shading (hillshade)'), title: msg('Relief shading over the colours (light from the north-west, 45°)'), min: 0, max: 1, step: 0.05, fallback: 0.45, text: pct },
+  ],
+  heightMosaic: [
+    { param: 'ramp', type: 'select', label: msg('Colour ramp'), options: rampOptions, fallback: 'height' },
+    { param: 'invert', type: 'check', label: msg('Invert colour ramp'), fallback: false },
+    { param: 'stretch', type: 'select', label: msg('Stretch'), options: () => [{ value: 'view', label: t('Map view (follows the camera)') }, { value: 'country', label: t('All of Switzerland (190 – 4640 m)') }], fallback: 'view' },
     { param: 'shade', type: 'slider', label: msg('Shading (hillshade)'), title: msg('Relief shading over the colours (light from the north-west, 45°)'), min: 0, max: 1, step: 0.05, fallback: 0.45, text: pct },
   ],
   importRaster: [
@@ -115,9 +123,9 @@ function resultItems(module) {
       controls.push(
         { param: 'color', type: 'color', label: t('Line colour'), value: entry.color },
         { param: 'lineWidth', type: 'slider', label: t('Line width'), min: 0.5, max: 6, step: 0.5, value: entry.lineWidth, text: `${formatNumber(entry.lineWidth)} px` },
-        { param: 'labels', type: 'check', label: t('Show labels'), value: entry.labels !== false },
+        ...(entry.mesh ? [] : [{ param: 'labels', type: 'check', label: t('Show labels'), value: entry.labels !== false }]),
       );
-      if (entry.labels !== false) controls.push({ param: 'labelSize', type: 'slider', label: t('Font size'), min: 8, max: 24, step: 1, value: entry.labelSize, text: `${formatNumber(entry.labelSize)} px` });
+      if (!entry.mesh && entry.labels !== false) controls.push({ param: 'labelSize', type: 'slider', label: t('Font size'), min: 8, max: 24, step: 1, value: entry.labelSize, text: `${formatNumber(entry.labelSize)} px` });
     } else {
       const options = optionsWithNames();
       // Eigene Verläufe eines Werkzeugs (z.B. Exposition) bleiben wählbar.
@@ -137,7 +145,7 @@ function resultItems(module) {
       }
     }
     controls.push(transparencyControl(entry.opacity ?? 1));
-    return { key: `result:${entry.id}`, kind: 'result', name: entry.name, group: t('Temporary layers'), icon: entry.kind === 'lines' ? 'waves' : 'grid_on', controls };
+    return { key: `result:${entry.id}`, kind: 'result', name: entry.name, group: t('Temporary layers'), icon: entry.mesh ? 'change_history' : entry.kind === 'lines' ? 'waves' : 'grid_on', controls };
   });
 }
 

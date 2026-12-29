@@ -78,7 +78,8 @@ const PANEL_GROUPS = [
     ids: ['imported-layers'],
   },
   // Gruppenlayer "Schweiz" › "swisstopo": die Spezialbefliegungen mit einer
-  // Untergruppe je Auftrag, darunter die Standardbefliegungen.
+  // Untergruppe je Auftrag, darunter die Standardbefliegungen mit einer
+  // Untergruppe je Höhenmodell.
   {
     label: msg('Cryosphere / GLAMOS'),
     parents: [msg('Switzerland'), msg('swisstopo'), msg('Special flights - swisstopo')],
@@ -95,9 +96,17 @@ const PANEL_GROUPS = [
     ids: [
       'ch-swissimage',
       'ch-landeskarte',
-      'ch-swissalti3d-relief',
-      'ch-swisssurface3d-relief',
     ],
+  },
+  {
+    label: msg('swissALTI3D'),
+    parents: [msg('Switzerland'), msg('swisstopo'), msg('Standard flights - swisstopo')],
+    ids: ['ch-swissalti3d-relief', 'ch-swissalti3d-raster'],
+  },
+  {
+    label: msg('swissSURFACE3D'),
+    parents: [msg('Switzerland'), msg('swisstopo'), msg('Standard flights - swisstopo')],
+    ids: ['ch-swisssurface3d-relief', 'ch-swisssurface3d-raster'],
   },
   {
     label: msg('MeteoSchweiz'),
@@ -216,6 +225,16 @@ export const drawOrder = createDrawOrder({
 const parentOfPath = (path, length) => (length > 0 ? groupKey(path.slice(0, length)) : ROOT_KEY);
 
 /** Die sichtbaren Zeilen als Schlüssel (sortiert, unabhängig von der Reihenfolge). */
+/**
+ * Ein Layer kann sich in mehrere Zeilen teilen (`groups` der Row Controls,
+ * z.B. je Berechnung eine): Schlüssel "Layer-Id#Gruppe".
+ */
+const groupRowKey = (layerId, groupId) => `${layerId}#${groupId}`;
+const splitRowKey = (key) => {
+  const at = String(key).indexOf('#');
+  return at < 0 ? [key, null] : [key.slice(0, at), key.slice(at + 1)];
+};
+
 function visibleRowsKey(layers) {
   return layers
     .filter((layer) => layer.showInTogglePanel)
@@ -574,6 +593,7 @@ export class LayerPanel {
     for (const id of this._groupContainers.keys()) lists.set(id, []);
     for (const row of this._rows) {
       let item;
+      let parts = null;
       if (row.heading)
         item = {
           key: row.key,
@@ -585,8 +605,10 @@ export class LayerPanel {
         const layer = layers.get(row.id);
         if (layer) this._rowViews.set(row.id, this._presentRow(row, layer));
         item = this._rowViews.get(row.id);
+        if (layer && item) parts = this._splitRow(item, layer);
       }
-      if (item) lists.get(row.container ?? null).push(item);
+      if (parts) lists.get(row.container ?? null).push(...parts);
+      else if (item) lists.get(row.container ?? null).push(item);
     }
     const generation = this._generation;
     let basemap = null;
@@ -617,17 +639,19 @@ export class LayerPanel {
             this._selectListItem(layerId, itemId, generation),
           onSlider: (layerId, sliderId, value) =>
             this._moveSlider(layerId, sliderId, value, generation),
+          // Umbenannt wird der gezeigte Name; in einer Gruppe ohne deren Zusatz.
           onSublayer: (layerId, subId, action, value) =>
-            this._sublayerAction(layerId, subId, action, value, generation),
+            this._sublayerAction(layerId, subId, action === 'rename' ? 'renameShort' : action, value, generation),
           // Darstellungsreihenfolge: unter Geschwistern verschieben (Ziehen
           // und Ablegen bzw. Alt+↑/↓); nur die gezeigten Zeilen zählen.
           onMove: (key, target, place) => {
-            if (this._generation === generation) drawOrder.move(key, { [place === 'after' ? 'after' : 'before']: target });
+            const [from, to] = [splitRowKey(key)[0], splitRowKey(target)[0]];
+            if (this._generation === generation && from !== to) drawOrder.move(from, { [place === 'after' ? 'after' : 'before']: to });
           },
           onMoveBy: (key, delta) => {
             if (this._generation !== generation) return;
             const shown = new Set(this._rows.map((row) => row.key));
-            drawOrder.moveBy(key, delta, (sibling) => shown.has(sibling));
+            drawOrder.moveBy(splitRowKey(key)[0], delta, (sibling) => shown.has(sibling));
           },
         }),
         id === null ? this._toggleContainer : this._groupContainers.get(id),
@@ -715,6 +739,43 @@ export class LayerPanel {
   }
 
   /**
+   * Ein Layer mit `groups` als eine Zeile je Gruppe: eigener Name, eigene
+   * Checkbox, eigener Zoom, darunter nur die Unterzeilen der Gruppe.
+   * @returns {object[]|null} null: der Layer bleibt eine Zeile
+   */
+  _splitRow(item, layer) {
+    const groups = this._rowControlsFor(layer.id)?.groups;
+    if (!groups?.length) return null;
+    return groups.map((group) => {
+      const toggle = presentLayerToggle({ ...layer, enabled: Boolean(layer.enabled && group.visible) });
+      const subs = item.controls?.sublayers?.filter((sub) => group.ids.includes(sub.id)) ?? null;
+      return {
+        ...item,
+        key: groupRowKey(layer.id, group.id),
+        name: group.name,
+        count: null,
+        toggle: {
+          ...toggle,
+          ariaDisabled: item.toggle.ariaDisabled,
+          ariaBusy: item.toggle.ariaBusy,
+          ariaLabel: t('{name}: {state}', { name: group.name, state: toggle.text }),
+        },
+        ...(item.zoomLabel ? { zoomLabel: t('Zoom to layer {name}', { name: group.name }) } : {}),
+        controls: item.controls && {
+          ...item.controls,
+          sublayers: subs?.map((sub) => ({ ...sub, name: sub.shortName ?? sub.name })) ?? null,
+        },
+      };
+    });
+  }
+
+  /** Die Gruppe zu einem Zeilenschlüssel, nach dem aktuellen Stand; null für gewöhnliche Zeilen. */
+  _groupOf(key) {
+    const [id, groupId] = splitRowKey(key);
+    return groupId === null ? null : (this._rowControlsFor(id)?.groups?.find((group) => group.id === groupId) ?? null);
+  }
+
+  /**
    * A layer's row chips, one-of-many switch, slider, color legend, info line
    * and ordered list. The block
    * is hidden while the layer is off (or while a dependency owner has
@@ -776,14 +837,20 @@ export class LayerPanel {
   }
 
   /** Zoom auf Layer: die Ausdehnung liefert das Modul (ui/zoomToLayer.js). */
-  _zoom(id, generation = this._generation) {
+  _zoom(key, generation = this._generation) {
     if (this._destroyed || this._generation !== generation || !this.zoomToLayer) return;
+    const [id, groupId] = splitRowKey(key);
+    if (groupId !== null) {
+      this._groupOf(key)?.onZoom?.();
+      return;
+    }
     Promise.resolve()
       .then(() => this.zoomToLayer(id))
       .catch((error) => console.warn(`[Data] ${id} zoom error:`, error));
   }
 
-  async _toggle(id, generation) {
+  async _toggle(key, generation) {
+    const [id, groupId] = splitRowKey(key);
     const layer = this.getAll().find((entry) => entry.id === id);
     if (
       this._destroyed ||
@@ -793,6 +860,15 @@ export class LayerPanel {
       presentLayerToggle(layer).ariaDisabled
     )
       return;
+    if (groupId !== null) {
+      const group = this._groupOf(key);
+      if (!group) return;
+      if (layer.enabled) {
+        group.onToggle();
+        return;
+      }
+      group.onSolo();
+    }
     this._pending.add(id);
     this._paint();
     try {
@@ -851,6 +927,7 @@ export class LayerPanel {
       else if (action === 'export') sub.onExport?.();
       else if (action === 'zoom') sub.onZoom?.();
       else if (action === 'rename') sub.onRename?.(value);
+      else if (action === 'renameShort') (sub.onRenameShort ?? sub.onRename)?.(value);
       else if (action === 'slider') sub.onTransparency?.(value);
     } catch (error) {
       console.warn(`[Data] ${id} sublayer ${action} error:`, error);

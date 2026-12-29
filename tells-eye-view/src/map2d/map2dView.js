@@ -22,7 +22,8 @@ import { onRankedImageryChange, rankedImageryLayers } from '../data/swissImagery
 import { cesiumTileSource, drawingFeatures, drawingStyle, providerExtent, vectorFeatures, vectorStyle } from './map2dLayers.js';
 import { XYZ_BASEMAP_BY_ID } from '../maps/catalog.js';
 import { MIN_LEVEL as POINT_CLOUD_MIN_LEVEL, collectClouds2d, createPointCloud2dProvider } from './pointCloud2d.js';
-import { hemisphereDegrees, swissNumber } from '../coordinates/cursorReadout.js';
+import { hemisphereDegrees } from '../coordinates/cursorReadout.js';
+import { lv95Text, swissNumber } from '../coordinates/lv95Format.js';
 import { inSwissPerimeter, wgs84ToLv95 } from '../data/lv95.js';
 import { lv95Bbox } from '../geoprocessing/assets.js';
 import { worldClock } from '../time/worldClock.js';
@@ -117,7 +118,7 @@ export function cursorText2d(spec, xy, lonLat, units = 'm') {
     const system = label === spec.code ? spec.code : `${label} · ${spec.code}`;
     let parts;
     if (units === 'degrees') parts = [hemisphereDegrees(xy[1], 'N', 'S'), hemisphereDegrees(xy[0], 'E', 'W')];
-    else if (spec.swiss) parts = [`E ${swissNumber(xy[0])}`, `N ${swissNumber(xy[1])}`];
+    else if (spec.swiss) parts = [`E ${lv95Text(xy[0])}`, `N ${lv95Text(xy[1])}`];
     else parts = [`X ${swissNumber(xy[0])} m`, `Y ${swissNumber(xy[1])} m`];
     groups.push({ system, parts });
   }
@@ -543,11 +544,15 @@ export function initMap2d({
   const sketchSource = new VectorSource();
   const sketchLayer = new VectorLayer({
     source: sketchSource,
-    style: new Style({
-      stroke: new Stroke({ color: SKETCH_COLOR, width: 3 }),
-      fill: new Fill({ color: 'rgba(47, 150, 224, 0.2)' }),
-      image: new Circle({ radius: 6, fill: new Fill({ color: SKETCH_COLOR }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
-    }),
+    // Weisser Saum unter der Linie: auch auf bunten Hintergrundkarten gut zu sehen.
+    style: [
+      new Style({ stroke: new Stroke({ color: '#fff', width: 7 }) }),
+      new Style({
+        stroke: new Stroke({ color: SKETCH_COLOR, width: 3 }),
+        fill: new Fill({ color: 'rgba(47, 150, 224, 0.2)' }),
+        image: new Circle({ radius: 6, fill: new Fill({ color: SKETCH_COLOR }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
+      }),
+    ],
   });
   /** @type {{kind: string, type?: string, onDone?: Function, onClick?: Function}|null} */
   let tool = null;

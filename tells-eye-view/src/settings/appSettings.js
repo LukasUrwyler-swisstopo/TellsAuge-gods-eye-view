@@ -15,8 +15,8 @@ export const SETTINGS_STORAGE_KEY = 'gev:tells-auge-settings:v1';
 export const DEFAULT_SETTINGS = Object.freeze({
   /** Allgemein: Intro-Animation (ASCII-Globus) beim Start. */
   intro: true,
-  /** Allgemein: Farben der Bedienung, dunkel oder hell (arcgis.css `data-ui-mode`). */
-  appearance: 'dark',
+  /** Allgemein: Farben der Bedienung, hell (Vorgabe von Lukas, 2026-12-29) oder dunkel (arcgis.css `data-ui-mode`). */
+  appearance: 'light',
   /** Karte: Geländeüberhöhung (Faktor auf Gelände und 3D-Kacheln). */
   exaggeration: 1,
   /** Karte: Detailstufe von Gelände und 3D-Kacheln. */
@@ -36,7 +36,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   depthTest: false,
   /** Koordinaten: WGS 84 als Dezimalgrad ('dd') oder Grad/Minuten/Sekunden ('dms'). */
   coordinateFormat: 'dd',
-  /** Daten: Sanduhren, solange Assets der Spezialbefliegungen laden. */
+  /** Koordinaten: Nachkommastellen von LV95 in der Statusleiste ('0' bis '3'). */
+  lv95Digits: '1',
+  /** Koordinaten: Nachkommastellen von LV95 im XYZ-Tool und beim Messen. */
+  lv95ToolDigits: '2',
+  /** Koordinaten: Tausendertrennung von LV95. */
+  lv95Separator: 'apostrophe',
+  /** Effekte: Sanduhren auf der Karte, solange Assets der Spezialbefliegungen laden. */
   hourglass: true,
 });
 
@@ -46,6 +52,9 @@ export const SETTING_CHOICES = Object.freeze({
   quality: Object.freeze(['low', 'normal', 'high']),
   resolution: Object.freeze(['fast', 'standard', 'sharp']),
   coordinateFormat: Object.freeze(['dd', 'dms']),
+  lv95Digits: Object.freeze(['0', '1', '2', '3']),
+  lv95ToolDigits: Object.freeze(['0', '1', '2', '3']),
+  lv95Separator: Object.freeze(['apostrophe', 'space', 'none']),
 });
 
 /** Bereich der Geländeüberhöhung. */

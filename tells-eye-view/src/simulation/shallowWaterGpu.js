@@ -20,15 +20,20 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-const STEP = `#version 300 es
+const STEP = (voellmy) => `#version 300 es
+${voellmy ? '#define VOELLMY' : ''}
 precision highp float;
 precision highp sampler2D;
 uniform sampler2D ground, state, stats, loss;
 uniform float dt, k, inflow, rain, infiltration, time, friction, wetFrom;
+#ifdef VOELLMY
+uniform vec2 voellmy;
+float ownG;
+#endif
 layout(location = 0) out vec4 outState;
 layout(location = 1) out vec4 outStats;
 layout(location = 2) out vec4 outLoss;
-const float G = ${GRAVITY.toFixed(2)};
+const float G0 = ${GRAVITY.toFixed(2)};
 const float DRY = ${DRY.toExponential()};
 
 // Beitrag einer Kante für die eigene Zelle (L), Normale nach aussen: (dh, dn, dt, Abfluss über den Rand).
@@ -38,11 +43,18 @@ vec4 edge(ivec2 at, ivec2 step, float hL, vec2 q, float zL) {
   float vL = hL > DRY ? q.y / hL : 0.0;
   float hR, uR, vR, zR = gr.x;
   bool open = gr.y != 1.0;
+#ifdef VOELLMY
+  float G = 0.5 * (ownG + gr.w);
+  float rest = 0.5 * G * hL * hL;
+#else
+  const float G = G0;
+  const float rest = 0.0;
+#endif
   if (open) {
     if (hL <= 0.0) return vec4(0.0);
     if (zR <= ${NO_HEIGHT.toExponential()}) zR = zL;
     hR = min(hL, hL + zL - zR);
-    if (gr.y == 2.0 || uL < 0.0 || hR <= 0.0) return vec4(0.0, -0.5 * G * hL * hL, 0.0, 0.0);
+    if (gr.y == 2.0 || uL < 0.0 || hR <= 0.0) return vec4(0.0, rest - 0.5 * G * hL * hL, 0.0, 0.0);
     uR = uL;
     vR = vL;
   } else {
@@ -100,7 +112,7 @@ vec4 edge(ivec2 at, ivec2 step, float hL, vec2 q, float zL) {
     float m = min(hL, hR);
     pull = sign(drop) * 0.25 * G * min(abs(drop), m) * min(abs(fall), m);
   }
-  return vec4(-fm, -(fn + 0.5 * G * (hL + a) * (zE - zL) - pull), -ft, open ? fm : 0.0);
+  return vec4(-fm, -(fn + 0.5 * G * (hL + a) * (zE - zL) - pull - rest), -ft, open ? fm : 0.0);
 }
 
 void main() {
@@ -114,6 +126,9 @@ void main() {
   }
   vec4 s = texelFetch(state, at, 0);
   float h = s.x + gr.z * inflow + rain;
+#ifdef VOELLMY
+  ownG = gr.w;
+#endif
   vec4 e = edge(at, ivec2(1, 0), h, s.yz, gr.x);
   vec4 w = edge(at, ivec2(-1, 0), h, vec2(-s.y, s.z), gr.x);
   vec4 d = edge(at, ivec2(0, 1), h, s.zy, gr.x);
@@ -124,15 +139,27 @@ void main() {
   h -= lost;
   if (h <= DRY) q = vec2(0.0);
   float flow = length(q);
+  float slope = 1.0;
+#ifdef VOELLMY
+  if (flow > 0.0) {
+    float steep = gr.w / G0;
+    float left = flow - dt * voellmy.x * gr.w * h;
+    float f = left > 0.0 ? 2.0 * left / (flow * (1.0 + sqrt(1.0 + 4.0 * dt * G0 * left / (voellmy.y * steep * h * h)))) : 0.0;
+    slope = 1.0 / sqrt(steep);
+    q *= f;
+    flow *= f;
+  }
+#else
   if (flow > 0.0) {
     float f = 2.0 / (1.0 + sqrt(1.0 + 4.0 * dt * friction * flow / pow(h, 7.0 / 3.0)));
     q *= f;
     flow *= f;
   }
+#endif
   outState = vec4(h, q, s.w + k * (e.w + w.w + d.w + u.w));
   outLoss = vec4(texelFetch(loss, at, 0).x + lost, 0.0, 0.0, 0.0);
   vec4 m = texelFetch(stats, at, 0);
-  if (h > DRY && h >= wetFrom) m = vec4(max(m.xyz, vec3(h, flow / h, flow)), m.w < 0.0 ? time : m.w);
+  if (h > DRY && h >= wetFrom) m = vec4(max(m.xyz, vec3(h, slope * flow / h, flow)), m.w < 0.0 ? time : m.w);
   outStats = m;
 }`;
 
@@ -171,7 +198,7 @@ function rendererName(gl) {
  * @param {import('./shallowWater.js').FloodModel} model
  * @param {{software?: boolean}} [options] `software`: auch eine nachgebildete Grafikkarte nehmen
  */
-export function createGpuSolver({ width, height, res, z, kind, source, manning, wetFrom = 0.01 }, { software = false } = {}) {
+export function createGpuSolver({ width, height, res, z, kind, source, manning = 0, wetFrom = 0.01, voellmy = null, gravity = null }, { software = false } = {}) {
   if (typeof OffscreenCanvas === 'undefined') return null;
   const gl = new OffscreenCanvas(1, 1).getContext('webgl2', { powerPreference: 'high-performance', antialias: false, depth: false });
   if (!gl) return null;
@@ -223,6 +250,7 @@ export function createGpuSolver({ width, height, res, z, kind, source, manning, 
       rows[i * 4] = Number.isFinite(z[cell]) ? z[cell] - base : NO_HEIGHT;
       rows[i * 4 + 1] = kind[cell];
       rows[i * 4 + 2] = source[cell];
+      if (gravity) rows[i * 4 + 3] = gravity[cell];
     }
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, width, count, gl.RGBA, gl.FLOAT, rows);
   }
@@ -243,7 +271,7 @@ export function createGpuSolver({ width, height, res, z, kind, source, manning, 
   }
   if (gl.getError() !== gl.NO_ERROR || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return drop();
 
-  const step = program(STEP);
+  const step = program(STEP(Boolean(voellmy)));
   const reduce = program(REDUCE);
   const bind = (list) =>
     list.forEach((entry, unit) => {
@@ -252,7 +280,8 @@ export function createGpuSolver({ width, height, res, z, kind, source, manning, 
     });
   step.use();
   ['ground', 'state', 'stats', 'loss'].forEach((id, unit) => gl.uniform1i(step.at(id), unit));
-  gl.uniform1f(step.at('friction'), GRAVITY * manning * manning);
+  if (voellmy) gl.uniform2f(step.at('voellmy'), voellmy.mu, voellmy.xi);
+  else gl.uniform1f(step.at('friction'), GRAVITY * manning * manning);
   gl.uniform1f(step.at('wetFrom'), wetFrom);
   let now = 0;
 
@@ -299,11 +328,16 @@ export function createGpuSolver({ width, height, res, z, kind, source, manning, 
       check();
       return out[0] < 1e37 ? out[0] : Infinity;
     },
-    snapshot() {
+    snapshot({ flow = false } = {}) {
       const depth = new Float32Array(width * height);
+      const [east, south] = flow ? [new Float32Array(width * height), new Float32Array(width * height)] : [null, null];
       let [stored, outflow, infiltrated] = [0, 0, 0];
       read(0, (cell, data, i) => {
         depth[cell] = data[i];
+        if (flow) {
+          east[cell] = data[i + 1];
+          south[cell] = data[i + 2];
+        }
         stored += data[i];
         outflow += data[i + 3];
       });
@@ -312,7 +346,7 @@ export function createGpuSolver({ width, height, res, z, kind, source, manning, 
       });
       check();
       const area = res * res;
-      return { depth, stored: stored * area, outflow: outflow * area, infiltrated: infiltrated * area, created: 0 };
+      return { depth, ...(flow ? { east, south } : {}), stored: stored * area, outflow: outflow * area, infiltrated: infiltrated * area, created: 0 };
     },
     result() {
       const out = { maxDepth: new Float32Array(width * height), maxSpeed: new Float32Array(width * height), maxFlow: new Float32Array(width * height), arrival: new Float32Array(width * height) };

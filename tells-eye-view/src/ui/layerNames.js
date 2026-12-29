@@ -87,6 +87,8 @@ export const PANEL_META_KEYS = Object.freeze({
   'ch-landeskarte': msg('National map, colour'),
   'ch-swissalti3d-relief': msg('DTM-Hillshade'),
   'ch-swisssurface3d-relief': msg('DSM-Hillshade'),
+  'ch-swissalti3d-raster': msg('DTM-Raster (heights)'),
+  'ch-swisssurface3d-raster': msg('DSM-Raster (heights)'),
   'ch-glamos-dsm': msg('DSM-Hillshade'),
   'ch-glamos-dsm-raster': msg('DSM-Raster (heights)'),
   'ch-glamos-pointcloud': msg('DSM-PointCloud'),

@@ -103,8 +103,9 @@ export function startSketch({
   const line = viewer.entities.add({
     polyline: {
       positions: new Cesium.CallbackProperty(positions, false),
-      width: 3,
-      material: cssColor,
+      // Mit weissem Saum: auch auf bunten Hintergrundkarten gut zu sehen.
+      width: 7,
+      material: new Cesium.PolylineOutlineMaterialProperty({ color: cssColor, outlineColor: Cesium.Color.WHITE, outlineWidth: 2 }),
       clampToGround: true,
     },
   });

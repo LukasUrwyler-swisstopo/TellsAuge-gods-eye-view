@@ -20,7 +20,9 @@ export const COLOR_RAMPS = Object.freeze({
   rdbu: [[103, 0, 31], [214, 96, 77], [247, 247, 247], [67, 147, 195], [5, 48, 97]],
   aspect: [[255, 0, 0], [255, 166, 0], [255, 255, 0], [0, 255, 0], [0, 255, 255], [0, 166, 255], [0, 0, 255], [255, 0, 255], [255, 0, 0]],
   blues: [[247, 251, 255], [158, 202, 225], [66, 146, 198], [8, 48, 107]],
-  // Hochwassersimulation: Wassertiefe (auch flach auf hellem Grund sichtbar) und Intensität schwach, mittel, stark.
+  // Bergsturz: Mächtigkeit der Sturzmasse.
+  debris: [[255, 236, 150], [252, 176, 72], [214, 100, 34], [134, 52, 24], [56, 22, 16]],
+  // Hochwasser: Wassertiefe (auch flach auf hellem Grund sichtbar) und Intensität schwach, mittel, stark.
   water: [[150, 214, 245], [72, 160, 224], [30, 96, 190], [16, 44, 124], [60, 14, 92]],
   intensity: [[176, 224, 140], [84, 170, 84], [18, 92, 52]],
 });

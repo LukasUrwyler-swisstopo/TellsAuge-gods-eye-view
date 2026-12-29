@@ -1,33 +1,43 @@
 import { t } from '../i18n/index.js';
-import { createPerimeter } from './stacPerimeter.js';
+import { PERIMETER_COLOR, createPerimeter } from './stacPerimeter.js';
 import { drawnAreas } from './rasterSources.js';
 
 /**
  * @file Zuschneiden ("Clipping") der rechnenden Werkzeuge (Vorgabe von Lukas,
  * 2026-12-28): Jedes bietet dieselbe Auswahl – die sichtbaren Polygone aus dem
  * Contents Pane und "Clip-Perimeter zeichnen …". Das Ergebnis enthält nur Daten
- * innerhalb des Polygons, nicht im umschliessenden Rechteck. Gezeichnete
- * Clip-Perimeter gelten für die Sitzung und in allen Werkzeugen; sie sind keine
- * Layer im Contents Pane.
+ * innerhalb des Polygons, nicht im umschliessenden Rechteck. Ein gezeichneter
+ * Perimeter bekommt einen Namen (perimeterName.js; Vorschlag "Polygon n") und
+ * steht im Contents Pane unter "Temporäre Layer › Zeichnungen": exportieren,
+ * umbenennen, editieren, löschen (Vorgabe von Lukas, 2026-12-29). Er gilt in allen Werkzeugen.
  * @module gisTools/clipAreas
  */
 
 /** Wert der Option "Clip-Perimeter zeichnen …". */
 export const DRAW_CLIP = '@clip';
 
+/** Darstellung: Umriss ohne Füllung, damit die Ergebnisse darin zu sehen sind. */
+const PERIMETER_STYLE = Object.freeze({ fillPattern: 'none', strokeColor: PERIMETER_COLOR, strokeWidth: 3 });
+
+/** "Polygon n" mit der nächsten freien Nummer; auch unbenannte Polygone zählen. */
+export function nextPolygonName(marks) {
+  const polygons = (marks || []).filter((mark) => mark?.manual === true && mark.type === 'area');
+  const word = t('Polygon');
+  const used = polygons.map(({ name }) => (name?.startsWith(`${word} `) ? Number(name.slice(word.length + 1)) : 0)).filter(Number.isInteger);
+  return `${word} ${Math.max(polygons.length, ...used) + 1}`;
+}
+
 /**
- * Die Polygone der Karte (`base`: `list()`, `onChange()`) samt den gezeichneten
- * Clip-Perimetern, mit demselben Vertrag wie das Whiteboard.
- * @param {{base: object, sketchArea: Function, showPerimeter?: Function, onSketch?: (active: boolean) => void, toast?: Function}} options
+ * Die Polygone der Karte (`base`: `list()`, `onChange()`) mit dem Zeichnen und
+ * Umranden der Perimeter, mit demselben Vertrag wie das Whiteboard (`board`),
+ * in das die gezeichneten Perimeter kommen.
+ * @param {{base: object, board: {list: Function, putManual: Function}, newId: () => string, askName?: (suggestion: string) => Promise<string>, sketchArea: Function, showPerimeter?: Function, onSketch?: (active: boolean) => void, toast?: Function}} options
  */
-export function createClipAreas({ base, sketchArea, showPerimeter = () => {}, onSketch = () => {}, toast = () => {} }) {
-  const drawn = [];
-  const listeners = new Set();
-  let count = 0;
+export function createClipAreas({ base, board, newId, askName = async (suggestion) => suggestion, sketchArea, showPerimeter = () => {}, onSketch = () => {}, toast = () => {} }) {
   let sketch = null;
-  /** Wessen Clip-Polygon gerade umrandet ist: {owner, id}. */
+  /** Wessen Clip-Polygon gerade umrandet ist: {owner, id, ring}. */
   let shown = null;
-  const all = () => [...(base?.list?.() || []), ...drawn];
+  const all = () => base?.list?.() || [];
 
   function end() {
     sketch = null;
@@ -35,14 +45,20 @@ export function createClipAreas({ base, sketchArea, showPerimeter = () => {}, on
   }
   const api = {
     ...base,
-    list: all,
-    onChange(listener) {
-      listeners.add(listener);
-      const off = base?.onChange?.(listener);
-      return () => {
-        listeners.delete(listener);
-        off?.();
-      };
+    /**
+     * Einen Perimeter benennen lassen und als Zeichnung ablegen. `onId` erhält
+     * die Id, bevor das Ablegen die Zeichnung allen Werkzeugen meldet.
+     */
+    async store(ring, onId = () => {}) {
+      // Bis er benannt ist, bleibt der Umriss stehen.
+      shown = null;
+      showPerimeter({ ring });
+      const name = await askName(nextPolygonName(board.list()));
+      showPerimeter(null);
+      const id = newId();
+      onId(id);
+      board.putManual({ id, geometry: { type: 'Polygon', coordinates: [[...ring, [...ring[0]]]] }, name, style: { ...PERIMETER_STYLE } });
+      return id;
     },
     /** Zeichnet dieses Werkzeug gerade? */
     drawing: (owner) => sketch?.owner === owner,
@@ -55,13 +71,8 @@ export function createClipAreas({ base, sketchArea, showPerimeter = () => {}, on
         onDone: (points) => {
           end();
           const area = createPerimeter(points);
-          if (area) {
-            count += 1;
-            const id = `clip:${count}`;
-            drawn.push({ id, manual: true, type: 'area', name: `${t('Clip perimeter')} ${count}`, ring: area.ring });
-            onDone(id);
-            for (const listener of [...listeners]) listener();
-          } else toast(t('The perimeter needs at least three different vertices.'));
+          if (area) return void api.store(area.ring, onDone).then(onEnd);
+          toast(t('The perimeter needs at least three different vertices.'));
           onEnd();
         },
         onCancel: () => {
@@ -75,10 +86,12 @@ export function createClipAreas({ base, sketchArea, showPerimeter = () => {}, on
     },
     /** Den Umriss des gewählten Polygons zeigen (null: keiner gewählt). */
     show(owner, id) {
-      if (shown?.owner === owner && shown.id === id) return;
       const area = id ? drawnAreas(all(), undefined, (lon, lat) => [lon, lat]).find((entry) => entry.id === id) : null;
+      // Auch umgeformte Polygone neu umranden.
+      const ring = area && String(area.ring);
+      if (area && shown?.owner === owner && shown.id === id && shown.ring === ring) return;
       if (area) {
-        shown = { owner, id };
+        shown = { owner, id, ring };
         showPerimeter({ ring: area.ring });
       } else if (shown?.owner === owner) {
         shown = null;

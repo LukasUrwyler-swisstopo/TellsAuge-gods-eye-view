@@ -9,6 +9,7 @@ import { initCoordinateEntry } from '../coordinates/coordinateEntry.js';
 import { initCursorReadout } from '../coordinates/cursorReadout.js';
 import { initMap2d } from '../map2d/map2dView.js';
 import { createClipAreas } from '../gisTools/clipAreas.js';
+import { initPerimeterName } from '../gisTools/perimeterName.js';
 import { initGisTools } from '../gisTools/index.js';
 import { createSourcePainter } from '../simulation/floodView.js';
 import { initActiveLayerSettings } from '../settings/activeLayerSettings.js';
@@ -35,6 +36,7 @@ import { initAssetExport } from '../geoprocessing/assetExport.js';
 import { initProjectTools } from '../project/projectTools.js';
 import { initSwipeTool } from '../geoprocessing/swipeTool.js';
 import { initAssetPick } from '../geoprocessing/assetPick.js';
+import { clearSpecialFlightCaches } from '../layers/swissSpecialFlights/rasterLayer.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { initStacMonitor } from '../stacMonitor/stacMonitorTool.js';
 import { initMapViewers } from './mapViewers.js';
@@ -48,6 +50,8 @@ import { createGlobeRenderer } from '../features/globeRenderer.js';
 import { createPerimeterPainter } from '../gisTools/stacPerimeter.js';
 import { createMapOverlay } from '../features/overlay.js';
 import { createFlashPainter } from '../features/flashPainter.js';
+import { createPointFlashPainter } from '../features/pointFlashPainter.js';
+import { openMapArea } from '../features/openMapArea.js';
 import { createLabelPainter, createSelectionPainter } from '../features/painters.js';
 import { initFeatureEditor } from '../features/editController.js';
 import { requestExport } from '../export/exportDialog.js';
@@ -321,9 +325,14 @@ export function createApplicationTools({
       return () => offs.forEach((off) => typeof off === 'function' && off());
     },
   };
-  // Zuschneiden in den rechnenden Werkzeugen: dieselben Polygone und eigene Clip-Perimeter.
+  // Zuschneiden in den rechnenden Werkzeugen: dieselben Polygone; ein neuer Perimeter wird eine Zeichnung.
+  const perimeterName = initPerimeterName({ publish: geoPublisher('perimeterName'), connect: connectDisplay });
+  defer(() => perimeterName.destroy());
   const clipAreas = createClipAreas({
     base: featureAreas,
+    board: annotations,
+    newId: featureHub.newFeatureId,
+    askName: perimeterName.ask,
     sketchArea: (options) => gisTools.sketchArea(options),
     showPerimeter: (area) => perimeterPainter?.show(area),
     onSketch: (active) => displayStore.publishGeo('clipSketch', active ? {} : null),
@@ -388,6 +397,7 @@ export function createApplicationTools({
   // Ribbon ▸ STAC-Suche, Raster- und Punktwolken-Funktionen (nach RustGIS):
   // Panels im Bereich "Werkzeuge", Ergebnisse unter "Temporäre Layer".
   let flashPainter = null;
+  let pointFlashPainter = null;
   let perimeterPainter = null;
   let floodPainter = null;
   const gisTools = initGisTools({
@@ -405,6 +415,7 @@ export function createApplicationTools({
     showPerimeter: (area) => perimeterPainter?.show(area),
     showFloodMarks: (marks) => floodPainter?.show(marks),
     flashBox: (box, options) => (box ? flashPainter?.show(box, options) : flashPainter?.cancel()),
+    flashPoint: (point) => pointFlashPainter?.show(point),
     // Werkzeuge (z.B. Zonenstatistik) können eine Fläche zeichnen lassen.
     startDrawing: (shape) => {
       // Die Asset-Wahl per Klick gibt den Zeiger frei.
@@ -440,6 +451,9 @@ export function createApplicationTools({
   // Hochwassersimulation: Wasserquellen und Durchlässe.
   floodPainter = createSourcePainter({ refresh: () => overlay.refresh() });
   overlay.addPainter(floodPainter);
+  // Messstation unter dem Zeiger im Dropdown.
+  pointFlashPainter = createPointFlashPainter({ refresh: () => overlay.refresh(), openArea: (size) => openMapArea(viewer.container, size) });
+  overlay.addPainter(pointFlashPainter);
   let localFiles = null;
   const featureEditor = initFeatureEditor({
     viewer,
@@ -650,6 +664,7 @@ export function createApplicationTools({
     connect: connectDisplay,
     subscribeMapSource: (listener) => mapStackController?.subscribe?.(listener),
     toast: showToast,
+    clearCaches: () => clearSpecialFlightCaches() + [...dataManager.layers.values()].reduce((sum, { module }) => sum + (module?.clearCache?.() ?? 0), 0),
   });
   defer(() => appSettings?.destroy());
   // Ribbon ▸ Projekt: alles in eine Datei speichern bzw. daraus herstellen.

@@ -4,6 +4,7 @@ import {
   ln02ToEllipsoidalOffset,
   wgs84ToLv95,
 } from '../data/lv95.js';
+import { lv95Format, lv95Text } from '../coordinates/lv95Format.js';
 
 /**
  * @file Die Abfrage-Werkzeuge "Koordinaten" und "Data-Info": was ohne Karte
@@ -124,8 +125,8 @@ export function coordinateSections(
   if (point.swiss) {
     const { east, north, ln02, offset } = point.swiss;
     const rows = [
-      { label: 'E', value: `${formatMetres(east)} m`, crs: 'EPSG:2056' },
-      { label: 'N', value: `${formatMetres(north)} m`, crs: 'EPSG:2056' },
+      { label: 'E', value: `${lv95Text(east, { tools: true })} m`, crs: 'EPSG:2056' },
+      { label: 'N', value: `${lv95Text(north, { tools: true })} m`, crs: 'EPSG:2056' },
       {
         label: original
           ? t('{name} Z in LN02 [original Z LN02]', { name: target })
@@ -158,7 +159,7 @@ export function coordinateSections(
     sections.push({
       title: 'CH1903+ / LV95 · LN02',
       rows,
-      copy: [east.toFixed(2), north.toFixed(2), ln02 === null ? '' : ln02.toFixed(2)]
+      copy: [east.toFixed(lv95Format().tools), north.toFixed(lv95Format().tools), ln02 === null ? '' : ln02.toFixed(2)]
         .filter(Boolean)
         .join('\t'),
     });

@@ -1,4 +1,5 @@
 import * as Cesium from 'cesium';
+import { WEB_MERCATOR } from '../data/webMercatorScheme.js';
 import { formatNumber, t } from '../i18n/index.js';
 import { NO_IMAGERY_HOST, resolveImageryHost } from '../maps/imageryHost.js';
 import { FIXED_BREAKS, GREENS, REDS, defaultSymbology, diffScheme, schemeColor, schemeLegend } from './diffClasses.js';
@@ -204,7 +205,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     empty.width = TILE_SIZE;
     empty.height = TILE_SIZE;
     return {
-      tilingScheme: new Cesium.WebMercatorTilingScheme(),
+      tilingScheme: WEB_MERCATOR,
       rectangle: Cesium.Rectangle.fromDegrees(west, south, east, north),
       tileWidth: TILE_SIZE,
       tileHeight: TILE_SIZE,

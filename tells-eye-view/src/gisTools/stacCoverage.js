@@ -38,7 +38,8 @@ const CRAWL_BUDGET = 150;
 /** Kataloge des STAC Index: viele, meist klein und ohne Bezug; nur anlesen. */
 const CRAWL_BUDGET_INDEX = 40;
 const CRAWL_EACH = 30;
-const CACHE_KEY = 'gev-stac-coverage-3';
+// v4: Kachelsammlungen (stacApi.js, splitTiles) zählen nur, wo sie eine Datei haben.
+const CACHE_KEY = 'gev-stac-coverage-4';
 /** So viele Rasterdateien eines Items prüfen, bevor es als nicht zeigbar gilt. */
 const HEADER_SAMPLE = 3;
 /** Fehler von openCog, die an der Datei liegen (nicht am Netz): So lässt sie sich nicht zeigen. */

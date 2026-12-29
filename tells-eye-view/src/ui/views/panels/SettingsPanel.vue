@@ -5,6 +5,7 @@ import { formatDate, formatNumber, t } from '../../../i18n/index.js';
 import { LOCALE_NAMES, OFFERED_LOCALES } from '../../../i18n/locale.js';
 import { EXAGGERATION_RANGE } from '../../../settings/appSettings.js';
 import { hemisphereDegrees } from '../../../coordinates/cursorReadout.js';
+import { lv95Text } from '../../../coordinates/lv95Format.js';
 import RailPanel from '../../rail/RailPanel.vue';
 import UiSegmented from '../../kit/UiSegmented.vue';
 import UiSlider from '../../kit/UiSlider.js';
@@ -136,6 +137,21 @@ const formatSample = computed(() => {
   const format = settings.value?.coordinateFormat ?? 'dd';
   return `${hemisphereDegrees(46.94654, 'N', 'S', 5, format)} ${hemisphereDegrees(7.44412, 'E', 'W', 5, format)}`;
 });
+const digitOptions = computed(() => [
+  { value: '0', label: '0', attrs: { title: '1 m' } },
+  { value: '1', label: '1', attrs: { title: '0.1 m' } },
+  { value: '2', label: '2', attrs: { title: '0.01 m' } },
+  { value: '3', label: '3', attrs: { title: '0.001 m' } },
+]);
+const separatorOptions = computed(() => [
+  { value: 'apostrophe', label: t('Apostrophe') },
+  { value: 'space', label: t('Space') },
+  { value: 'none', label: t('None') },
+]);
+const lv95Sample = (key, fallback) => {
+  const options = { digits: Number(settings.value?.[key] ?? fallback), separator: settings.value?.lv95Separator ?? 'apostrophe' };
+  return `E ${lv95Text(2600670.512, options)} N ${lv95Text(1199667.348, options)}`;
+};
 
 // ── Anzeige & Effekte (VisualSettings) ──
 const scopeOn = computed(() => view.value?.scope.enabled ?? true);
@@ -184,9 +200,9 @@ const indexText = computed(() => {
           </label>
           <label class="settings-row">
             <span class="settings-label">{{ t('Appearance') }}</span>
-            <select class="settings-select" :value="settings?.appearance ?? 'dark'" @change="set('appearance', $event.target.value)">
-              <option value="dark">{{ t('Dark mode') }}</option>
+            <select class="settings-select" :value="settings?.appearance ?? 'light'" @change="set('appearance', $event.target.value)">
               <option value="light">{{ t('Light mode') }}</option>
+              <option value="dark">{{ t('Dark mode') }}</option>
             </select>
           </label>
           <div class="settings-row settings-row--stack">
@@ -258,6 +274,21 @@ const indexText = computed(() => {
             <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('WGS 84 in the status bar')" :options="formatOptions" :model-value="settings?.coordinateFormat ?? 'dd'" @update:model-value="set('coordinateFormat', $event)" />
           </div>
           <p class="settings-sample" translate="no">{{ formatSample }}</p>
+          <div class="settings-row settings-row--stack">
+            <span class="settings-label">{{ t('LV95 in the status bar: decimal places') }}</span>
+            <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('LV95 in the status bar: decimal places')" :options="digitOptions" :model-value="settings?.lv95Digits ?? '1'" @update:model-value="set('lv95Digits', $event)" />
+          </div>
+          <p class="settings-sample" translate="no">{{ lv95Sample('lv95Digits', 1) }}</p>
+          <div class="settings-row settings-row--stack">
+            <span class="settings-label">{{ t('LV95 in the XYZ tool and when measuring: decimal places') }}</span>
+            <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('LV95 in the XYZ tool and when measuring: decimal places')" :options="digitOptions" :model-value="settings?.lv95ToolDigits ?? '2'" @update:model-value="set('lv95ToolDigits', $event)" />
+          </div>
+          <p class="settings-sample" translate="no">{{ lv95Sample('lv95ToolDigits', 2) }}</p>
+          <div class="settings-row settings-row--stack">
+            <span class="settings-label">{{ t('LV95: thousands separator') }}</span>
+            <UiSegmented class="settings-seg" item-class="settings-seg-item" keyboard="none" :label="t('LV95: thousands separator')" :options="separatorOptions" :model-value="settings?.lv95Separator ?? 'apostrophe'" @update:model-value="set('lv95Separator', $event)" />
+          </div>
+          <p class="settings-hint">{{ t('Only the display: calculations always use the full accuracy.') }}</p>
           <dl class="settings-facts">
             <dt>{{ t('Positions') }}</dt>
             <dd translate="no">CH1903+ / LV95 (EPSG:2056)</dd>
@@ -270,7 +301,7 @@ const indexText = computed(() => {
 
         <!-- Effekte (erweitert; früher Register "Anzeige"): selten gebraucht -->
         <div v-else-if="category.id === 'effects'" class="settings-body">
-          <p class="settings-hint">{{ t('Optional effects for presentations; for work with data they usually stay off.') }}</p>
+          <p class="settings-hint">{{ t('Extras of the display; for work with data most of them stay off.') }}</p>
           <h4 class="settings-subhead">{{ t('Image enhancement') }}</h4>
           <label class="settings-check">
             <input type="checkbox" :checked="view?.sharpen.active ?? false" @change="act('toggleSharpen')" />
@@ -292,6 +323,10 @@ const indexText = computed(() => {
           </div>
 
           <h4 class="settings-subhead">{{ t('View') }}</h4>
+          <label class="settings-check">
+            <input type="checkbox" :checked="settings?.hourglass ?? true" @change="set('hourglass', $event.target.checked)" />
+            <span>{{ t('Hourglass while assets load') }}</span>
+          </label>
           <label class="settings-check">
             <input type="checkbox" :checked="scopeOn" @change="act('setScopeEnabled', $event.target.checked)" />
             <span>{{ t('Circular view mask (scope)') }}</span>
@@ -339,10 +374,6 @@ const indexText = computed(() => {
               <span class="material-symbols-outlined settings-inline-icon" aria-hidden="true">sync</span>{{ busy === 'refresh' || index?.loading ? t('Reading …') : t('Read again') }}
             </button>
           </div>
-          <label class="settings-check">
-            <input type="checkbox" :checked="settings?.hourglass ?? true" @change="set('hourglass', $event.target.checked)" />
-            <span>{{ t('Hourglass while assets load') }}</span>
-          </label>
           <div class="settings-row settings-row--stack">
             <span class="settings-label">{{ t('Tile cache') }}</span>
             <span class="settings-hint">{{ t('COG headers and decoded tiles of the special flights; clearing frees memory and reads changed files again.') }}</span>

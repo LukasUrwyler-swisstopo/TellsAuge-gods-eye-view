@@ -335,7 +335,12 @@
     "ΔN",
     "Ⅱ PAUSE",
     "≥ {value} MW",
-    "▲ {frp} MW"
+    "▲ {frp} MW",
+    "Triangulation",
+    "Delaunay (TIN)",
+    "Thiessen",
+    "swissALTI3D",
+    "swissSURFACE3D"
   ],
   "es": [
     "1 min/s",

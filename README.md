@@ -1,36 +1,58 @@
 # Tell’s Auge
 
-**Fernerkundung und Geoprocessing mit STAC-Assets, direkt im Browser. Optimiert für die
-Spezialbefliegungen von swisstopo.**
+**Ein GIS im Browser: Geodaten aus STAC-Katalogen weltweit finden, auf dem 3D-Globus oder in
+2D-Projektion ansehen, auswerten, simulieren und exportieren. Ohne Download, ohne Login, ohne
+GIS-Installation.**
 
 Wie viel Eis hat ein Gletscher seit 2016 verloren? Wo hat ein Murgang Material abgetragen, wo
-abgelagert? Die Daten dafür sind öffentlich: Orthofotos, Oberflächenmodelle und Punktwolken
-liegen als STAC-Assets in der Cloud. Tell’s Auge macht sie ohne Umweg nutzbar. Gebiet
+abgelagert? Wie weit käme ein Bergsturz, und welche Strassen stünden bei einem Hochwasser unter
+Wasser? Die Daten dafür sind öffentlich. Tell’s Auge macht sie ohne Umweg nutzbar: Gebiet
 wählen, Layer einschalten, durch die Jahre gehen, rechnen, exportieren.
 
-Heruntergeladen wird dafür nichts: Die App liest aus den Cloud-Formaten COG und COPC nur die
-Teile, die es für Ansicht und Rechnung braucht. Resultate entstehen lokal auf dem eigenen
-Rechner und lassen sich mit Metadaten für QGIS und andere GIS exportieren.
+## Was Tell’s Auge kann
 
-**Wofür Tell’s Auge gedacht ist**
-
-| Anwendung | Beispiel |
+| | |
 |---|---|
-| **Gletscher und Kryosphäre** | Höhen- und Volumenänderung zwischen zwei GLAMOS-Befliegungen, Höhenprofil über alle Jahre |
-| **Naturereignisse** | Rapid-Mapping-Daten nach Murgang oder Bergsturz sichten, Abtrag und Ablagerung abschätzen |
-| **Geländeanalyse** | Hillshade, Neigung, Exposition, Höhenlinien und Zonenstatistik aus Höhenrastern |
-| **Punktwolken** | COPC rastern, Dichte und Klassen auswerten, Querprofile schneiden |
-| **Datenkontrolle** | Items und Assets einer STAC-Collection suchen, prüfen und vergleichen |
+| **Daten finden** | [STAC-Suche](#stac-suche) über 29 ausgewählte Anbieter und die öffentlichen Kataloge des STAC Index, zusammen über 8000 Collections¹. Das Nächste steht zuerst. DEM, DGM, DOM oder Höhenmodell liefern dieselben Treffer, ebenso Orthofoto, DOP oder Luftbild |
+| **Höhen der ganzen Schweiz** | swissALTI3D (Gelände) und swissSURFACE3D (Oberfläche) als landesweite Raster mit 0.5 m Auflösung, direkt in allen Raster-Werkzeugen |
+| **17 Jahre Spezialbefliegungen** | Gletscher (GLAMOS) und Naturereignisse (Rapid Mapping) seit 2009: Orthofotos, Oberflächenmodelle und Punktwolken auf einer Zeitachse |
+| **Veränderung messen** | DSM-Differenz, Höhenprofil über alle Jahre, Zeitreihe an einem Punkt mit Trend, Zonenstatistik mit Volumen |
+| **Naturgefahren simulieren** | [Hochwasser](#hochwasser) mit aktuellen Messwerten von BAFU und MeteoSchweiz; [Bergsturz](#bergsturz) mit 3D-Animation von Sturzmasse, Blöcken und Staub. In der Schweiz und [weltweit](#simulieren-ausserhalb-der-schweiz) |
+| **Punktwolken auswerten** | COPC im Browser: rastern, [TIN](#tin) (Delaunay, Thiessen), Dichte und Klassen, Querprofil, virtuelle Punktwolke |
+| **Arbeiten wie im Desktop-GIS** | Contents Pane, Attributtabelle, Selektion nach Lage und Attribut, Editieren mit Fangen, Symbolisierung, 2D-Karte in LV95 und weiteren Projektionen |
+| **Ergebnisse weitergeben** | Berichte als PDF, Karten mit LV95-Netz, Export als COG, GeoTIFF, Shapefile, GeoJSON, DXF, LAS und weitere, mit Metadaten für QGIS |
+
+<sub>¹ Zählung vom 29.12.2026: 106 von 133 Katalogen antworteten, mit 8236 Collections. Davon sind
+616 Höhendaten von 32 Anbietern und 1026 Orthophotos und Luftbilder von 23 Anbietern. Die Kataloge
+gehören Dritten; Zahl und Verfügbarkeit ändern sich.</sub>
+
+**Warum das ohne Download geht:** Die App liest aus den Cloud-Formaten COG und COPC nur die Teile,
+die sie für Ansicht und Rechnung braucht. Gerechnet wird lokal im Browser, die Simulationen
+wenn möglich auf der Grafikkarte.
+
+![Bericht einer Hochwassersimulation](docs/bilder/hochwasser-bericht.jpg)
+Abbildung 1: Hochwasser auf swissSURFACE3D, Bericht mit Karte und Methode (Beispiel mit frei
+gewähltem Abfluss, keine Gefahrenbeurteilung)
+
+![3D-Animation einer Bergsturzsimulation](docs/bilder/bergsturz-animation.jpg)
+Abbildung 2: Bergsturz als 3D-Animation auf swissALTI3D (fiktives Beispiel, keine
+Gefahrenbeurteilung)
+
+<img width="2542" height="1267" alt="image" src="https://github.com/user-attachments/assets/606613bc-8043-481f-9dc8-70fde0ecf0a1" />
+Abbildung 3: "Silvretta" DOPmosaik RGBN 8BIT, STAC-Asset (COGTIFF)
+
+<img width="2536" height="1264" alt="image" src="https://github.com/user-attachments/assets/7ee09229-636f-45d6-ad83-ffefe1f14b97" />
+Abbildung 4: Höhenprofil bei "Silvretta" 2026 & 2016 (sowie swissALTI3D)
 
 **Für wen:** Fachleute aus Geomatik, Fernerkundung, Glaziologie und Naturgefahren sowie alle,
-die Schweizer Befliegungsdaten ansehen und auswerten wollen, ohne zuerst Gigabytes
-herunterzuladen.
+die Befliegungsdaten ansehen und auswerten wollen, ohne zuerst Gigabytes herunterzuladen.
 
 **Besonders abgestimmt** ist die App auf die STAC-Collection
-`ch.swisstopo.spezialbefliegungen` mit den Aufträgen **GLAMOS** (Gletscher) und **Rapid
-Mapping** (Ereignisse): eigene Layer je Produkt, eine Zeitachse über alle Befliegungen und
-LV95 / LN02 als Bezugssysteme. Weitere STAC-Kataloge und eigene Dateien lassen sich
-dazuladen und mit denselben Werkzeugen auswerten.
+`ch.swisstopo.spezialbefliegungen` mit den Aufträgen **GLAMOS** und **Rapid Mapping**: eigene
+Layer je Produkt, eine Zeitachse über alle Befliegungen und LV95 / LN02 als Bezugssysteme.
+
+**Gleich ausprobieren:** [Installation und Start](#installation-und-start), danach die
+[ersten Schritte](#erste-schritte).
 
 > **Ein Mod von God's Eye View.** Tell’s Auge baut auf dem Open-Source-Projekt
 > [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) von Bilawal Sidhu auf
@@ -39,20 +61,15 @@ dazuladen und mit denselben Werkzeugen auswerten.
 > Die [Original-Funktionen](#original-funktionen-von-gods-eye-view) (Live-Flüge, Satelliten,
 > Kameras …) sind weiterhin da, aber Nebensache.
 
-<img width="2542" height="1267" alt="image" src="https://github.com/user-attachments/assets/606613bc-8043-481f-9dc8-70fde0ecf0a1" />
-Abbildung 1: "Silvretta" DOPmosaik RGBN 8BIT, STAC-Asset (COGTIFF)
-
-<img width="2536" height="1264" alt="image" src="https://github.com/user-attachments/assets/7ee09229-636f-45d6-ad83-ffefe1f14b97" />
-Abbildung 2: Höhenprofil bei "Silvretta" 2026 & 2016 (sowie swissALTI3D)
-
-
-
-
 ## Inhalt
 
-- [Auf einen Blick](#auf-einen-blick)
+- [Was Tell’s Auge kann](#was-tells-auge-kann)
 - [Daten: Spezialbefliegungen (STAC)](#daten-spezialbefliegungen-stac)
 - [Werkzeuge](#werkzeuge)
+  - [STAC-Suche](#stac-suche)
+  - [Hochwasser](#hochwasser) und [Bergsturz](#bergsturz), auch [weltweit](#simulieren-ausserhalb-der-schweiz)
+  - [Höhenprofil](#höhenprofil), [DSM-Differenz](#dsm-differenz), [TIN](#tin)
+  - [Perimeter und Ergebnisse](#perimeter-und-ergebnisse)
 - [Bezugssysteme und Methoden](#bezugssysteme-und-methoden)
 - [Installation und Start](#installation-und-start)
 - [Erste Schritte](#erste-schritte)
@@ -62,25 +79,6 @@ Abbildung 2: Höhenprofil bei "Silvretta" 2026 & 2016 (sowie swissALTI3D)
 - [Updates](#updates)
 - [Fehlerbehebung](#fehlerbehebung)
 - [Sicherheit, Lizenz und Quellen](#sicherheit-lizenz-und-quellen)
-
----
-
-## Auf einen Blick
-
-- **Alle Spezialbefliegungen seit 2009** (GLAMOS und Rapid Mapping) auf einem 3D-Globus oder
-  einer 2D-Karte in LV95: Orthofotos, Oberflächenmodelle, Reliefschattierungen und
-  Punktwolken.
-- **Zeitachse mit Assets:** Gelbe Markierungen zeigen, wann der Kartenausschnitt beflogen
-  wurde. Ein Klick wechselt auf dieses Datum.
-- **STAC-Suche über mehrere Kataloge** (swisstopo, Planetary Computer, Earth Search …), nach
-  Ausschnitt und Zeitraum; COG und COPC werden direkt als Layer geladen.
-- **Geoprocessing im Browser:** DSM-Differenz, Höhenprofil, Hillshade, Neigung und Exposition,
-  Höhenlinien, Zonenstatistik, Zeitreihen und Punktwolken-Auswertung.
-- **Export mit Metadaten:** Ausdehnung, Bezugssystem, Zeitstand, Herkunft und Lizenz gehen
-  mit, soweit sie bekannt sind.
-- **Schweizer Bezugssysteme:** Lage in LV95 (EPSG:2056), Höhen in LN02 (EPSG:5728).
-- **Ohne Login, API-Key oder GDAL/QGIS-Installation.** Start per Doppelklick; Node.js bringt
-  der Launcher selbst mit.
 
 ---
 
@@ -117,6 +115,12 @@ Achse erscheint, sobald ein Layer mit Zeitstand eingeschaltet ist:
   vorne. Eine Zahl steht für mehrere nahe Assets; jeder Klick geht zum nächsten.
 - **Mausrad** zoomt die Achse, **Doppelklick** zeigt sie wieder ganz.
 
+**Höhenmodelle der ganzen Schweiz:** **swissALTI3D DTM-Raster** (Gelände) und **swissSURFACE3D
+DSM-Raster** (Oberfläche mit Gebäuden und Wald) liegen im STAC als einzelne 1-km-Kacheln. Die App
+setzt sie zu je einem landesweiten Raster zusammen (0.5 m, LV95 / LN02, je Kachel die neuste
+Ausgabe). Beide stehen in den Raster-Werkzeugen zuoberst in der Auswahl, auch wenn der Layer
+ausgeschaltet ist.
+
 **Weitere Schweizer Layer:** SWISSIMAGE 10 cm, Landeskarte farbig, swissALTI3D-Relief
 (DTM-Hillshade), swissSURFACE3D-Relief (DSM-Hillshade) und das Niederschlagsradar von
 MeteoSchweiz.
@@ -150,26 +154,30 @@ Werkzeug schliesst das vorherige.
 | Ansicht | **Bookmarks** | Die aktuelle Ansicht als Bookmark speichern, auf eigene Bookmarks zoomen (Dropdown) |
 | | **Ort / Koordinaten** | Einen Ort nach Namen suchen, zu vorgegebenen Orten springen (ganze Schweiz, Regionen, Städte, Gletscher) oder Koordinaten in WGS 84, LV95 oder LV03 eingeben und hinfliegen |
 | Projektion/Modell, Viewer | | Globus oder 2D-Karte (LV95 und andere), weitere Map-Viewer, Basemap |
-| Daten | **Importieren** | Eigene Dateien (GeoJSON, KML, KMZ, GPX, COG, COPC; auch per Drag & Drop) und Online-Daten laden |
+| Daten | **Importieren** | Eigene Dateien laden, auch per Drag & Drop: GeoTIFF und COG, TIFF mit World-File (`.tfw`, dazu `.prj`), COPC, GeoJSON, KML, KMZ, GPX; dazu Online-Daten |
 | | **Exportieren** | Die Layer des Contents Pane exportieren: Koordinatensystem, Höhensystem (LN02, ellipsoidisch), Ausdehnung, Format, nur selektierte Features; STAC-Dateien auch unverändert oder als GDAL/PDAL-Skript für den Ausschnitt |
 | | **STAC-GLAMOS/RM** | Register «STAC - Item/Asset»: die Collection der Spezialbefliegungen kontrollieren: filtern, prüfen, herunterladen, hinzoomen |
-| | **STAC-Suche** | STAC-Kataloge weltweit durchsuchen: im Ausschnitt oder in einem gezeichneten Perimeter, nach Thema und Datenformat (COG, COPC …). Die Collections stehen nach Thema, die nächsten zuerst; mit der Maus darüber erscheinen GSD, Zeitraum, Format und Lizenz. Gelistet ist nur, was sich als Layer zeigen lässt. Assets lassen sich als Layer laden, auch in anderen EPSG, mit Rückfrage zum Projektionswechsel. Fehlt der EPSG-Code in der Datei, wird er erkannt oder erfragt |
+| | **STAC-Suche** | STAC-Kataloge weltweit durchsuchen und Assets direkt als Layer laden, siehe [STAC-Suche](#stac-suche) |
 | Analyse | **Data-Info** | Einen Datensatz anklicken: Quelle, Stand, Befliegung, Links zum STAC-Item |
 | | **Info-XYZ** | Einen Punkt anklicken: Koordinaten (LV95, WGS 84) und Höhe (LN02) |
 | | **Messen** | Strecke oder Fläche, jeder Wert mit seinem Bezugssystem (siehe [Methoden](#bezugssysteme-und-methoden)) |
 | | **Swipe** | Links und rechts einer verschiebbaren Linie vergleichen, auf dem Globus und in 2D: je Seite alle eingeschalteten Layer frei kombinierbar, dazu eine einzelne Aufnahme |
-| Selection, Create/Edit Features | | Features auswählen, eigene Layer anlegen, zeichnen und bearbeiten |
+| Selection | | Features von Hand, **nach Attribut** oder **nach Lage** auswählen (schneiden, berühren, innerhalb, enthalten, Abstand; Begriffe nach OGC Simple Features / DE-9IM, mit einstellbarer Toleranz) |
+| Create/Edit Features | | Eigene Layer anlegen, zeichnen und bearbeiten, mit Fangen an Stützpunkten und Kanten |
 | Attributtabelle | | Attribute ansehen, Felder bearbeiten und berechnen, Statistik als Grafik |
-| DSM/DTM-Raster Tools | **Hillshade** | Reliefschattierung mit wählbarem Sonnenstand, auch multidirektional |
+| DEM-Raster Tools | **Hillshade** | Reliefschattierung mit wählbarem Sonnenstand, auch multidirektional |
 | | **Neigung & Exposition** | Neigung in Grad oder Prozent, Exposition in Grad |
-| | **DSM-Differenz** | DSM-1 minus DSM-2 zweier Befliegungen (DoD) als temporärer Layer |
+| | **DSM-Differenz** | DSM-1 minus DSM-2 (DoD) als temporärer Layer: zwei Befliegungen, swissALTI3D, swissSURFACE3D oder eigene Raster |
 | | **Höhenprofil** | Gelände und die DSM aller Jahre entlang einer Linie, mit Kennzahlen, PDF und CSV |
 | | **Höhenlinien** | Aus einem Höhenraster im Ausschnitt oder in einem Polygon |
 | | **Punkt-Höhen-Zeitreihe** | Höhe eines Punkts in allen Befliegungen, mit Trend (Sen) und Signifikanz |
 | | **Zonenstatistik** | Höhen, Fläche und Volumen in einem Polygon, auch gegen ein Referenz-DSM; Bericht als Pop-up und PDF mit Kennzahlen (NMAD, Perzentile), Histogramm, Anteilen je Höhenklasse, Karte und Methode |
-| DSM/DTM-PointCloud Tools | **Punktwolke rastern** | DSM, tiefster oder mittlerer Punkt oder Punktdichte je Zelle |
+| DEM-PointCloud Tools | **Punktwolke rastern** | DSM, tiefster oder mittlerer Punkt oder Punktdichte je Zelle |
+| | **TIN** | Dreiecksnetz (Delaunay) oder Thiessen-Polygone mit Schwellenwerten: Höhenraster und Flächen als Layer |
 | | **Statistik, Querprofil** | Dichte, Höhen und Klassen in einem Polygon; Schnitt entlang einer Linie |
 | | **Virtuelle Punktwolke** | Alle Punktwolken im Ausschnitt als VPC für QGIS und PDAL |
+| Simulationen | **Hochwasser** | Wasser aus Quellen oder Regen über einem Höhenmodell: Tiefe, Geschwindigkeit, Intensität, Ankunftszeit |
+| | **Bergsturz** | Fels- oder Gletscherabbruch: Reichweite, Mächtigkeit, Geschwindigkeit, Ablagerung, 3D-Animation |
 | Karte generieren | **Karte erstellen** | Druckbare Karte (A4/A3) mit LV95-Koordinatennetz, als PDF |
 
 Im Pane «Werkzeuge» stehen je Werkzeug die häufigsten Einstellungen. Das Symbol links neben
@@ -195,13 +203,113 @@ Die Farbstufen eines DSM-DIFF (Anzahl, Grenzen, Farben) lassen sich im Pane «Sy
 einstellen. Der Bericht der Zonenstatistik wählt seine Stufen selbst nach der Verteilung der Werte; Karte,
 Histogramm und Tabelle tragen dieselben Farben.
 
-**Zuschneiden (Clipping):** Jedes Werkzeug, das Raster oder Punktwolken flächig auswertet,
-bietet im Dropdown die Polygone aus dem Contents Pane und **Clip-Perimeter zeichnen …** an.
-Gerechnet und ausgegeben werden nur Daten innerhalb des Polygons. Gezeichnete Clip-Perimeter
-gelten für die laufende Sitzung und in allen Werkzeugen.
-
 Die Statusleiste zeigt die Koordinaten des Mauszeigers: mit der Basemap swisstopo 3D über
 der Schweiz in LV95 mit LN02-Höhe, sonst in WGS 84.
+
+### STAC-Suche
+
+Jeder Anbieter nennt und ordnet seine Daten anders. Die STAC-Suche macht daraus **eine** Liste:
+
+- **Ein Wort genügt.** DEM, DSM, DOM, DTM, DGM, DHM, Höhenmodell, Oberflächenmodell, Geländemodell
+  und Terrainmodell gelten als derselbe Begriff und liefern dieselben Collections. Ebenso
+  Orthophoto, Orthofoto, Luftbild und DOP, in Einzahl oder Mehrzahl. Der Name, den ein Anbieter
+  gewählt hat, spielt keine Rolle.
+- **Nur, was da ist und sich zeigen lässt.** Gelistet sind Collections mit Daten im Umkreis der
+  Karte, die sich als Layer öffnen lassen. Die App prüft das im Hintergrund; die Liste passt sich
+  an, bis alle Anbieter geprüft sind (je nach Verbindung wenige Minuten).
+- **Nach Thema geordnet, das Nächste zuerst:** Geländemodelle, Oberflächenmodelle, Punktwolken,
+  Orthophotos, Naturgefahren, Gletscher und weitere.
+- **Filter** nach Datenformat (GeoTIFF/COG, COPC, Shapefile, GeoJSON, KML), Anbieter und Zeitraum.
+- **Gebiet:** Kartenausschnitt oder gezeichneter Perimeter. Liegt im Ausschnitt nichts, sucht die
+  App im Umkreis weiter.
+- **Auskunft vor dem Laden:** Mit der Maus über einer Collection erscheinen Auflösung (GSD),
+  Zeitraum, Format und Lizenz.
+- **Direkt als Layer:** Assets lassen sich in jeder EPSG laden, mit Rückfrage zum
+  Projektionswechsel. Fehlt der EPSG-Code in der Datei, wird er erkannt oder erfragt.
+- **Eigener Katalog:** Die Adresse eines weiteren STAC-Katalogs lässt sich von Hand eingeben.
+
+Auswahl der Anbieter: swisstopo, Kanton Bern, Kärnten, Niedersachsen, EODC (Österreich), Finnland,
+Kanada, Neuseeland, Polar Geospatial Center, OpenTopography, Planetary Computer, Earth Search,
+Copernicus Data Space, NASA LP DAAC, DLR und OpenAerialMap. Manche Kataloge sind zeitweise nicht
+erreichbar oder lassen Zugriffe aus dem Browser nicht zu; deren Daten fehlen dann.
+
+### Hochwasser
+
+Wasser breitet sich in einem Perimeter über ein Höhenmodell aus.
+
+1. **Höhenmodell und Perimeter** wählen oder zeichnen.
+2. **Wasser:** Quellen in der Karte setzen, Regen auf den ganzen Perimeter oder beides.
+   Zufluss und Regen lassen sich aus **aktuellen Messwerten** übernehmen: Abfluss der
+   BAFU-Stationen, Regenmesser und Niederschlagsradar von MeteoSchweiz. Gelistet sind die
+   Stationen im Perimeter; mit der Maus darüber blinkt die Station in der Karte. Die Messwerte
+   sind ungeprüfte Rohdaten und lassen sich mit einem Faktor vergrössern.
+3. **Simulation starten.** Ergebnis: Verlauf der Tiefe (abspielbar), grösste Tiefe und
+   Geschwindigkeit, Intensität und Ankunftszeit, dazu ein Bericht mit PDF und CSV.
+
+Ein Oberflächenmodell enthält Brücken als Dämme. **Durchlass oder Brücke öffnen** senkt das Modell
+dort mit zwei Klicks auf das Bachbett ab.
+
+*Methode:* volle zweidimensionale Flachwassergleichungen (finite Volumen, HLL-Löser nach Toro
+2001; Sohle nach Chen & Noelle 2017), Reibung nach Manning-Strickler, höchstens 16 Mio. Zellen.
+Jede Zelle trägt eine Quellhöhe, nie einen Wert aus einer Pyramidenstufe. Nicht berücksichtigt
+sind Kanalisation, Geschiebe, Schwemmholz, Erosion und Dammbrüche.
+
+### Bergsturz
+
+Eine Masse löst sich aus einem gezeichneten Abbruchgebiet und fliesst ins Tal.
+
+- **Eingaben:** Abbruchgebiet, mittlere Dicke oder Volumen und Art der Masse (Fels, Fels und Eis,
+  Fels auf trockenem Felsuntergrund). Der Perimeter ergibt sich von selbst aus der Reichweite
+  oder wird gezeichnet.
+- **3D-Animation** auf dem Globus mit Sturzmasse, rollenden Blöcken und Staubwolken. Die Masse
+  trägt in der Schweiz die Farben von SWISSIMAGE am Ort des Abbruchs.
+- **Ergebnis:** Mächtigkeit, Geschwindigkeit, Ankunftszeit und Ablagerung als Layer, dazu ein
+  Bericht mit Fahrböschung, Karten und PDF.
+
+*Methode:* Flachwassergleichungen mit Reibung nach Voellmy (Hergarten & Robl 2015); Reibungswerte
+aus der Literatur, für Fels nach Hungr & Evans (1996). Blöcke und Staub dienen nur der Darstellung.
+
+> **Beide Simulationen sind Abschätzungen ohne Kalibrierung** und ersetzen weder eine amtliche
+> Gefahrenkarte noch ein Gutachten.
+
+### Simulieren ausserhalb der Schweiz
+
+Beide Simulationen rechnen mit jedem Höhenraster, das als Layer geladen ist:
+
+1. Karte auf das Gebiet schieben und in der **STAC-Suche** «Höhenmodell» eingeben.
+2. Eine Collection wählen, suchen und das nächste Item **als Layer** zeigen.
+3. **Hochwasser** oder **Bergsturz** öffnen; das Raster steht in der Auswahl *Höhenmodell*.
+
+Ausserhalb der Schweiz rechnet die App in der passenden UTM-Zone. Geprüft am 29.12.2026:
+
+| Gebiet | Höhenmodell | Auflösung | Simulation |
+|---|---|---|---|
+| Himalaya (Indien) | Copernicus DEM GLO-30, Planetary Computer | 30 m | Bergsturz |
+| Norwegen | ArcticDEM, Polar Geospatial Center | 2 m | Bergsturz |
+| Anden (Peru) | Copernicus DEM GLO-30, OpenTopography | 30 m | Hochwasser |
+| Colorado (USA) | USGS 3DEP, Planetary Computer | 10 m | Hochwasser |
+| Mount Kenya | ALOS World 3D, OpenTopography | 30 m | Hochwasser |
+| Neuseeland | ALOS World 3D, OpenTopography | 30 m | Hochwasser |
+
+- **Die Auflösung entscheidet.** 30 m genügen für einen grossen Bergsturz oder ein breites Tal,
+  nicht für einen Bach oder ein Quartier.
+- Die weltweiten Modelle sind meist **Oberflächenmodelle**: Wald und Häuser wirken wie Gelände.
+- Eine Rechnung nutzt **ein** Raster; das Gebiet muss darin liegen. Weltweite Modelle sind in
+  Kacheln von 1° × 1° geteilt.
+- Aktuelle Messwerte und die Karten im Bericht gibt es nur in der Schweiz. Kennzahlen, Diagramme,
+  Layer und 3D-Animation gibt es überall.
+
+### Perimeter und Ergebnisse
+
+- **Zuschneiden:** Jedes Werkzeug, das Raster oder Punktwolken flächig auswertet, bietet die
+  Polygone aus dem Contents Pane und das Zeichnen eines neuen Perimeters an. Gerechnet und
+  ausgegeben werden nur Daten innerhalb des Polygons.
+- **Gezeichnete Perimeter sind Layer:** Die App fragt nach einem Namen und legt den Perimeter unter
+  *Temporäre Layer › Zeichnungen* ab. Dort lässt er sich umbenennen, bearbeiten, exportieren und
+  in jedem anderen Werkzeug wieder verwenden.
+- **Ergebnisse** stehen je Rechnung in einer eigenen Gruppe **Analyse-*Name*** und lassen sich wie
+  jeder Layer symbolisieren und exportieren. Sie bleiben für die Sitzung oder, mit
+  *Projekt speichern unter*, in der Projektdatei.
 
 ### Höhenprofil
 
@@ -222,11 +330,12 @@ eigenes Register «Höhenprofil – NAME».
 
 ### DSM-Differenz
 
-DSM-1 minus DSM-2 auf einem gemeinsamen Raster in LV95 («DEM of Difference»).
+DSM-1 minus DSM-2 auf einem gemeinsamen Raster («DEM of Difference»), in der Schweiz in LV95, sonst
+in UTM.
 
-- **Raster:** Zellgrösse 0.5 bis 20 m (Vorgabe: die feinste mit höchstens 16 Mio. Zellen),
-  Ursprung auf Vielfache der Zellgrösse ausgerichtet; Ergebnisse verschiedener Läufe sind
-  also deckungsgleich.
+- **Raster:** Zellgrösse 0.5 bis 20 m (Vorgabe: die feinste mit höchstens 64 Mio. Zellen).
+  In der Originalauflösung gilt das Gitter des DSM und nichts wird interpoliert, sonst
+  Vielfache der Zellgrösse; Ergebnisse verschiedener Läufe sind also deckungsgleich.
 - **Abtastung:** je COG die Übersichtsstufe passend zur Zellgrösse, bilinear in der
   Zellmitte.
 - **Darstellung:** feste Klassen 1, 2, 3, 5, 7, 10, 20 und 50 m; |Δh| < 1 m bleibt
@@ -234,6 +343,14 @@ DSM-1 minus DSM-2 auf einem gemeinsamen Raster in LV95 («DEM of Difference»).
   «Reds»/«Greens»).
 - **Export:** COG oder TIFF mit World-File (`.tfw`), beide in LV95.
 - Eine Nachweisgrenze (Level of Detection) ist nicht abgezogen; siehe Wheaton et al. (2010).
+
+### TIN
+
+Aus den Punkten einer Punktwolke entsteht ein Dreiecksnetz (**Delaunay**) oder ein Netz aus
+**Thiessen-Polygonen** (Voronoi). Schwellenwerte für Kantenlänge, Neigung, Ausreisser und
+Höhentoleranz halten falsche Dreiecke fern, z. B. über Lücken oder am Rand. Ausgegeben werden ein
+Höhenraster und, bis 200 000 Flächen, die Dreiecke bzw. Zellen als Layer, exportierbar auch als
+3D-Shapefile. Gelesen wird etwas über den Perimeter hinaus, damit das Netz am Rand stimmt.
 
 ### STAC - Item/Asset
 
@@ -299,17 +416,17 @@ Angaben zusätzlich in sich (`gdalinfo`). Unbekannte Angaben bleiben leer.
 Die App läuft ganz im Browser (JavaScript). GDAL und PDAL werden weder mitgeliefert noch
 online aufgerufen. Stattdessen:
 
-- **COG:** ein eigener, schlanker Leser (`tells-eye-view/src/data/cogReader.js`) für das
-  Profil, das swisstopo ausliefert: gekachelt, LZW/Deflate/JPEG, Übersichtsstufen,
-  Georeferenz. Alles andere lehnt er mit klarer Meldung ab.
+- **COG und GeoTIFF:** ein eigener, schlanker Leser (`tells-eye-view/src/data/cogReader.js`,
+  `chunkTiff.js`): Kacheln oder Streifen, LZW, Deflate, JPEG, PackBits oder unkomprimiert, 1 bis
+  64 Bit, beliebig viele Bänder, mit oder ohne Übersichten, Georeferenz aus der Datei oder dem
+  World-File. Nicht lesbar sind ZSTD, LERC, WebP und gedrehte Bilder; die App meldet das.
 - **COPC/LAZ:** die Bibliotheken [`copc`](https://github.com/connormanning/copc.js) (MIT) und
   [`laz-perf`](https://github.com/hobuinc/laz-perf) (Apache 2.0, als WebAssembly).
 - **Transformationen:** eigene Umsetzung der swisstopo-Formeln (siehe oben) statt PROJ.
 - **Gelände entlang einer Linie:** Profildienst `api3.geo.admin.ch`.
 
-Der Preis: Die eigenen Leser können weniger als GDAL (z. B. keine Streifen-TIFFs). Für die
-Produkte von swisstopo reicht es; für allgemeine Daten bleibt GDAL/PDAL das Werkzeug, darum
-der Skript-Export.
+Der Preis: Die eigenen Leser können weniger als GDAL. Wer ganze Datensätze umrechnen will, nimmt
+weiterhin GDAL/PDAL; dafür gibt es den Skript-Export.
 
 **Normen und Formate:** STAC 1.0.0, OGC WMS 1.3.0 / WMTS, OGC Cloud Optimized GeoTIFF,
 COPC 1.0 (LAS 1.4), OGC 3D Tiles.
@@ -360,8 +477,8 @@ links das Contents Pane mit zugeklappten Gruppen, alle Layer aus, Blick schräg 
 Aletschgletscher. Danach kreist die Kamera um den Gletscher und geht dabei in die 2D-Karte über
 (LV95, SWISSIMAGE, Gitternord oben);
 wer vorher klickt oder scrollt, bleibt auf dem Globus. Das Intro lässt sich unter
-*Einstellungen › Allgemein* abschalten; dort lässt sich auch die Oberfläche von dunkel auf hell
-umstellen. Ein Neuladen behält die eigene Layer-Wahl, ein geteilter Link seinen
+*Einstellungen › Allgemein* abschalten; dort lässt sich auch die Oberfläche von hell auf dunkel
+umstellen und die Darstellung der LV95-Koordinaten (Nachkommastellen, Trennzeichen) wählen. Ein Neuladen behält die eigene Layer-Wahl, ein geteilter Link seinen
 Zustand (`?welcome=0` startet ohne, `?welcome=1` wendet die Ansicht erneut an).
 
 1. **Daten zeigen:** Im Contents Pane *Schweiz › swisstopo › Spezialbefliegungen - GLAMOS*
@@ -373,7 +490,11 @@ Zustand (`?welcome=0` startet ohne, `?welcome=1` wendet die Ansicht erneut an).
    oder über **STAC - Item/Asset › Zoom to Asset**.
 4. **Analysieren:** **Höhenprofil** über die Gletscherzunge ziehen und die DSM mehrerer Jahre
    vergleichen, oder mit **DSM-Differenz** den Höhenverlust flächig rechnen.
-5. **Weitergeben:** Profil als PDF, Differenz als COG, Karte über **Karte erstellen**,
+5. **Daten suchen:** In der **STAC-Suche** «Höhenmodell» oder «Luftbild» eingeben, eine Collection
+   wählen und ein Asset als Layer laden, auch ausserhalb der Schweiz.
+6. **Simulieren:** **Hochwasser** öffnen, einen Perimeter um ein Dorf zeichnen, eine Quelle in den
+   Bach setzen und die Simulation starten.
+7. **Weitergeben:** Profil als PDF, Differenz als COG, Karte über **Karte erstellen**,
    Ansicht über **Link kopieren**.
 
 ---
@@ -432,12 +553,15 @@ TellsAuge/
 ├─ bat/
 │  ├─ TellsAuge.bat          Startskript (ruft main/main.py)
 │  └─ Verknuepfung-erneuern.bat
+├─ docs/bilder/              Bilder dieser Datei
 ├─ ico/TellsAuge.ico         Icon der Verknüpfung
 ├─ main/main.py              Launcher (Konfiguration oben in der Datei)
 ├─ stac/stac_bridge.py       lokale Brücke zum STAC-Monitor
 ├─ stac-monitor/             STAC-Monitor (eigenes Tool, auch als Tkinter-GUI nutzbar)
 ├─ tells-eye-view/           die App: Mod von God's Eye View (Vue 3, CesiumJS, Vite)
 │  ├─ src/geoprocessing/     Höhenprofil, DSM-Differenz, Swipe, Messen, Export
+│  ├─ src/gisTools/          STAC-Suche, Raster- und Punktwolken-Werkzeuge, TIN, Zonenstatistik
+│  ├─ src/simulation/        Hochwasser und Bergsturz (Rechenkern für CPU und GPU)
 │  ├─ src/layers/swissSpecialFlights/   Layer der Spezialbefliegungen (STAC, COG, COPC)
 │  ├─ src/data/              COG-Leser, LV95/LN02-Transformationen
 │  ├─ node_modules/          installierte Pakete (nicht im Repo)
@@ -576,6 +700,13 @@ Die App verlangt Node **24.x (≥ 24.14) oder 26.x** (`engines` in
 - Wheaton, J. M., Brasington, J., Darby, S. E. & Sear, D. A. (2010): Accounting for
   uncertainty in DEMs from repeat topographic surveys. *Earth Surface Processes and
   Landforms* 35, 136–156.
+- Toro, E. F. (2001): *Shock-Capturing Methods for Free-Surface Shallow Flows.* Wiley.
+- Chen, G. & Noelle, S. (2017): A new hydrostatic reconstruction scheme based on subcell
+  reconstructions. *SIAM Journal on Numerical Analysis* 55(2), 758–784.
+- Hergarten, S. & Robl, J. (2015): Modelling rapid mass movements using the shallow water
+  equations in Cartesian coordinates. *Natural Hazards and Earth System Sciences* 15, 671–685.
+- Hungr, O. & Evans, S. G. (1996): Rock avalanche runout prediction using a dynamic model.
+  *Proc. 7th International Symposium on Landslides*, 233–238.
 - Brewer, C. A. (2003): ColorBrewer, [colorbrewer2.org](https://colorbrewer2.org).
 - STAC Specification 1.0.0, [stacspec.org](https://stacspec.org); COPC 1.0,
   [copc.io](https://copc.io); OGC Cloud Optimized GeoTIFF Standard (2023).

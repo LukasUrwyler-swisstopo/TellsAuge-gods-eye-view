@@ -6,7 +6,9 @@ import { INSIDE, OUTSIDE, WALL, createCpuSolver } from './shallowWater.js';
 import { runFlood } from './floodRun.js';
 import { buildFloodModel, cellAt, floodResults, intensityClass, openCulvert, scaleTop } from './floodModel.js';
 import { createFloodTool, floodGrid, frameDepth, hydrographOf, rainRateOf } from './floodTool.js';
-import { flowChartSvg, flowSeries } from './floodView.js';
+import { flowSeries } from './floodView.js';
+import { depthClasses } from './floodReport.js';
+import { chartSvg, simulationReportPdf } from './simulationReport.js';
 import { lv95ToWgs84 } from '../data/lv95.js';
 
 const E0 = 2_600_000;
@@ -74,7 +76,7 @@ test('Gitter, Zeitbild, Regen, Ganglinie und Diagramm', () => {
   assert.throws(() => hydrographOf({ inflowShape: 'custom', inflowPoints: 'x' }, 'inflow'));
   const series = flowSeries([{ time: 60, rate: 5, outflow: 0, stored: 300 }, { time: 120, rate: 5, outflow: 120, stored: 480 }]);
   assert.deepEqual(series.map((entry) => entry.outflow), [0, 2]);
-  assert.match(flowChartSvg(series), /^<svg/);
+  assert.match(chartSvg({ series, unit: 'm³/s', axis: 'h', clock: String, lines: [{ key: 'inflow', label: 'Zufluss', color: [0, 0, 0] }, { key: 'outflow', label: 'Abfluss', color: [9, 9, 9], dash: true }] }), /^<svg/);
 });
 
 /** Worker im selben Faden, mit dem Rechenkern der CPU. */
@@ -104,6 +106,15 @@ function fakeWorker() {
   return worker;
 }
 
+/** Messwerte: Abfluss im Perimeter und daneben, Regen ebenso; dort regnet es. */
+const NOW = Date.UTC(2026, 11, 29, 18, 10);
+const place = (x, y) => (([lon, lat]) => ({ lon, lat, time: NOW }))(lv95ToWgs84(x, y));
+const fakeGauges = () => ({
+  discharge: async () => [{ id: 'bafu:2', name: 'Nebenan', water: 'Emme', flow: 2, ...place(E0 + 900, N0) }, { id: 'bafu:1', name: 'Ort', water: 'Aare', flow: 0.25, ...place(E0 + 12, N0 - 20.5) }],
+  rain: async () => [{ id: 'smn:A', name: 'Trocken', rain: 0, ...place(E0 + 20, N0 - 20) }, { id: 'smn:B', name: 'Nebenan', rain: 3, ...place(E0 + 500, N0) }],
+  radar: async () => ({ id: 'radar', rain: 7.5, time: NOW }),
+});
+
 function setup() {
   // Rinne, die nach Osten fällt (2 %), 60 × 30 m.
   const terrain = { ...grid(70, 40, 1, (c, r) => 500 - 0.02 * c + 0.05 * Math.abs(r - 20)), epsg: 2056 };
@@ -126,14 +137,17 @@ function setup() {
     area: () => ({ lv95, wgs84: [...toLonLat([lv95[0], lv95[1]]), ...toLonLat([lv95[2], lv95[3]])] }),
     publish: (id, view) => (views[id] = view),
     toast: () => {},
+    requestExport: (request) => (ctx.exported = request),
     showFloodMarks: (marks) => (ctx.marks = marks),
+    flashPoint: (point) => (ctx.flash = point),
+    flashBox: (box) => (ctx.flashedBox = box),
     addAnalysisResult(entry) {
       const id = `r${results.size + 1}`;
       results.set(id, { visible: true, ...entry });
       return id;
     },
   };
-  const tool = createFloodTool(ctx, { createWorker: fakeWorker });
+  const tool = createFloodTool(ctx, { createWorker: fakeWorker, gauges: fakeGauges() });
   const view = () => views['flood-sim'];
   const settled = async () => {
     for (let i = 0; i < 4000 && view().busy; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -177,7 +191,10 @@ test('Werkzeug: Höhenmodell, Polygon, Quelle, Rechnung, Ergebnisse, Zeitregler'
   assert.equal(top.grid.epsg, 2056);
   assert.match(top.method, /Toro 2001/);
   // 500 l/s während 3 min = 90 m³; die Bilanz geht auf.
-  const row = (label) => view().rows.find((entry) => entry.label === label)?.value;
+  // Die Kennzahlen stehen im Bericht, nicht mehr im Werkzeug.
+  assert.equal(view().rows, undefined);
+  const { report } = view();
+  const row = (label) => [...report.base, ...report.figures.flatMap((group) => group.rows)].find((entry) => entry.label === label)?.value;
   assert.match(row('Water supplied'), /^90/);
   assert.match(row('Balance error'), /^[-−]?0(\.0\d?)? %$/);
   // Das Wasser folgt der Rinne nach Osten und verlässt den Perimeter.
@@ -185,6 +202,20 @@ test('Werkzeug: Höhenmodell, Polygon, Quelle, Rechnung, Ergebnisse, Zeitregler'
   assert.ok(g.values[cellAt(g, E0 + 50, N0 - 20.5)] > 0.02);
   assert.ok(Number.isNaN(g.values[cellAt(g, E0 + 30, N0 - 7)]));
   assert.ok(!/^0 m³/.test(row('Flowed out over the edge')));
+
+  assert.match(report.svg, /^<svg/);
+  assert.match(row('Heights'), /original cells/);
+  assert.equal(report.maps.length, 1, 'ohne Canvas nur die Lage des Perimeters');
+  tool.action('reportClose');
+  assert.equal(view().report, null);
+  assert.ok(view().actions.some((action) => action.id === 'report'));
+  tool.action('report');
+  assert.equal(view().report, report);
+  tool.action('reportPdf');
+  assert.equal(ctx.exported.kind, 'files');
+  const pdf = await simulationReportPdf(report, { renderMap: async () => { throw new Error('offline'); } });
+  assert.equal(String.fromCharCode(...pdf.slice(0, 5)), '%PDF-');
+  assert.ok(pdf.length > 5000);
 
   // Zeitregler: zeigt den Verlauf statt der grössten Tiefe.
   assert.equal(fieldOf(view(), 'frame').max, 9);
@@ -225,5 +256,71 @@ test('Werkzeug: Regen, anhalten behält das Bisherige; falsche Ganglinie wird ge
   await settled();
   assert.equal(view().message.kind, 'warn');
   assert.equal(results.size, 5);
+  tool.destroy();
+});
+
+test('Tiefenklassen: Fläche und Volumen', () => {
+  const rows = depthClasses(Float32Array.of(Number.NaN, 0.25, 0.3, 1.5, 3), 2);
+  assert.deepEqual(rows.map((row) => row.area), [4, 4, 0, 4, 4]);
+  assert.equal(rows[3].volume, 6);
+});
+
+test('Messwerte: übernehmen, vervielfachen und von Hand ändern', async () => {
+  const { ctx, tool, view, settled } = setup();
+  tool.open();
+  await tool.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const gauge = fieldOf(view(), 'gaugeFlow');
+  assert.deepEqual(gauge.options.map((option) => option.value), ['', 'bafu:1'], 'nur Stationen im Perimeter');
+  // Unter dem Zeiger im Dropdown: die Station blinkt in der Karte.
+  tool.action(gauge.hover, 'bafu:1');
+  assert.equal(ctx.flash.label, 'Aare – Ort');
+  assert.ok(ctx.flash.lon > 7 && ctx.flash.lat > 46);
+  tool.action(gauge.hover, null);
+  assert.equal(ctx.flash, null);
+  // Station im Perimeter: die Quelle steht gleich dort, mit dem gemessenen Abfluss in l/s.
+  tool.field('gaugeFlow', 'bafu:1');
+  assert.equal(ctx.marks.points.length, 1);
+  assert.equal(fieldOf(view(), 'flow:0').value, 250);
+  assert.match(fieldOf(view(), 'flow:0').hint, /Aare – Ort/);
+  tool.field('boost', 3);
+  assert.equal(fieldOf(view(), 'flow:0').value, 750);
+  tool.field('flow:0', 900);
+  assert.equal(fieldOf(view(), 'flow:0').value, 900);
+
+  tool.field('water', 'both');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const rain = fieldOf(view(), 'gaugeRain');
+  assert.deepEqual(rain.options.map((option) => option.value), ['', 'radar', 'smn:A']);
+  tool.action(rain.hover, 'radar');
+  assert.equal(ctx.flash, null);
+  assert.equal(ctx.flashedBox.length, 4, 'das Radar gilt für den ganzen Perimeter');
+  tool.field('gaugeRain', 'radar');
+  assert.equal(fieldOf(view(), 'rain').value, 22.5, '7.5 mm/h mal 3');
+  // Kein Regen gemessen: der Wert bleibt, mit Hinweis.
+  tool.field('gaugeRain', 'smn:A');
+  assert.equal(fieldOf(view(), 'rain').value, 22.5);
+  assert.equal(view().message.kind, 'info');
+  tool.field('inflowMinutes', 1);
+  tool.field('rainMinutes', 1);
+  tool.field('duration', 2);
+  tool.action('compute');
+  await settled();
+  assert.match(view().report.base.find((entry) => entry.label === 'Water source').value, /measured: 0\.25 m³\/s/);
+  assert.ok(view().report.method.some((text) => /unchecked raw data/.test(text)));
+  tool.destroy();
+});
+
+test('Perimeter umgeformt: die Stationen im neuen Umriss, sonst ein Hinweis', async () => {
+  const { ctx, tool, view, toLonLat } = setup();
+  tool.open();
+  await tool.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(fieldOf(view(), 'gaugeFlow').options.length, 2);
+  const [area] = ctx.annotations.list();
+  area.ring = box(E0 + 30, N0 - 35, E0 + 65, N0 - 5).map(toLonLat);
+  tool.present();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(fieldOf(view(), 'gaugeFlow').options.map((option) => option.label), ['No station in the perimeter']);
   tool.destroy();
 });

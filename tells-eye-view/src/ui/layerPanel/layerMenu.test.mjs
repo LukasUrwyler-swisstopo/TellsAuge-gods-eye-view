@@ -20,6 +20,12 @@ test('Vektor-Layer: Kopieren, Entfernen, Tabelle, Zoom, Auswahl, Editieren, Abfr
   assert.equal(items.filter((item, i) => item.separator && items[i + 1]?.separator).length, 0);
 });
 
+test('Zeichnung (auch der Perimeter eines Werkzeugs): umbenennen, editieren, exportieren', () => {
+  const sub = { id: 'a1', visible: true, renamable: true, zoomable: true, exportable: true };
+  const items = layerMenu({ layerId: 'drawings', subId: 'a1', item: {}, sub }, { vector: { ...vector, id: 'drawings' }, symbologyKey: 'vector:drawings', exportable: true, run });
+  assert.deepEqual(ids(items), ['remove', 'rename', 'select-feature', 'table', 'edit', 'zoom', 'symbology', 'export', 'properties']);
+});
+
 test('Raster: Werkzeuge nur für Höhen; Katalog-Layer: einschalten statt entfernen', () => {
   const sub = { id: 'import-1', visible: true, copyable: true, zoomable: true };
   const items = layerMenu({ layerId: 'imported-layers', subId: 'import-1', item: {}, sub }, { rasterTools: [{ id: 'hillshade', label: 'H', icon: 'landscape' }], run });

@@ -8,7 +8,8 @@ import { oriented, pathLength, polygonsOf, signedArea2 } from './features.js';
  * Fläche (Polygon, Typ 5), Linie (PolyLine, Typ 3) und Punkt (Typ 1)
  * getrennt. Je Typ entstehen .shp, .shx, .dbf (dBASE III, UTF-8), .prj
  * (ESRI-WKT) und .cpg. Äussere Ringe stehen im Uhrzeigersinn, Löcher dagegen,
- * wie die Spezifikation es verlangt.
+ * wie die Spezifikation es verlangt. Hat jeder Punkt eine Höhe (TIN), sind es
+ * die Z-Typen 11, 13 und 15; Masse (M) werden nicht geschrieben.
  *
  * Attribute: ID, NAME, TYP, FARBE und in metrischen Bezugssystemen
  * FLAECHE_M2 und UMFANG_M (Flächen) bzw. LAENGE_M (Linien), planar im
@@ -17,12 +18,21 @@ import { oriented, pathLength, polygonsOf, signedArea2 } from './features.js';
  */
 
 const SHAPE_TYPE = Object.freeze({ polygon: 5, line: 3, point: 1 });
+/** Zuschlag der Z-Typen (PointZ 11, PolyLineZ 13, PolygonZ 15). */
+const Z_TYPE = 10;
+/** "Kein Mass" nach der Spezifikation: kleiner als -1e38. */
+const NO_MEASURE = -1e39;
 
 /** Geometrie ins Ziel-Bezugssystem; Polygone mit Shapefile-Drehrichtung. */
 function projectParts(feature, project) {
-  const map = (points) => points.map(([lon, lat]) => project(lon, lat));
+  // Die Höhe bleibt, wie sie ist (dritte Koordinate).
+  const map = (points) =>
+    points.map(([lon, lat, z]) => {
+      const [x, y] = project(lon, lat);
+      return Number.isFinite(z) ? [x, y, z] : [x, y];
+    });
   const { geometry } = feature;
-  if (geometry.type === 'Point') return [[project(...geometry.coordinates)]];
+  if (geometry.type === 'Point') return [map([geometry.coordinates])];
   if (geometry.type === 'LineString') return [map(geometry.coordinates)];
   const parts = [];
   for (const rings of polygonsOf(geometry)) {
@@ -48,14 +58,26 @@ function bounds(points) {
   return [xMin, yMin, xMax, yMax];
 }
 
-/** Die 100 Byte des Dateikopfs (.shp und .shx). */
-function writeHeader(view, fileBytes, shapeType, box) {
+/** Kleinste und grösste Höhe. */
+function heightRange(points) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const [, , z] of points) {
+    if (z < min) min = z;
+    if (z > max) max = z;
+  }
+  return [min, max];
+}
+
+/** Die 100 Byte des Dateikopfs (.shp und .shx); `heights` nur bei Z-Typen. */
+function writeHeader(view, fileBytes, shapeType, box, heights) {
   view.setInt32(0, 9994, false);
   view.setInt32(24, fileBytes / 2, false);
   view.setInt32(28, 1000, true);
   view.setInt32(32, shapeType, true);
   box.forEach((value, index) => view.setFloat64(36 + index * 8, value, true));
-  // Z und M: nicht verwendet.
+  heights?.forEach((value, index) => view.setFloat64(68 + index * 8, value, true));
+  // M: nicht verwendet.
 }
 
 /** Text in UTF-8, auf `bytes` gekürzt, ohne ein Zeichen zu zerschneiden. */
@@ -144,17 +166,20 @@ export function attributeFields(features, taken = []) {
  */
 export function writeShapefile(features, crs) {
   const kind = features[0]?.kind;
-  const shapeType = SHAPE_TYPE[kind];
-  if (!shapeType || features.some((feature) => feature.kind !== kind))
+  if (!SHAPE_TYPE[kind] || features.some((feature) => feature.kind !== kind))
     throw new Error('A shapefile holds one geometry type');
   const projected = features.map((feature) => projectParts(feature, crs.project));
   const allPoints = projected.flat(2);
   const box = bounds(allPoints);
+  const withZ = allPoints.length > 0 && allPoints.every((point) => point.length > 2);
+  const isPoint = kind === 'point';
+  const shapeType = SHAPE_TYPE[kind] + (withZ ? Z_TYPE : 0);
+  const heights = withZ ? heightRange(allPoints) : null;
   // Inhaltslängen in Byte je Datensatz.
   const contents = projected.map((parts) => {
-    if (shapeType === SHAPE_TYPE.point) return 20;
+    if (isPoint) return withZ ? 36 : 20;
     const points = parts.reduce((sum, part) => sum + part.length, 0);
-    return 44 + 4 * parts.length + 16 * points;
+    return 44 + 4 * parts.length + 16 * points + (withZ ? 16 + 8 * points : 0);
   });
   const shpBytes = 100 + contents.reduce((sum, length) => sum + 8 + length, 0);
   const shxBytes = 100 + 8 * contents.length;
@@ -162,8 +187,8 @@ export function writeShapefile(features, crs) {
   const shx = new ArrayBuffer(shxBytes);
   const shpView = new DataView(shp);
   const shxView = new DataView(shx);
-  writeHeader(shpView, shpBytes, shapeType, box);
-  writeHeader(shxView, shxBytes, shapeType, box);
+  writeHeader(shpView, shpBytes, shapeType, box, heights);
+  writeHeader(shxView, shxBytes, shapeType, box, heights);
   let at = 100;
   projected.forEach((parts, index) => {
     shxView.setInt32(100 + index * 8, at / 2, false);
@@ -172,10 +197,15 @@ export function writeShapefile(features, crs) {
     shpView.setInt32(at + 4, contents[index] / 2, false);
     at += 8;
     shpView.setInt32(at, shapeType, true);
-    if (shapeType === SHAPE_TYPE.point) {
-      shpView.setFloat64(at + 4, parts[0][0][0], true);
-      shpView.setFloat64(at + 12, parts[0][0][1], true);
-      at += 20;
+    if (isPoint) {
+      const [x, y, z] = parts[0][0];
+      shpView.setFloat64(at + 4, x, true);
+      shpView.setFloat64(at + 12, y, true);
+      if (withZ) {
+        shpView.setFloat64(at + 20, z, true);
+        shpView.setFloat64(at + 28, NO_MEASURE, true);
+      }
+      at += contents[index];
       return;
     }
     const points = parts.flat();
@@ -194,6 +224,12 @@ export function writeShapefile(features, crs) {
       shpView.setFloat64(pointAt, x, true);
       shpView.setFloat64(pointAt + 8, y, true);
       pointAt += 16;
+    }
+    if (withZ) {
+      for (const value of [...heightRange(points), ...points.map((point) => point[2])]) {
+        shpView.setFloat64(pointAt, value, true);
+        pointAt += 8;
+      }
     }
     at = pointAt;
   });

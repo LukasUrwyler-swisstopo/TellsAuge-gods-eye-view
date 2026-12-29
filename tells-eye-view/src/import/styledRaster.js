@@ -1,4 +1,5 @@
 import * as Cesium from 'cesium';
+import { WEB_MERCATOR } from '../data/webMercatorScheme.js';
 import { mercatorTileBounds, mercatorTileLattice } from '../data/lv95.js';
 import { bandCount, bandStats, cogBox, readBandTile, typeRange } from '../data/cogBands.js';
 import { rampRgb } from '../data/colorRamps.js';
@@ -124,6 +125,8 @@ const MAX_FULL_TILES = 36;
  * @param {number} tilePixel Pixelgrösse der Kartenkachel im System des Rasters
  */
 export function tooCoarse(stage, tilePixel) {
+  // Mosaik aus vielen Dateien (data/swissHeightMosaic.js): eigene Grenze.
+  if (stage.coarsestMapTile) return tilePixel * TILE > stage.coarsestMapTile;
   const count = (size, pixel) => Math.ceil((tilePixel * TILE) / (size * pixel)) + 1;
   return count(stage.tileWidth, stage.pixelSize) * count(stage.tileHeight, stage.pixelSizeY ?? stage.pixelSize) > MAX_FULL_TILES;
 }
@@ -253,7 +256,7 @@ export function createStyledProvider({ cog, crs, style, tiles, bbox, maximumLeve
   // Ohne Kontext käme das Canvas als schwarze statt durchsichtige Textur an.
   empty.getContext('2d');
   return {
-    tilingScheme: new Cesium.WebMercatorTilingScheme(),
+    tilingScheme: WEB_MERCATOR,
     rectangle: Cesium.Rectangle.fromDegrees(bbox[0], Math.max(-85, bbox[1]), bbox[2], Math.min(85, bbox[3])),
     tileWidth: TILE,
     tileHeight: TILE,

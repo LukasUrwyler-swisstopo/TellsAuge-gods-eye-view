@@ -1461,6 +1461,60 @@ option.is-strong {
 .tool-pane button .material-symbols-outlined {
   font-size: 16px;
 }
+/* Auswahlliste mit Meldung des Eintrags unter dem Zeiger (HoverSelect.vue): wie ein <select>. */
+.tool-pane button.hover-select:not(.tool-pane-icon) {
+  justify-content: space-between;
+  width: 100%;
+  height: 28px;
+  padding: 0 6px;
+  background: var(--agp-field, #1f1f1f);
+  text-align: start;
+}
+.hover-select > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hover-select > svg {
+  flex: 0 0 auto;
+}
+.hover-select-list {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  max-width: min(460px, calc(100vw - 8px));
+  margin: 0;
+  padding: 2px 0;
+  overflow: hidden auto;
+  border: 1px solid var(--agp-edge, #5a5a5a);
+  background: var(--agp-pane, #2b2b2b);
+  color: var(--agp-text, #e2e2e2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  font: 400 12px/1.3 var(--agp-font, sans-serif);
+}
+.hover-select-group {
+  padding: 4px 8px 2px;
+  font-weight: 600;
+}
+.hover-select-option {
+  padding: 3px 8px;
+  cursor: default;
+}
+.hover-select-option.is-grouped {
+  padding-inline-start: 18px;
+}
+.hover-select-option[aria-selected='true'] {
+  font-weight: 600;
+}
+.hover-select-option.is-active {
+  background: var(--agp-blue-fill, #1d4f7b);
+  color: var(--agp-on-fill, #fff);
+}
+.hover-select-option[aria-disabled='true'] {
+  opacity: 0.45;
+}
 .tool-pane-range {
   display: flex;
   flex-direction: column;
@@ -1721,11 +1775,16 @@ option.is-strong {
     transform: none !important;
     gap: 14px;
   }
+  /* Links steht die Lage der Kamera: die Kurzform der Ansicht gibt nach. */
+  &:not(.gev-map2d) #cursor-readout {
+    max-width: calc(100vw - var(--agp-left-w) - var(--agp-right-w) - 490px);
+  }
   .cursor-readout-group + .cursor-readout-group {
     padding-inline-start: 14px;
     border-inline-start: 1px solid var(--agp-line);
   }
   .cursor-readout-pointer {
+    flex: none;
     display: inline-flex;
     align-items: center;
     gap: 14px;
@@ -1736,6 +1795,7 @@ option.is-strong {
     gap: 8px;
   }
   .cursor-readout-view {
+    min-width: 0;
     max-width: 34vw;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1824,6 +1884,13 @@ option.is-strong {
 .zonal-report.has-map .zonal-report-location {
   position: sticky;
   top: 0;
+}
+/* Mehrere Karten untereinander laufen mit dem Text mit. */
+.zonal-report.has-map .zonal-report-location.is-many {
+  position: static;
+}
+.zonal-report-location .zonal-report-map + .zonal-report-map {
+  margin-top: 16px;
 }
 /* Der Bericht ist länger als das Fenster: Die Knöpfe bleiben sichtbar. */
 .zonal-report.has-map .tool-pane-actions--end {

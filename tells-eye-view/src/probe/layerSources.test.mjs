@@ -21,7 +21,7 @@ const PANEL_LAYERS = [
   'gnss-integrity', 's2-ghostmaps', 'wildlife-sightings', 'air-quality', 'wind',
   'weather-radar', 'weather-satellite', 'weather-lightning', 'weather-cyclones',
   'directions', 'osm-places', 'radio', 'ch-swissimage', 'ch-landeskarte',
-  'ch-swissalti3d-relief', 'ch-swisssurface3d-relief', 'ch-meteoswiss-radar',
+  'ch-swissalti3d-relief', 'ch-swisssurface3d-relief', 'ch-swissalti3d-raster', 'ch-swisssurface3d-raster', 'ch-meteoswiss-radar',
   'ch-glamos-dsm', 'ch-glamos-dsm-raster', 'ch-glamos-pointcloud', 'ch-glamos-dop', 'ch-rm-dsm', 'ch-rm-dsm-raster',
   'ch-rm-pointcloud', 'ch-rm-dop',
 ];

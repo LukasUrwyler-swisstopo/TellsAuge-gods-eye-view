@@ -1013,7 +1013,7 @@ export function createImportedLayers({
           info: `${entry.origin === 'local' ? t('Local file') : t('Online')} · ${entry.info}`,
           source: entry.origin === 'local' ? { place: 'local', path: entry.fileName ?? entry.name } : { place: 'online', path: entry.url },
           copyable: true,
-          // Eingang der DSM/DTM-Werkzeuge (rechte Maustaste).
+          // Eingang der DEM-Werkzeuge (rechte Maustaste).
           heights: entry.kind === 'cog' && entry.descriptor.product === 'dsmRaster',
           exportLabel: t('Export {name}', { name: entry.name }),
           onExport: () => requestExport(exportOf(entry)),

@@ -486,7 +486,12 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
 
   /** Das Gebiet in WGS 84 nach der Wahl "Ausdehnung". */
   function extentWgs84() {
-    if (state.extent === 'view') return viewArea()?.wgs84 ?? null;
+    // Landesweite Mosaike (`viewOnly`) nie als Ganzes: Zehntausende Dateien.
+    if (state.extent === 'view' || (state.extent === 'full' && state.descriptor.viewOnly)) {
+      const box = viewArea()?.wgs84 ?? null;
+      if (!box && state.descriptor.viewOnly) throw new Error(t('The map view could not be determined.'));
+      return box;
+    }
     if (state.extent.startsWith('area:')) return areas().find((area) => `area:${area.id}` === state.extent)?.bbox ?? null;
     return null;
   }

@@ -124,7 +124,13 @@ export function createBandSampler(cog, levelIndex, band = 0, { fetchImpl, signal
     return bilinearAt(pixel, (x - cog.originX) / sx - 0.5, (cog.originY - y) / sy - 0.5, edge !== 'nan');
   }
 
-  return { level, prefetch, prefetchAt, pixel, sample };
+  /** Kacheln ausserhalb des Rechtecks vergessen (grosse Gebiete, streifenweise gelesen). */
+  function release(box) {
+    const rows = [Math.floor(((cog.originY - box[3]) / sy - 1) / level.tileHeight), Math.floor(((cog.originY - box[1]) / sy + 1) / level.tileHeight)];
+    for (const key of tiles.keys()) if (Math.floor(key / across) < rows[0] || Math.floor(key / across) > rows[1]) tiles.delete(key);
+  }
+
+  return { level, prefetch, prefetchAt, pixel, sample, release };
 }
 
 /** Ausdehnung eines COG in seinem System [xmin, ymin, xmax, ymax]. */
@@ -219,10 +225,17 @@ export function summarize(values) {
  * Ein Band eines COG als Raster im Rechensystem `work` (Rechteck `bbox` und
  * Zellgrösse `res` in `work`), bilinear an den Zellmitten, umprojiziert über
  * `gridTransform`. Lücken bleiben NaN.
+ *
+ * `native`: Quellwerte statt gerechneter Werte – jede Zelle erhält den Wert
+ * der Originalzelle, in der ihre Mitte liegt, auch bei gröberem `res`. Die
+ * Übersichtsstufen (Pyramiden) bleiben aussen vor: Je nach Datei sind sie
+ * gemittelt (swissSURFACE3D) oder stammen aus der Zellecke (swissALTI3D).
+ * Einzige Ausnahme: `cog.nestedLevels` und ein Gitter, dessen Mitten genau auf
+ * den Zellen liegen, welche die Stufe unverändert enthält (`nestedLevel`).
  * @param {object} source `{cog, crs, band}`
  * @returns {Promise<{originX, originY, width, height, res, epsg, values: Float32Array}>}
  */
-export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fetchImpl, signal, onProgress = () => {}, maxCells = 9_000_000, resampling = 'bilinear', edge = 'nearest', grid: fixedGrid = null, heights = false } = {}) {
+export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fetchImpl, signal, onProgress = () => {}, maxCells = 9_000_000, resampling = 'bilinear', edge = 'nearest', grid: fixedGrid = null, heights = false, native = false } = {}) {
   const sourceBox = cogBox(cog);
   const inWork = crs.epsg === work.epsg ? sourceBox : transformBox(sourceBox, crs, work);
   const box = inWork && intersect(inWork, bbox);
@@ -235,10 +248,17 @@ export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fe
   // Zellgrösse im System des COG (Grad bei geografischen Rastern).
   const cogArea = crs.epsg === work.epsg ? [originX, originY - height * res, originX + width * res, originY] : transformBox([originX, originY - height * res, originX + width * res, originY], work, crs);
   const cogRes = ((cogArea[2] - cogArea[0]) / width + (cogArea[3] - cogArea[1]) / height) / 2;
+  if (native) {
+    const at = gridTransform(grid, work, crs);
+    const samplerOf = (index) => createBandSampler(cog, index, band, { fetchImpl, signal, edge, heights });
+    const nested = crs.epsg === work.epsg ? nestedLevel(cog, grid) : 0;
+    const usable = nested > 0 && (await sameValues(samplerOf(0), samplerOf(nested), cog, grid, at));
+    return { ...grid, values: await readNative(samplerOf(usable ? nested : 0), cog, grid, work, crs, at, { signal, onProgress }) };
+  }
   const levelIndex = chooseCogLevel(storedLevels(cog), cogRes);
   const sampler = createBandSampler(cog, levelIndex, band, { fetchImpl, signal, edge, heights });
-  await sampler.prefetch(cogArea, (done, total) => onProgress(0.8 * (done / Math.max(1, total))));
   const at = gridTransform(grid, work, crs);
+  await sampler.prefetch(cogArea, (done, total) => onProgress(0.8 * (done / Math.max(1, total))));
   // Farbtabelle: die Werte sind Nummern von Farben, dazwischen gibt es nichts.
   const nearest = resampling === 'nearest' || Boolean(cog.palette);
   const values = new Float32Array(width * height);
@@ -256,6 +276,62 @@ export async function gridFromBand({ cog, crs, band = 0 }, work, bbox, res, { fe
     }
   }
   return { ...grid, values };
+}
+
+/**
+ * Die gröbste Stufe, die alle Quellzellen unter den Zellmitten von `grid`
+ * unverändert enthält, oder 0. Bei `cog.nestedLevels` trägt eine Zelle der
+ * Stufe den Wert der Quellzelle in ihrer Nordwestecke (Unterabtastung ohne
+ * Mittelung, z.B. swissALTI3D): Spalte c der Stufe mit Faktor f = Quellspalte c·f.
+ */
+export function nestedLevel(cog, { originX, originY, res }) {
+  if (!cog.nestedLevels) return 0;
+  const cell = cog.pixelSize;
+  const whole = (value) => (Math.abs(value - Math.round(value)) < 1e-6 ? Math.round(value) : null);
+  const step = whole(res / cell);
+  const col = whole((originX + res / 2 - cog.originX) / cell - 0.5);
+  const row = whole((cog.originY - originY + res / 2) / cell - 0.5);
+  if (!step || col === null || row === null) return 0;
+  let best = 0;
+  cog.levels.forEach((level, i) => {
+    const factor = whole(level.pixelSize / cell);
+    if (factor > 1 && step % factor === 0 && col % factor === 0 && row % factor === 0 && level.pixelSize > cog.levels[best].pixelSize) best = i;
+  });
+  return best;
+}
+
+/** Stichprobe an fünf Stellen: Stimmt die Stufe Zelle für Zelle mit den Quellwerten überein? */
+async function sameValues(source, nested, cog, { width, height }, at) {
+  const points = [[0.5, 0.5], [0.2, 0.25], [0.8, 0.3], [0.25, 0.8], [0.75, 0.7]].map(([x, y]) => at(Math.floor(x * width), Math.floor(y * height)));
+  await Promise.all([source.prefetchAt(points), nested.prefetchAt(points)]);
+  const value = ({ pixel, level }, [x, y]) => pixel(Math.floor((x - cog.originX) / level.pixelSize + 1e-6), Math.floor((cog.originY - y) / level.pixelSize + 1e-6));
+  const same = points.every((point) => Object.is(value(source, point), value(nested, point)));
+  if (!same) console.warn('[COG] overview differs from the source cells, reading full resolution:', cog.url);
+  return same;
+}
+
+/** Zeilen eines Streifens beim Lesen der Quellwerte. */
+const STRIP = 256;
+
+/** Die Originalzelle unter jeder Zellmitte; streifenweise, damit grosse Gebiete in den Speicher passen. */
+async function readNative(sampler, cog, { originX, originY, width, height, res }, work, crs, at, { signal, onProgress }) {
+  const [sx, sy] = [sampler.level.pixelSize, sampler.level.pixelSizeY ?? sampler.level.pixelSize];
+  const values = new Float32Array(width * height);
+  for (let from = 0; from < height; from += STRIP) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const to = Math.min(height, from + STRIP);
+    const box = [originX, originY - to * res, originX + width * res, originY - from * res];
+    const inCog = crs.epsg === work.epsg ? box : transformBox(box, work, crs);
+    sampler.release(inCog);
+    await sampler.prefetch(inCog, (done, total) => onProgress((from + (to - from) * (done / Math.max(1, total))) / height));
+    for (let row = from; row < to; row += 1)
+      for (let col = 0; col < width; col += 1) {
+        const [x, y] = at(col, row);
+        // Liegt die Mitte genau auf einer Zellgrenze, zählt immer die Zelle im Südosten.
+        values[row * width + col] = sampler.pixel(Math.floor((x - cog.originX) / sx + 1e-6), Math.floor((cog.originY - y) / sy + 1e-6));
+      }
+  }
+  return values;
 }
 
 function intersect(a, b) {

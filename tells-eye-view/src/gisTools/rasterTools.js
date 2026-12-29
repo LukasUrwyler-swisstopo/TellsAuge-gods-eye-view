@@ -266,7 +266,7 @@ export function createContoursTool(ctx) {
           { label: t('Cell size'), value: `${formatNumber(grid.res)} m · ${formatNumber(grid.width)} × ${formatNumber(grid.height)}` },
           { label: t('Reference system'), value: crsText(grid.epsg) },
         ];
-        state.message = { kind: 'ok', text: t('"{name}" is listed under Temporary layers › Analysis results; the export symbol next to it saves it (GeoJSON, Shapefile, DXF …).', { name }) };
+        state.message = { kind: 'ok', text: t('"Analysis-{name}" is listed under Temporary layers; the export symbol next to it saves it (GeoJSON, Shapefile, DXF …).', { name }) };
         state.name = '';
       } catch (error) {
         if (error?.name !== 'AbortError') state.message = { kind: 'error', text: error?.message || String(error) };
@@ -637,7 +637,7 @@ export function createPointSeriesTool(ctx) {
   function own(point = null) {
     const view = point && [point.lon, point.lat, point.lon, point.lat].map((v, i) => v + (i < 2 ? -1e-6 : 1e-6));
     const { front } = layerRasters({ view, dataManager: ctx.dataManager, imports: ctx.imports });
-    return front.filter((source) => !source.difference);
+    return front.filter((source) => !source.difference && (!source.national || source.enabled));
   }
 
   function present() {

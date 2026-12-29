@@ -13,6 +13,7 @@ import {
 } from './appSettings.js';
 import { applySceneSettings, tilesetsOf } from './sceneSettings.js';
 import { initAppSettings } from './settingsController.js';
+import { lv95Format } from '../coordinates/lv95Format.js';
 import { coordinateFormat, dmsText, hemisphereDegrees, setCoordinateFormat } from '../coordinates/cursorReadout.js';
 
 function memoryStorage(initial = {}) {
@@ -216,6 +217,9 @@ test('Controller: Ansicht, Aktionen, Sanduhren, Koordinaten, Verzeichnis und Cac
   assert.equal(hourglasses, false);
   actions.setAppSetting('coordinateFormat', 'dms');
   assert.equal(coordinateFormat(), 'dms');
+  actions.setAppSetting('lv95Digits', '3');
+  actions.setAppSetting('lv95Separator', 'none');
+  assert.deepEqual(lv95Format(), { status: 3, tools: 2, separator: 'none' });
   await controller.refreshFlightIndex();
   assert.equal(refreshed, 1);
   assert.match(toasts.at(-1), /412/);
@@ -226,6 +230,7 @@ test('Controller: Ansicht, Aktionen, Sanduhren, Koordinaten, Verzeichnis und Cac
   assert.equal(viewer.scene.verticalExaggeration, 1);
   assert.equal(hourglasses, true);
   assert.equal(coordinateFormat(), 'dd');
+  assert.deepEqual(lv95Format(), { status: 1, tools: 2, separator: 'apostrophe' });
   controller.destroy();
   assert.equal(views.at(-1), null);
   assert.equal(actions, null);

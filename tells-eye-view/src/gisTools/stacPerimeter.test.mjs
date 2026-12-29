@@ -70,7 +70,15 @@ test('STAC-Suche im Perimeter: Format, dann Perimeter; Abbrechen und Aufheben', 
   let view = null;
   let sketch = null;
   const shown = [];
+  const marks = [];
   const tool = createStacSearchTool({
+    annotations: {
+      list: () => marks,
+      store: async (ring) => {
+        marks.push({ id: 'p1', manual: true, type: 'area', name: 'Suche', ring: [...ring, ring[0]] });
+        return 'p1';
+      },
+    },
     fetchImpl,
     area: () => ({ wgs84: [7, 46, 8, 47] }),
     publish: (_, next) => (view = next),
@@ -105,6 +113,7 @@ test('STAC-Suche im Perimeter: Format, dann Perimeter; Abbrechen und Aufheben', 
 
     tool.field('provider', '@draw');
     sketch.onDone(TRIANGLE);
+    await until(() => field('provider').value === '@area');
     assert.equal(view.sketching, null);
     assert.equal(field('provider').value, '@area');
     assert.match(tool.perimeterKml, /<Polygon>/);
@@ -115,6 +124,14 @@ test('STAC-Suche im Perimeter: Format, dann Perimeter; Abbrechen und Aufheben', 
 
     tool.field('format', 'all');
     await until(() => ids().join() === 'lidar-relief,wolken');
+    // Die Zeichnung im Contents Pane umgeformt: die Suche folgt; gelöscht: ohne Perimeter.
+    const kml = tool.perimeterKml;
+    marks[0] = { ...marks[0], ring: [[7.75, 46.75], [7.95, 46.75], [7.95, 46.95], [7.75, 46.95], [7.75, 46.75]] };
+    tool.present();
+    assert.notEqual(tool.perimeterKml, kml);
+    await until(() => ids().join() === 'nur-ecke,wolken');
+    marks.length = 0;
+    tool.present();
     tool.field('provider', 'all');
     assert.equal(tool.perimeterKml, null);
     assert.equal(shown.at(-1), null);

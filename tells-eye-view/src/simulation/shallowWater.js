@@ -1,7 +1,7 @@
 /**
- * @file Rechenkern der Hochwassersimulation: die tiefengemittelten
- * Flachwassergleichungen (2D, volle Impulsgleichung) auf einem Raster, explizit
- * mit finiten Volumen erster Ordnung.
+ * @file Rechenkern der Simulationen Hochwasser und Bergsturz: die
+ * tiefengemittelten Flachwassergleichungen (2D, volle Impulsgleichung) auf
+ * einem Raster, explizit mit finiten Volumen erster Ordnung.
  *
  * - Fluss an jeder Zellkante: Riemann-Löser HLL mit den Wellen-
  *   geschwindigkeiten für trockene Zellen; Querimpuls stromaufwärts (Toro 2001,
@@ -13,6 +13,13 @@
  *   Gefälle des Wasserspiegels); er wird ergänzt, begrenzt durch die Tiefe.
  *   Ohne ihn wäre Normalabfluss bis zu 23 % zu tief (Stufe ≈ Wassertiefe).
  * - Reibung nach Manning-Strickler, implizit (Rückwärts-Euler, exakt gelöst).
+ * - Bergsturz (`voellmy`, `gravity`): Reibung nach Voellmy statt Manning
+ *   (trockene Reibung µ, turbulenter Anteil ξ in m/s²), ebenfalls implizit;
+ *   die trockene Reibung hält die Masse an und lässt sie liegen. Auf steilem
+ *   Gelände wirkt nur g·cos²φ (φ Hangneigung), bezogen auf senkrechte
+ *   Mächtigkeit und waagrechte Geschwindigkeit; Reibung und Geschwindigkeit
+ *   entlang des Hangs (Hergarten & Robl 2015, NHESS 15:671–685, Gl. 10–20,
+ *   Bewegung in Fallrichtung angenommen).
  * - Zeitschritt nach Courant-Friedrichs-Lewy.
  *
  * Einheiten: m, s, m³. Zeilen laufen von Nord nach Süd; `hv` ist positiv nach
@@ -38,13 +45,15 @@ export const WALL = 2;
  * @property {Float32Array} source Zufluss je Zelle bei voller Ganglinie (m/s)
  * @property {number} manning Rauheit n (s/m^⅓)
  * @property {number} wetFrom ab dieser Tiefe zählt eine Zelle als überflutet (m)
+ * @property {{mu: number, xi: number}} [voellmy] Reibung nach Voellmy statt Manning; braucht `gravity`
+ * @property {Float32Array} [gravity] g·cos²φ je Zelle (m/s²), überall gültig
  */
 
 /**
  * Löser auf der CPU (doppelte Genauigkeit). Gerechnet wird nur, wo Wasser ist.
  * @param {FloodModel} model
  */
-export function createCpuSolver({ width, height, res, z, kind, source, manning, wetFrom = 0.01 }) {
+export function createCpuSolver({ width, height, res, z, kind, source, manning = 0, wetFrom = 0.01, voellmy = null, gravity = null }) {
   const cells = width * height;
   const h = new Float64Array(cells);
   const hu = new Float64Array(cells);
@@ -81,6 +90,10 @@ export function createCpuSolver({ width, height, res, z, kind, source, manning, 
   /** Fluss über die Kanten einer Richtung; `n` Normal-, `t` Querimpuls. */
   function edges(from, to, stride, qn, qt, dn, dt) {
     let left = 0;
+    let g = GRAVITY;
+    // Bergsturz: g ändert sich von Zelle zu Zelle. Der Ruhedruck ½·g·h² der eigenen
+    // Zelle wird je Kante abgezogen, sonst schöbe er eine ruhende Masse an.
+    let rest = 0;
     for (let i = from; i <= to; i += 1) {
       const j = i + stride;
       let ki = kind[i];
@@ -95,6 +108,10 @@ export function createCpuSolver({ width, height, res, z, kind, source, manning, 
       let vR = hR > DRY ? qt[j] / hR : 0;
       let zL = z[i];
       let zR = z[j];
+      if (gravity) {
+        g = 0.5 * (gravity[i] + gravity[j]);
+        rest = 0.5 * g;
+      }
       if (ki !== INSIDE || kj !== INSIDE) {
         // Rand: offen nur für Wasser, das hinaus fliesst, im Gefälle des Geländes draussen.
         const out = ki === INSIDE;
@@ -106,7 +123,7 @@ export function createCpuSolver({ width, height, res, z, kind, source, manning, 
         if (zOut !== zOut) zOut = zIn;
         const hOut = Math.min(hIn, hIn + zIn - zOut);
         if (other === WALL || uIn < 0 || hOut <= 0) {
-          const p = 0.5 * g * hIn * hIn;
+          const p = (0.5 * g - rest) * hIn * hIn;
           if (out) dn[i] -= p;
           else dn[j] += p;
           continue;
@@ -174,12 +191,12 @@ export function createCpuSolver({ width, height, res, z, kind, source, manning, 
       }
       if (ki === INSIDE) {
         dh[i] -= fm;
-        dn[i] -= fn + 0.5 * g * (hL + a) * (zE - zL) - pull;
+        dn[i] -= fn + 0.5 * g * (hL + a) * (zE - zL) - pull - rest * hL * hL;
         dt[i] -= ft;
       } else left -= fm;
       if (kj === INSIDE) {
         dh[j] += fm;
-        dn[j] += fn + 0.5 * g * (hR + b) * (zE - zR) + pull;
+        dn[j] += fn + 0.5 * g * (hR + b) * (zE - zR) + pull - rest * hR * hR;
         dt[j] += ft;
       } else left += fm;
     }
@@ -264,7 +281,17 @@ export function createCpuSolver({ width, height, res, z, kind, source, manning, 
             continue;
           }
           let q = Math.sqrt(qx * qx + qy * qy);
-          if (q > 0) {
+          // Verhältnis der Geschwindigkeit am Hang zur waagrechten (1/cos φ).
+          let slope = 1;
+          if (q > 0 && voellmy) {
+            const steep = gravity[i] / g;
+            const left = q - dt * voellmy.mu * gravity[i] * d;
+            const f = left > 0 ? (2 * left) / (q * (1 + Math.sqrt(1 + (4 * dt * g * left) / (voellmy.xi * steep * d * d)))) : 0;
+            slope = 1 / Math.sqrt(steep);
+            qx *= f;
+            qy *= f;
+            q *= f;
+          } else if (q > 0) {
             const f = 2 / (1 + Math.sqrt(1 + (4 * dt * friction * q) / (d * d * Math.cbrt(d))));
             qx *= f;
             qy *= f;
@@ -274,7 +301,7 @@ export function createCpuSolver({ width, height, res, z, kind, source, manning, 
           hv[i] = qy;
           if (col < lo[row]) lo[row] = col;
           hi[row] = col;
-          const v = q / d;
+          const v = (q / d) * slope;
           const s = Math.max(Math.abs(qx), Math.abs(qy)) / d + Math.sqrt(g * d);
           if (s > top) top = s;
           if (d >= wetFrom) {
@@ -286,11 +313,11 @@ export function createCpuSolver({ width, height, res, z, kind, source, manning, 
         }
       }
     },
-    /** Zustand für ein Zeitbild: Tiefen und Volumen (m³). */
-    snapshot() {
+    /** Zustand für ein Zeitbild: Tiefen und Volumen (m³); `flow`: auch Tiefe × Geschwindigkeit nach Osten und Süden. */
+    snapshot({ flow = false } = {}) {
       let stored = 0;
       for (let i = 0; i < cells; i += 1) stored += h[i];
-      return { depth: Float32Array.from(h), stored: stored * res * res, outflow, infiltrated, created };
+      return { depth: Float32Array.from(h), ...(flow ? { east: Float32Array.from(hu), south: Float32Array.from(hv) } : {}), stored: stored * res * res, outflow, infiltrated, created };
     },
     result: () => ({ maxDepth, maxSpeed, maxFlow, arrival }),
     destroy() {},

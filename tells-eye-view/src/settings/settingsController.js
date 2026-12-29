@@ -1,5 +1,6 @@
 import { t } from '../i18n/index.js';
 import { setCoordinateFormat } from '../coordinates/cursorReadout.js';
+import { setLv95Format } from '../coordinates/lv95Format.js';
 import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { clearSpecialFlightCaches } from '../layers/swissSpecialFlights/rasterLayer.js';
@@ -53,6 +54,8 @@ export function initAppSettings({
   function applyOthers(settings, keys = null) {
     const want = (key) => !keys || keys.includes(key);
     if (want('coordinateFormat')) setCoordinateFormat(settings.coordinateFormat);
+    if (want('lv95Digits') || want('lv95ToolDigits') || want('lv95Separator'))
+      setLv95Format({ status: settings.lv95Digits, tools: settings.lv95ToolDigits, separator: settings.lv95Separator });
     if (want('appearance')) applyAppearance(settings.appearance);
     if (want('hourglass')) marks?.setHourglassesEnabled?.(settings.hourglass);
   }

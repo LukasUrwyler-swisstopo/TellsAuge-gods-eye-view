@@ -96,6 +96,18 @@ const layers = [
     noQuery: 'raster tile overlay; no countable records',
   },
   {
+    id: 'ch-swissalti3d-raster',
+    aliases: ['swissalti3d raster', 'swiss terrain heights', 'gelaendemodell schweiz'],
+    context: false,
+    noQuery: 'raster mosaic overlay; no countable records',
+  },
+  {
+    id: 'ch-swisssurface3d-raster',
+    aliases: ['swisssurface3d raster', 'swiss surface heights', 'oberflaechenmodell schweiz'],
+    context: false,
+    noQuery: 'raster mosaic overlay; no countable records',
+  },
+  {
     id: 'ch-meteoswiss-radar',
     aliases: ['meteoswiss radar', 'swiss rain radar', 'niederschlagsradar', 'regenradar schweiz'],
     context: false,

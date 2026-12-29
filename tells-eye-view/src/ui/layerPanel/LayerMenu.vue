@@ -52,8 +52,9 @@ const exportable = computed(() => {
 
 const act = (name, ...args) => display.act(name, ...args);
 const run = {
-  toggle: () => target.value.call.toggle(target.value.layerId),
-  zoom: () => (target.value.subId ? sub('zoom') : target.value.call.zoom(target.value.layerId)),
+  // Der Schlüssel der Zeile: ein Layer kann in mehrere Zeilen geteilt sein.
+  toggle: () => target.value.call.toggle(target.value.item?.key ?? target.value.layerId),
+  zoom: () => (target.value.subId ? sub('zoom') : target.value.call.zoom(target.value.item?.key ?? target.value.layerId)),
   move: (delta) => target.value.call.move(target.value.key, delta),
   toggleGroup: () => toggleGroup(target.value.key),
   groupOff: () => target.value.activeIds.forEach((id) => target.value.call.toggle(id)),
@@ -61,8 +62,10 @@ const run = {
   remove: () => sub('remove'),
   rename: () => (contents.renaming = `${target.value.layerId}/${target.value.subId}`),
   export() {
-    const { layerId, subId } = target.value;
-    const preset = { layerId, subId: subId ?? null, onlySelected: vector.value?.selected > 0 };
+    const { layerId, subId, item } = target.value;
+    // Eine Gruppe von Ergebnissen: nur die eigenen vorwählen.
+    const subIds = !subId && item?.key !== layerId ? (item?.controls?.sublayers?.map((entry) => entry.id) ?? null) : null;
+    const preset = { layerId, subId: subId ?? null, subIds, onlySelected: vector.value?.selected > 0 };
     activateTool('export', () => act('openAssetExport', preset), context);
   },
   table() {
@@ -84,6 +87,8 @@ const run = {
     if (display.features?.session?.layerId === vector.value.id) act('stopFeatureEdit', true);
     else {
       act('startFeatureEdit', vector.value.id);
+      // Eine einzelne Zeichnung (z.B. ein Perimeter) ist gleich ausgewählt.
+      if (target.value.layerId === 'drawings' && target.value.subId) act('selectOneFeature', 'drawings', target.value.subId);
       openToolGroup('createFeatures');
     }
   },

@@ -96,6 +96,25 @@ test('Shapefile: Kopf, Ringe im Uhrzeigersinn, Satzlängen, Attribute', () => {
   assert.equal(new TextDecoder().decode(parts.cpg), 'UTF-8');
 });
 
+test('Shapefile mit Höhen: Z-Typen, sobald jeder Punkt eine Höhe hat', () => {
+  const crs = { project: (x, y) => [x, y], prj: '' };
+  const make = (kind, type, coordinates) => ({ kind, name: 'x', color: 'primary', geometry: { type, coordinates } });
+  const face = make('polygon', 'Polygon', [[[0, 0, 5], [0, 10, 7], [10, 0, 6], [0, 0, 5]]]);
+  const view = (list) => new DataView(writeShapefile(list, crs).shp.buffer);
+  const poly = view([face]);
+  assert.equal(poly.getInt32(32, true), 15);
+  assert.equal(poly.byteLength, 100 + 8 + 48 + 4 * 16 + 16 + 4 * 8);
+  assert.deepEqual([poly.getFloat64(68, true), poly.getFloat64(76, true)], [5, 7]);
+  const heights = 100 + 8 + 48 + 4 * 16 + 16;
+  assert.deepEqual([0, 1, 2, 3].map((i) => poly.getFloat64(heights + i * 8, true)), [5, 7, 6, 5]);
+  assert.equal(view([make('line', 'LineString', [[0, 0, 1], [1, 1, 2]])]).getInt32(32, true), 13);
+  const point = view([make('point', 'Point', [3, 4, 9])]);
+  assert.equal(point.getInt32(32, true), 11);
+  assert.equal(point.getFloat64(100 + 8 + 20, true), 9);
+  // Fehlt eine Höhe, bleibt es beim 2D-Typ.
+  assert.equal(view([face, make('polygon', 'Polygon', [[[0, 0], [0, 1], [1, 0], [0, 0]]])]).getInt32(32, true), 5);
+});
+
 test('Shapefile-Export trennt Flächen, Linien und Punkte', () => {
   const crs = exportCrsOptions([[8.53, 47.37]]).options[0];
   const names = shapefileFiles(drawnFeatures(marks), crs, 'test').map((file) => file.name);

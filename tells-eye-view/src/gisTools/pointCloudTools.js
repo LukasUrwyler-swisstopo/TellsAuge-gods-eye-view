@@ -354,7 +354,7 @@ export function createPointCloudDsmTool(ctx) {
         { label: t('Cells without points'), value: `${formatNumber(empty)}${filled ? ` · ${t('{n} filled from neighbours', { n: formatNumber(filled) })}` : ''}` },
         { label: t('Reference system'), value: frameText(frame) },
       ];
-      state.message = { kind: 'ok', text: t('"{name}" is listed under Temporary layers › Analysis results; Export saves it as COG.', { name }) };
+      state.message = { kind: 'ok', text: t('"Analysis-{name}" is listed under Temporary layers; Export saves it as COG.', { name }) };
       state.name = '';
     } catch (error) {
       if (error?.name !== 'AbortError')

@@ -11,7 +11,7 @@ import { stretchRange, toneValue } from '../import/styledRaster.js';
 import { csvText, dxfText, gpxText, writeLas, wkt } from '../export/exportFormats.js';
 import { alignGrid, convertRes, crsChoices, resampleGrid } from '../export/exportDialog.js';
 import { terrainDerivative } from './terrain.js';
-import { PROVIDER_GROUPS, STAC_PROVIDERS, collectionThemes, datetimeRange, fetchStaticCollections, isStaticCatalogUrl, layerAsset, s3ToHttps, searchStaticItems } from './stacApi.js';
+import { PROVIDER_GROUPS, STAC_PROVIDERS, collectionThemes, datetimeRange, fetchStaticCollections, isStaticCatalogUrl, layerAsset, s3ToHttps, searchStaticItems, splitTiles } from './stacApi.js';
 import { vpcItem } from './vpcTool.js';
 
 test('Koordinatensysteme: LV95 streng, UTM über proj4, Rechensystem nach Gebiet', () => {
@@ -332,4 +332,23 @@ test('STAC: Collections ohne Zugriff (CORS, Konto) werden erkannt und gemerkt', 
   const again = createAccessChecker({ fetchImpl, storage });
   assert.equal(await probeCollectionAccess({ api, collection: 'cop-dem', checker: again, fetchImpl }), false);
   assert.equal(asked.length, before);
+});
+
+test('Kachelsammlung (OpenTopography): je Datei im Ausschnitt ein Item, die nächste zuerst', async () => {
+  const tile = (lat, lon) => {
+    const name = `Copernicus_DSM_10_${lat < 0 ? 'S' : 'N'}${Math.abs(lat)}_${lon < 0 ? 'W' : 'E'}${Math.abs(lon)}_DEM.tif`;
+    return [name, { href: `https://example.org/COP30/${name}`, type: 'image/tiff; application=geotiff; profile=cloud-optimized', bbox: [lon, lat, lon + 1, lat + 1] }];
+  };
+  const item = { type: 'Feature', id: 'COP30_hh', bbox: [-180, -90, 180, 84], geometry: null, properties: { datetime: '2024-07-23T00:00:00Z' }, assets: { ...Object.fromEntries([tile(0, 6), tile(-10, -78), tile(-9, -78), tile(30, 79)]), 'COP30_hh.vrt': { href: 'https://example.org/COP30_hh.vrt' } }, links: [] };
+  const fetchImpl = async () => ({ ok: true, json: async () => structuredClone(item) });
+  const search = (bbox, more = {}) => searchStaticItems({ href: 'https://example.org/item.json', bbox, fetchImpl, ...more });
+  const peru = await search([-77.7, -9.2, -77.5, -8.9]);
+  assert.deepEqual(peru.items.map(({ id }) => id), ['Copernicus_DSM_10_S10_W78_DEM', 'Copernicus_DSM_10_S9_W78_DEM']);
+  assert.equal(peru.items[0].asset.href, 'https://example.org/COP30/Copernicus_DSM_10_S10_W78_DEM.tif');
+  assert.deepEqual(peru.items[0].bbox, [-78, -10, -77, -9]);
+  assert.equal((await search([-77.7, -9.2, -77.5, -8.9], { maxItems: 1 })).items[0].id, 'Copernicus_DSM_10_S10_W78_DEM');
+  assert.equal((await search([-30, 10, -29, 11])).items.length, 0, 'offenes Meer: keine Datei');
+  // Gewöhnliche Items (mehrere Assets am selben Ort oder ohne eigene Ausdehnung) bleiben ganz.
+  const plain = { ...item, assets: { dsm: { ...tile(0, 6)[1] }, dtm: { ...tile(0, 6)[1] } } };
+  assert.deepEqual(splitTiles(plain, [0, 0, 1, 1]), [plain]);
 });

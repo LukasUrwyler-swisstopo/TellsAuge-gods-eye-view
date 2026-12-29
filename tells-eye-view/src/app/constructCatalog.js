@@ -35,6 +35,7 @@ import { createApplicationWildlifeSightings } from './layers/wildlifeSightings.j
 import { createApplicationCables } from './layers/submarineCables.js';
 import { createOsmOverlayLayers } from '../data/osmOverlays.js';
 import { createSwisstopoOverlayLayers } from '../data/swisstopoOverlays.js';
+import { createSwissHeightLayers } from '../layers/swissHeights/index.js';
 import { createMeteoswissRadarLayer } from '../layers/meteoswissRadar/index.js';
 import { createSpecialFlightLayers } from '../layers/swissSpecialFlights/index.js';
 import { createDsmDiffLayer } from '../geoprocessing/dsmDiffLayer.js';
@@ -205,6 +206,7 @@ export function createApplicationCatalog({
         ...createOsmOverlayLayers(),
         // Schweizer Open-Data-Ebenen (swisstopo WMTS, MeteoSchweiz-Radar)
         ...createSwisstopoOverlayLayers(),
+        ...createSwissHeightLayers(),
         createMeteoswissRadarLayer(),
         ...createSpecialFlightLayers(),
         createDsmDiffLayer(),

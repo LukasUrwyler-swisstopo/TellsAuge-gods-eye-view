@@ -41,23 +41,21 @@ const cleanLayers = (layers) => layers.map(({ id, params }) => ({ id, params: CO
 
 /** Linien (Höhenlinien) mit ihren Koordinaten in einem einzigen Array. */
 export function packLines(lines) {
-  const xy = new Float64Array(2 * lines.reduce((sum, line) => sum + line.coords.length, 0));
+  // Netze (TIN) haben je Ecke eine Höhe, Höhenlinien nicht.
+  const size = lines[0]?.coords[0]?.length === 3 ? 3 : 2;
+  const xy = new Float64Array(size * lines.reduce((sum, line) => sum + line.coords.length, 0));
   let at = 0;
   const heads = lines.map(({ coords, ...head }) => {
-    for (const [x, y] of coords) {
-      xy[at] = x;
-      xy[at + 1] = y;
-      at += 2;
-    }
+    for (const point of coords) for (let k = 0; k < size; k += 1) xy[at++] = point[k];
     return { ...head, count: coords.length };
   });
-  return { heads, xy };
+  return { heads, xy, size };
 }
-export function unpackLines({ heads, xy }) {
+export function unpackLines({ heads, xy, size = 2 }) {
   let at = 0;
   return heads.map(({ count, ...head }) => {
     const coords = [];
-    for (let i = 0; i < count; i += 1, at += 2) coords.push([xy[at], xy[at + 1]]);
+    for (let i = 0; i < count; i += 1, at += size) coords.push(Array.from(xy.subarray(at, at + size)));
     return { ...head, coords };
   });
 }
@@ -88,7 +86,7 @@ export async function captureProject(app) {
   const results = [];
   for (const { id } of analysis?.getResults?.() ?? []) {
     // Ohne abgeleitete Werte (Schummerung, Lage in Grad).
-    const { fn: _fn, shade: _shade, lonLat: _lonLat, lines, origin, id: _id, created: _created, ...entry } = analysis.getResultById(id);
+    const { fn: _fn, shade: _shade, lonLat: _lonLat, box: _box, faceWidth: _faceWidth, lines, origin, id: _id, created: _created, ...entry } = analysis.getResultById(id);
     results.push({ ...entry, origin: await resolveOrigin(origin), lines: lines ? packLines(lines) : null });
   }
   const map = app.map2d;
@@ -252,12 +250,12 @@ export async function restoreProject(app, state, { onProgress = () => {} } = {})
       await crsFor(saved.grid?.epsg ?? saved.epsg ?? 2056, { fetchImpl });
       if (saved.kind === 'grid') checkGrid(saved.grid);
       if (saved.kind === 'function') {
-        const { importId, href, params, clip, ring = null } = saved.recipe;
-        const own = importId ? imports.sourceOf(importIds.get(importId)) : null;
+        const { importId, layerId = null, href, params, clip, ring = null } = saved.recipe;
+        const own = layerId ? dataManager.layers.get(layerId)?.module?.rasterSource?.() : importId ? imports.sourceOf(importIds.get(importId)) : null;
         if (!own && !href) throw new Error('source');
         const cog = own?.cog ?? (await getCog(href));
         next.fn = createTerrainFunction({ cog, crs: own?.crs ?? (cog.epsg ? await crsFor(cog.epsg, { fetchImpl }) : crsSync(2056)), fetchImpl: own?.fetchImpl ?? fetchImpl }, params, { clip, ring });
-        next.recipe = { ...saved.recipe, importId: own ? own.id : null };
+        next.recipe = { ...saved.recipe, importId: own?.id ?? null };
       }
       const { visible, opacity, ramp, invert, range, color, lineWidth, labels, labelSize } = saved;
       analysis.updateResult(analysis.addResult(next), { visible, opacity, ramp, invert, range, color, lineWidth, labels, labelSize });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DRAW_CLIP, clipField, createClipAreas, takeClip } from './clipAreas.js';
+import { DRAW_CLIP, clipField, createClipAreas, nextPolygonName, takeClip } from './clipAreas.js';
+import { initPerimeterName } from './perimeterName.js';
 import { defaultEnvironment, environmentArea } from './environment.js';
 import { loadSourceGrid } from './rasterSources.js';
 
@@ -8,9 +9,18 @@ const square = [[8, 46.4], [8.01, 46.4], [8.01, 46.41], [8, 46.41]];
 const view = [{ value: 'view', label: 'Karte' }];
 
 function setup() {
-  const calls = { sketch: null, shown: null, active: false };
+  const calls = { sketch: null, shown: null, active: false, marks: [], prompt: null, actions: null };
+  const board = {
+    list: () => calls.marks,
+    putManual: ({ id, name, geometry, style }) => calls.marks.push({ id, manual: true, type: 'area', name, ring: geometry.coordinates[0], symbol: style }),
+  };
+  const names = initPerimeterName({ publish: (view) => (calls.prompt = view), connect: (actions) => ((calls.actions = actions), () => {}) });
+  let ids = 0;
   const areas = createClipAreas({
-    base: { list: () => [{ id: 'l|1', manual: true, type: 'area', name: 'Gemeinden · Fiesch', ring: square }], onChange: () => () => {} },
+    base: { list: () => [{ id: 'l|1', manual: true, type: 'area', name: 'Gemeinden · Fiesch', ring: square }, ...calls.marks], onChange: () => () => {} },
+    board,
+    newId: () => `feature-${(ids += 1)}`,
+    askName: names.ask,
     sketchArea: (options) => {
       calls.sketch = options;
       return { cancel: () => options.onCancel() };
@@ -37,7 +47,9 @@ test('Clipping: Polygone des Contents Pane und "zeichnen" (hervorgehoben) zur Wa
   assert.equal(clipField(areas, { owner: 'contours', value: 'weg', base: view }).value, 'view');
 });
 
-test('Clip-Perimeter zeichnen: danach gewählt und in allen Werkzeugen wählbar', () => {
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('Perimeter zeichnen: benennen, danach eine Zeichnung und in allen Werkzeugen wählbar', async () => {
   const { areas, calls } = setup();
   let value = 'view';
   let presented = 0;
@@ -47,15 +59,43 @@ test('Clip-Perimeter zeichnen: danach gewählt und in allen Werkzeugen wählbar'
   assert.equal(clipField(areas, { owner: 'contours', value, base: view }).value, DRAW_CLIP);
   assert.equal(clipField(areas, { owner: 'pc-dsm', value: 'view', base: view }).value, 'view');
   calls.sketch.onDone(square);
-  assert.equal(value, 'clip:1');
   assert.equal(calls.active, false);
+  assert.equal(calls.prompt.suggestion, 'Polygon 1');
+  assert.equal(calls.shown.ring.length, 4, 'umrandet, bis er benannt ist');
+  assert.equal(value, 'view');
+  calls.actions.namePerimeter('  Blatten Süd ');
+  await settle();
+  assert.equal(calls.prompt, null);
+  assert.equal(value, 'feature-1');
   assert.ok(presented > 0);
-  assert.ok(clipField(areas, { owner: 'pc-dsm', value: 'view', base: view }).options.some((option) => option.value === 'clip:1'));
+  assert.equal(calls.marks[0].name, 'Blatten Süd');
+  assert.equal(calls.marks[0].symbol.fillPattern, 'none');
+  assert.equal(clipField(areas, { owner: 'pc-dsm', value: 'view', base: view }).options.at(-1).label, 'Blatten Süd');
+  // Ohne Namen gilt der Vorschlag mit der nächsten Nummer.
+  pick();
+  calls.sketch.onDone(square);
+  assert.equal(calls.prompt.suggestion, 'Polygon 2');
+  calls.actions.namePerimeter('');
+  await settle();
+  assert.equal(calls.marks[1].name, 'Polygon 2');
   // Abgebrochen: die bisherige Wahl bleibt.
   pick();
   areas.release('contours');
   assert.equal(calls.active, false);
-  assert.equal(value, 'clip:1');
+  assert.equal(value, 'feature-2');
+  // Umgeformt: der Umriss folgt.
+  clipField(areas, { owner: 'contours', value, base: view });
+  const before = calls.shown.ring[0];
+  calls.marks[1].ring = square.map(([lon, lat]) => [lon + 1, lat]);
+  clipField(areas, { owner: 'contours', value, base: view });
+  assert.notDeepEqual(calls.shown.ring[0], before);
+});
+
+test('Vorschlag für den Namen: die nächste freie Nummer', () => {
+  const area = (name) => ({ manual: true, type: 'area', name });
+  assert.equal(nextPolygonName([]), 'Polygon 1');
+  assert.equal(nextPolygonName([area('Polygon 4'), area('Blatten')]), 'Polygon 5');
+  assert.equal(nextPolygonName([area(null), area('Blatten'), { manual: true, type: 'route', name: 'Polygon 9' }]), 'Polygon 3');
 });
 
 test('ein gewähltes Polygon schneidet zu, nicht sein Rechteck', async () => {

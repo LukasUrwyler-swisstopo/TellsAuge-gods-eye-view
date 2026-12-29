@@ -1,5 +1,6 @@
 import * as Cesium from 'cesium';
 import { formatNumber, onLocaleChange, t, translateKnown } from '../i18n/index.js';
+import { lv95Text } from '../coordinates/lv95Format.js';
 import { pointerOwner } from '../data/inputOwnership.js';
 import { pointerOwnerName } from '../data/pointerOwnerNames.js';
 import { showResultLine, sketchPoint, startSketch } from './sketch.js';
@@ -139,12 +140,12 @@ export function measureRows(points, mode) {
     {
       label: 'A',
       hint: 'E / N · LV95 (EPSG:2056)',
-      value: `${formatNumber(a.east, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / ${formatNumber(a.north, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      value: `${lv95Text(a.east, { tools: true })} / ${lv95Text(a.north, { tools: true })}`,
     },
     {
       label: 'B',
       hint: 'E / N · LV95 (EPSG:2056)',
-      value: `${formatNumber(b.east, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / ${formatNumber(b.north, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      value: `${lv95Text(b.east, { tools: true })} / ${lv95Text(b.north, { tools: true })}`,
     },
     { label: t('Vertices'), hint: '', value: String(points.length) },
   );

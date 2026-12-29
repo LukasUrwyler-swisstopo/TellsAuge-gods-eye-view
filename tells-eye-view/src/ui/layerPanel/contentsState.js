@@ -39,7 +39,7 @@ export function openMenu(event, target) {
   // Mit der Menütaste gibt es keine Zeigerstelle: unter dem Eintrag.
   const box = event.currentTarget?.getBoundingClientRect?.();
   const keyboard = !event.clientX && !event.clientY && box;
-  contents.selected = rowKey(target.layerId, target.subId);
+  contents.selected = target.subId || !target.key ? rowKey(target.layerId, target.subId) : target.key;
   contents.menu = { x: keyboard ? box.left + 24 : event.clientX, y: keyboard ? box.top + 20 : event.clientY, target, from: event.target };
 }
 

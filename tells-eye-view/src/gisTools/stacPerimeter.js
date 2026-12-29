@@ -1,11 +1,10 @@
 import { toKml } from '../export/kml.js';
-import { FLASH_COLOR } from '../features/flashPainter.js';
 import { bboxOf, intersects } from '../features/geometry.js';
 import { screenLine, tracePath } from '../features/overlay.js';
 
 /**
  * @file Such-Perimeter der STAC-Suche: eine gezeichnete Fläche, intern als KML
- * geführt (kein Layer im Contents Pane). Zur Auswahl gehört, was den Perimeter
+ * geführt; als Zeichnung steht sie auch im Contents Pane (clipAreas.js). Zur Auswahl gehört, was den Perimeter
  * schneidet, überlappt, ganz darin liegt oder ihn umschliesst.
  * @module gisTools/stacPerimeter
  */
@@ -37,6 +36,20 @@ export function itemTouches(perimeter, item) {
   return box?.length >= 4 && box.every(Number.isFinite) ? boxTouches(perimeter, box) : false;
 }
 
+/** Farbe der Perimeter, beim Zeichnen und danach. */
+export const PERIMETER_COLOR = '#e6007e';
+
+/**
+ * Umriss des Perimeters: kräftiges Magenta (kommt weder auf der Landeskarte
+ * noch im Luftbild vor) mit weissem Saum und dunklem Rand, damit er auf jeder
+ * Hintergrundkarte zu sehen ist.
+ */
+const OUTLINE = [
+  ['rgba(0, 0, 0, 0.55)', 8.5],
+  ['#ffffff', 7],
+  [PERIMETER_COLOR, 3.5],
+];
+
 /** Den Umriss über Globus und 2D-Karte zeigen (features/overlay.js). */
 export function createPerimeterPainter({ refresh }) {
   let ring = null;
@@ -49,10 +62,12 @@ export function createPerimeterPainter({ refresh }) {
     paint(context, surface) {
       context.beginPath();
       tracePath(context, screenLine(surface, ring, { closed: true, pieces: 8 }));
-      context.strokeStyle = `rgb(${FLASH_COLOR})`;
-      context.lineWidth = 2;
-      context.setLineDash([8, 5]);
-      context.stroke();
+      context.lineJoin = 'round';
+      for (const [color, width] of OUTLINE) {
+        context.strokeStyle = color;
+        context.lineWidth = width;
+        context.stroke();
+      }
     },
   };
 }

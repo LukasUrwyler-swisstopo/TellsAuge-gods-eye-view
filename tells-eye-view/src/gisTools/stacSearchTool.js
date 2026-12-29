@@ -11,6 +11,7 @@ import {
 import { searchNearest, sortByDistance } from './stacNearest.js';
 import { groupByTopic } from './stacTopics.js';
 import { createPerimeter, itemTouches } from './stacPerimeter.js';
+import { drawnAreas } from './rasterSources.js';
 
 /**
  * @file Ribbon ▸ Suche ▸ STAC-Suche: Daten aus STAC-Katalogen weltweit
@@ -223,6 +224,7 @@ export function createStacSearchTool(ctx) {
       ctx.publish('stac-search', { open: false, icon: 'travel_explore', startLabel: t('New STAC search') });
       return;
     }
+    if (followArea()) return;
     const groups = matches();
     pickCollection(groups);
     const current = chosen();
@@ -535,17 +537,38 @@ export function createStacSearchTool(ctx) {
     }
   }
 
-  /** Den Such-Perimeter setzen (`null`: wieder der Umkreis der Karte) und neu prüfen. */
-  function setArea(area) {
+  /** Den Such-Perimeter setzen (`null`: wieder der Umkreis der Karte) und neu prüfen; `id`: seine Zeichnung im Contents Pane. */
+  function setArea(area, id = null) {
     controller?.abort();
     controller = null;
     state.area = area;
+    state.areaId = id;
+    state.areaRing = id ? drawnRing(id) : null;
     state.providerId = state.providerId === 'custom' ? 'custom' : 'all';
     state.message = null;
     setItems(null);
     ctx.showPerimeter?.(area);
     void checkNearby();
     present();
+  }
+
+  const drawnRing = (id) => String(drawnAreas(ctx.annotations?.list?.() ?? [], undefined, (lon, lat) => [lon, lat]).find((entry) => entry.id === id)?.ring ?? '');
+  /** Die Zeichnung des Perimeters wurde umgeformt oder gelöscht: die Suche folgt. */
+  function followArea() {
+    if (!state?.areaId) return false;
+    const ring = drawnRing(state.areaId);
+    if (ring === state.areaRing) return false;
+    const area = drawnAreas(ctx.annotations.list(), undefined, (lon, lat) => [lon, lat]).find((entry) => entry.id === state.areaId);
+    // GeoJSON-Ringe wiederholen den ersten Punkt am Schluss.
+    setArea(area ? createPerimeter(area.ring.filter((point, i, ring) => !i || i < ring.length - 1 || String(point) !== String(ring[0])), { name: area.name }) : null, area ? state.areaId : null);
+    return true;
+  }
+
+  /** Den gezeichneten Perimeter benennen lassen und als Zeichnung ablegen (clipAreas.js), dann suchen. */
+  async function nameArea(area) {
+    present();
+    const id = (await ctx.annotations?.store?.(area.ring)) ?? null;
+    if (state) setArea(area, id);
   }
 
   /** "Perimeter zeichnen …": auf dem Globus oder in der 2D-Karte (ctx.sketchArea). */
@@ -559,7 +582,7 @@ export function createStacSearchTool(ctx) {
         sketch = null;
         if (!state) return;
         const area = createPerimeter(points, { name: t('STAC search perimeter') });
-        if (area) return setArea(area);
+        if (area) return void nameArea(area);
         ctx.showPerimeter?.(state.area);
         state.message = { kind: 'warn', text: t('The perimeter needs at least three different vertices.') };
         present();
@@ -578,7 +601,7 @@ export function createStacSearchTool(ctx) {
   return {
     id: 'stac-search',
     open() {
-      state ||= { providerId: 'all', customText: '', customUrl: '', area: null, theme: 'all', format: 'all', collection: null, auto: true, keyword: '', period: 'all', year: '', from: '', to: '', maxCloud: 100, assetKey: 'auto', items: null, more: null, message: null };
+      state ||= { providerId: 'all', customText: '', customUrl: '', area: null, areaId: null, areaRing: null, theme: 'all', format: 'all', collection: null, auto: true, keyword: '', period: 'all', year: '', from: '', to: '', maxCloud: 100, assetKey: 'auto', items: null, more: null, message: null };
       present();
       void loadIndex();
       void checkNearby();

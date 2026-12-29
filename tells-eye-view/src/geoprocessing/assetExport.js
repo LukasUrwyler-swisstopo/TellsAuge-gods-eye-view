@@ -108,6 +108,8 @@ export function contentsExports(dataManager) {
         const descriptor = exportOf(sub.onExport);
         if (descriptor) list.push({ id: `layer:${id}:${sub.id}`, name: sub.name, visible: enabled && sub.visible !== false, descriptor });
       }
+      // Landesweite Höhenmodelle: der Layer selbst (layers/swissHeights).
+      if (enabled && entry?.module?.rasterExport) list.push({ id: `layer:${id}:raster`, name: entry.module.name, visible: true, descriptor: entry.module.rasterExport() });
     } catch (error) {
       console.warn(`[Export:${id}] layer not readable:`, error);
     }
@@ -185,7 +187,7 @@ export function initAssetExport({
       ]);
       if (s.crs === 'custom') fields.push({ id: 'customEpsg', type: 'text', label: t('EPSG code'), value: s.customEpsg, placeholder: 'z. B. 25832' });
       if (items.some((item) => (item.asset ? ['dsmRaster', 'pointcloud'].includes(item.asset.product) : item.kind === 'pointcloud' || item.descriptor.raster?.heights))) select('heights', t('Height system'), heightOptions(inLv95(box)));
-      select('extent', t('Extent'), extentOptions(areas()), { hint: kinds.has('vector') && s.extent !== 'full' ? t('Features touching the extent are exported whole.') : '' });
+      select('extent', t('Extent'), extentOptions(areas()), { hint: kinds.has('vector') && s.extent !== 'full' ? t('Features touching the extent are exported whole.') : s.extent === 'full' && items.some((item) => item.descriptor?.viewOnly) ? t('swissALTI3D and swissSURFACE3D are always cut to the map view or a drawn area.') : '' });
     }
     const formats = (list) => list.map((entry) => ({ value: entry.id, label: t(entry.label) }));
     const auto = { value: 'auto', label: t('Automatic') };
@@ -304,15 +306,15 @@ export function initAssetExport({
 
   /** Rechtsklick ▸ Export Data: die Einträge des Layers wählen, sobald sie gelistet sind. */
   function applyPreset() {
-    const { layerId, subId } = state.preset ?? {};
+    const { layerId, subId, subIds } = state.preset ?? {};
     if (!layerId) return;
     for (const { id, layerId: own } of state.items) {
-      if (own === layerId || (subId ? id === `layer:${layerId}:${subId}` : id.startsWith(`layer:${layerId}:`))) state.selected.add(id);
+      if (subIds ? subIds.some((part) => id === `layer:${layerId}:${part}`) : own === layerId || (subId ? id === `layer:${layerId}:${subId}` : id.startsWith(`layer:${layerId}:`))) state.selected.add(id);
     }
   }
 
   /**
-   * @param {{layerId?: string, subId?: string|null, onlySelected?: boolean}} [preset]
+   * @param {{layerId?: string, subId?: string|null, subIds?: string[]|null, onlySelected?: boolean}} [preset]
    *   Layer aus dem Contents Pane, der vorausgewählt sein soll.
    */
   function open(preset = null) {

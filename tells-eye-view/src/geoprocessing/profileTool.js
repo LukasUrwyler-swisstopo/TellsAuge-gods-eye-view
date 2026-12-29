@@ -89,7 +89,7 @@ export function initProfileTool({
     const samples = lineSamples(points);
     const { front, unnamed } = layerRasters({ view: lineArea(points).wgs84, dataManager, imports: imports() });
     return [...front, ...unnamed]
-      .filter((source) => !source.difference)
+      .filter((source) => !source.difference && (!source.national || source.enabled))
       .map((source) => {
         const box = source.kind === 'grid' ? gridBboxWgs84(source.grid) : source.source.bbox;
         const inside = samples.filter(({ lon, lat }) => lon >= box[0] && lon <= box[2] && lat >= box[1] && lat <= box[3]).length;

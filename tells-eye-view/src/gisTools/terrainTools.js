@@ -138,7 +138,7 @@ export function createTerrainTool(ctx, id) {
     const params = { ...paramsOf(mode), valid, heights: source.kind === 'asset' || Boolean(source.heights) };
     const fn = createTerrainFunction(input, params, { clip, ring });
     const online = /^https?:/.test(source.source?.url ?? '') ? source.source.url : null;
-    const recipe = { importId: source.source?.id ?? null, href: source.kind === 'asset' ? source.asset.href : online, params, clip, ring };
+    const recipe = { importId: source.source?.id ?? null, layerId: source.source?.layerId ?? null, href: source.kind === 'asset' ? source.asset.href : online, params, clip, ring };
     if (!fn.bbox || fn.bbox[0] >= fn.bbox[2] || fn.bbox[1] >= fn.bbox[3]) throw new Error(t('The raster has no data in this area.'));
     const kind = { hillshade: t('Hillshade'), slope: t('Slope (°)'), 'slope-percent': t('Slope (%)'), aspect: t('Aspect (°)') }[mode];
     const name = state.name.trim() || `${kind} · ${(source.name || source.label.replace(/^[^·]+·\s*/, '')).slice(0, 60)}`;
@@ -151,7 +151,7 @@ export function createTerrainTool(ctx, id) {
       ...(hillshade ? [{ label: t('Light'), value: state.multi ? t('four directions') : `${formatNumber(Number(state.azimuth))}° / ${formatNumber(Number(state.altitude))}°` }] : []),
       { label: t('Reference system'), value: crsText(input.crs.epsg) },
     ];
-    state.message = { kind: 'ok', text: t('"{name}" is listed under Temporary layers › Analysis results; the export symbol next to it saves it (COG, GeoTIFF, PNG …).', { name }) };
+    state.message = { kind: 'ok', text: t('"Analysis-{name}" is listed under Temporary layers; the export symbol next to it saves it (COG, GeoTIFF, PNG …).', { name }) };
     state.name = '';
   }
 
@@ -215,7 +215,7 @@ export function createTerrainTool(ctx, id) {
         ...(hillshade ? [{ label: t('Light'), value: state.multi ? t('four directions') : `${formatNumber(Number(state.azimuth))}° / ${formatNumber(Number(state.altitude))}°` }] : []),
         { label: t('Reference system'), value: crsText(grid.epsg) },
       ];
-      state.message = { kind: 'ok', text: t('"{name}" is listed under Temporary layers › Analysis results; the export symbol next to it saves it (COG, GeoTIFF, PNG …).', { name }) };
+      state.message = { kind: 'ok', text: t('"Analysis-{name}" is listed under Temporary layers; the export symbol next to it saves it (COG, GeoTIFF, PNG …).', { name }) };
       state.name = '';
     } catch (error) {
       if (error?.name !== 'AbortError') state.message = { kind: 'error', text: error?.message || String(error) };

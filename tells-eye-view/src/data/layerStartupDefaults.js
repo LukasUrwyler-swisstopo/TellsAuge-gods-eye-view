@@ -15,6 +15,8 @@ export const STARTUP_DISABLED_LAYER_IDS = Object.freeze([
   'ch-landeskarte',
   'ch-swissalti3d-relief',
   'ch-swisssurface3d-relief',
+  'ch-swissalti3d-raster',
+  'ch-swisssurface3d-raster',
   'ch-meteoswiss-radar',
 ]);
 

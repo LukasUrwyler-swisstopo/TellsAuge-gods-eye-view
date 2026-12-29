@@ -52,8 +52,8 @@ watch(view, async (next) => {
         <p class="draw-export-note">{{ view.swiss ? t('Transform: the data are shown transformed in the current view. Change: the map switches to the 2D map in this system.') : t('Change: the map switches to the 2D map in this system. Keep: the data are transformed into the current view.') }}</p>
         <footer class="draw-export-foot">
           <button v-if="view.swiss" type="button" :title="t('Opens the export properties with EPSG:2056 and LN02 heights')" @click="display.act('transformImport')">{{ t('Save as LV95 / LN02 file …') }}</button>
-          <button :ref="(el) => view.swiss && (primary = el)" type="button" :class="{ 'is-primary': view.swiss }" @click="display.act('keepImportProjection')">{{ view.swiss ? t('Transform to EPSG:2056') : t('Keep the view') }}</button>
-          <button :ref="(el) => !view.swiss && (primary = el)" type="button" :class="{ 'is-primary': !view.swiss }" @click="display.act('switchImportProjection')">{{ t('Change to EPSG:{code}', { code: view.epsg }) }}</button>
+          <button :ref="(el) => el && view?.swiss && (primary = el)" type="button" :class="{ 'is-primary': view.swiss }" @click="display.act('keepImportProjection')">{{ view.swiss ? t('Transform to EPSG:2056') : t('Keep the view') }}</button>
+          <button :ref="(el) => el && !view?.swiss && (primary = el)" type="button" :class="{ 'is-primary': !view.swiss }" @click="display.act('switchImportProjection')">{{ t('Change to EPSG:{code}', { code: view.epsg }) }}</button>
         </footer>
       </div>
     </section>

@@ -164,6 +164,32 @@ const LAYER_FACTS = {
     ],
     tools: ['data-info'],
   },
+  'ch-swissalti3d-raster': {
+    about: msg('Heights of the terrain model swissALTI3D (bare ground without vegetation and buildings), coloured by height. Switched on, it is an input for all height tools.'),
+    facts: [
+      fact('type', msg('COG Float32, heights in metres')),
+      fact('resolution', msg('Model 0.5 m')),
+      LV95,
+      fact('heights', 'LN02', true),
+      fact('time', msg('Newest edition of each 1 km tile (see Data info)')),
+      fact('delivery', 'STAC ch.swisstopo.swissalti3d', true),
+      OGD_SWISSTOPO,
+    ],
+    tools: ['data-info', 'profile', 'dsm-diff', 'export'],
+  },
+  'ch-swisssurface3d-raster': {
+    about: msg('Heights of the surface model swissSURFACE3D (ground with vegetation and buildings), coloured by height. Switched on, it is an input for all height tools.'),
+    facts: [
+      fact('type', msg('COG Float32, heights in metres')),
+      fact('resolution', msg('Model 0.5 m')),
+      LV95,
+      fact('heights', 'LN02', true),
+      fact('time', msg('Newest edition of each 1 km tile (see Data info)')),
+      fact('delivery', 'STAC ch.swisstopo.swisssurface3d-raster', true),
+      OGD_SWISSTOPO,
+    ],
+    tools: ['data-info', 'profile', 'dsm-diff', 'export'],
+  },
   'ch-meteoswiss-radar': {
     about: msg('Precipitation radar composite of MeteoSwiss (PRECIP, RZC): precipitation intensity over Switzerland and its surroundings.'),
     facts: [

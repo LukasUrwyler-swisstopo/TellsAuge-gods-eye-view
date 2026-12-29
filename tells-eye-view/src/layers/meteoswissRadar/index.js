@@ -1,4 +1,5 @@
 import * as Cesium from 'cesium';
+import { WEB_MERCATOR } from '../../data/webMercatorScheme.js';
 import { t } from '../../i18n/index.js';
 import { NO_IMAGERY_HOST, resolveImageryHost } from '../../maps/imageryHost.js';
 import { worldClock } from '../../time/worldClock.js';
@@ -76,7 +77,7 @@ function createRadarTileProvider(values, createCanvas) {
   // ganze Überlagerung auf dem 3D-Kachelsatz verwerfen.
   const empty = createCanvas(TILE_SIZE, TILE_SIZE);
   return {
-    tilingScheme: new Cesium.WebMercatorTilingScheme(),
+    tilingScheme: WEB_MERCATOR,
     rectangle: Cesium.Rectangle.fromDegrees(
       RADAR_BOUNDS.west,
       RADAR_BOUNDS.south,

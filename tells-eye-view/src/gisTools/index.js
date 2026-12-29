@@ -6,14 +6,17 @@ import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIn
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
 import { ANALYSIS_LAYER_ID } from './analysisLayer.js';
 import { DSM_DIFF_LAYER_ID } from '../geoprocessing/dsmDiffLayer.js';
+import { PERIMETER_COLOR } from './stacPerimeter.js';
 import { createCogCache, onImportsChange } from './rasterSources.js';
 import { createContoursTool, createPointSeriesTool, createZonalTool } from './rasterTools.js';
 import { createPointCloudDsmTool, createPointCloudStatsTool } from './pointCloudTools.js';
 import { createPointCloudSectionTool } from './pointCloudSection.js';
 import { createStacSearchTool } from './stacSearchTool.js';
 import { createTerrainTool } from './terrainTools.js';
+import { createTinTool } from './tinTool.js';
 import { createVpcTool } from './vpcTool.js';
 import { createFloodTool } from '../simulation/floodTool.js';
+import { createSlideTool } from '../simulation/slideTool.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { initExportDialog, requestExport } from '../export/exportDialog.js';
 import { createFileSaver } from '../export/fileSaver.js';
@@ -49,8 +52,10 @@ export const GIS_TOOL_IDS = Object.freeze([
   'pc-dsm',
   'pc-stats',
   'pc-section',
+  'pc-tin',
   'vpc',
   'flood-sim',
+  'rockslide-sim',
 ]);
 
 /**
@@ -74,6 +79,7 @@ export function initGisTools({
   startDrawing = () => {},
   importFiles = null,
   flashBox = null,
+  flashPoint = null,
   showPerimeter = null,
   showFloodMarks = null,
   connect,
@@ -108,13 +114,15 @@ export function initGisTools({
     importFiles,
     /** Ein Rechteck in der Karte kurz aufleuchten lassen (features/flashPainter.js). */
     flashBox,
+    /** Einen Ort blinken lassen, bis null kommt (features/pointFlashPainter.js). */
+    flashPoint,
     /** Den Umriss des Such-Perimeters zeigen bzw. (null) wegnehmen. */
     showPerimeter,
     /** Quellen und Durchlässe der Hochwassersimulation zeigen (simulation/floodView.js). */
     showFloodMarks,
     /**
-     * Eine Fläche nur für ein Werkzeug zeichnen, ohne sie als Zeichnung
-     * abzulegen. In der 2D-Karte zeichnet diese selbst und meldet sich über
+     * Eine Fläche für ein Werkzeug zeichnen; ablegen lässt sie danach
+     * clipAreas.js (`store`). In der 2D-Karte zeichnet diese selbst und meldet sich über
      * `sketchLonLat`; Enter und Esc gelten in beiden.
      * @returns {null|{cancel: Function}}
      */
@@ -127,7 +135,7 @@ export function initGisTools({
         viewer,
         owner: 'stac-search',
         mode: 'polygon',
-        color: '#9ed6fa',
+        color: PERIMETER_COLOR,
         onDone: (points) => end(() => onDone(points.map(({ lon, lat }) => [lon, lat]))),
         onCancel: () => end(onCancel),
       });
@@ -189,8 +197,10 @@ export function initGisTools({
     createPointCloudDsmTool(ctx),
     createPointCloudStatsTool(ctx),
     createPointCloudSectionTool(ctx),
+    createTinTool(ctx),
     createVpcTool(ctx),
     createFloodTool(ctx),
+    createSlideTool(ctx),
   ];
   const byId = new Map(tools.map((tool) => [tool.id, tool]));
   const exportDialog = initExportDialog({
@@ -220,7 +230,11 @@ export function initGisTools({
   for (const tool of tools) tool.present();
   // Karte bewegt: die Listen offener Werkzeuge folgen der neuen Bildmitte.
   let moved = null;
+  // Landesweite Höhenmodelle strecken ihre Farben über den Ausschnitt.
+  const mosaics = [...(dataManager?.layers?.values?.() ?? [])].map(({ module }) => module).filter((module) => module?.setViewSource);
+  for (const module of mosaics) module.setViewSource(() => ctx.area());
   const onMove = () => {
+    for (const module of mosaics) module.viewMoved();
     clearTimeout(moved);
     moved = setTimeout(() => {
       for (const tool of tools) if (tool.isOpen && tool.id !== 'stac-search') void tool.refresh?.();
@@ -257,6 +271,7 @@ export function initGisTools({
       offCamera?.();
       off2d?.();
       offImports();
+      for (const module of mosaics) module.setViewSource(null);
       exportDialog.destroy();
       for (const tool of tools) {
         if (tool.isOpen) tool.close();

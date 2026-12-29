@@ -2,8 +2,8 @@ import { formatDate, formatNumber, t } from '../i18n/index.js';
 import { ZONAL_DIFF_OPACITY, diffLegendStrip } from './diffRaster.js';
 import { classOf, defaultSymbology, diffScheme } from '../geoprocessing/diffClasses.js';
 import { rampRgb } from '../data/colorRamps.js';
-import { createPdfDocument } from '../export/pdfWriter.js';
 import { drawMapFurniture, mapExtent, niceScaleLength, overviewCaption, overviewLayer, wmsMapUrl } from '../geoprocessing/profilePdf.js';
+import { DIM, INK, MARGIN, markLine, pdfTable, startReport } from './reportPdf.js';
 
 /**
  * @file Bericht der Zonenstatistik (Pop-up und PDF), aufgebaut wie ein
@@ -350,9 +350,10 @@ export function lv95Ticks(min, max, step) {
 /**
  * Karte im Pop-up: WMS-Bild der Landeskarte (`scale`-fache Pixeldichte)
  * und die Fläche, Marken, Massstab in Anzeigepixeln für ein SVG darüber.
+ * `extent`: Ring, nach dem sich der Ausschnitt richtet, wenn nicht nach der Fläche.
  */
-export function zonalMap(polygon, { width = 760, height = 600, scale = 2, diff = null, name = '' } = {}) {
-  const bbox = zonalMapExtent(polygon, width / height, { close: Boolean(diff) });
+export function zonalMap(polygon, { width = 760, height = 600, scale = 2, diff = null, name = '', extent = null } = {}) {
+  const bbox = zonalMapExtent(extent ?? polygon, width / height, { close: Boolean(diff) });
   const layer = overviewLayer(bbox, width * scale);
   const [e0, n0, e1, n1] = bbox;
   const x = (east) => ((east - e0) / (e1 - e0)) * width;
@@ -360,7 +361,7 @@ export function zonalMap(polygon, { width = 760, height = 600, scale = 2, diff =
   const metresPerPx = (e1 - e0) / width;
   const scaleMetres = niceScaleLength(metresPerPx * width * 0.25);
   const step = niceScaleLength((e1 - e0) / 3);
-  const [ce, cn] = polygonCentre(polygon);
+  const [ce, cn] = polygonCentre(extent ?? polygon);
   return {
     src: wmsMapUrl(bbox, width * scale, height * scale, layer),
     caption: overviewCaption(layer),
@@ -379,8 +380,8 @@ export function zonalMap(polygon, { width = 760, height = 600, scale = 2, diff =
 }
 
 /** Kartenbild mit der Fläche als JPEG (Browser), für das PDF. */
-export async function renderZonalMap(polygon, { widthPx, heightPx, unit, diff = null, name = '', fetchImpl = (...a) => globalThis.fetch(...a) }) {
-  const bbox = zonalMapExtent(polygon, widthPx / heightPx, { close: Boolean(diff) });
+export async function renderZonalMap(polygon, { widthPx, heightPx, unit, diff = null, name = '', extent = null, fetchImpl = (...a) => globalThis.fetch(...a) }) {
+  const bbox = zonalMapExtent(extent ?? polygon, widthPx / heightPx, { close: Boolean(diff) });
   const layer = overviewLayer(bbox, widthPx);
   const response = await fetchImpl(wmsMapUrl(bbox, widthPx, heightPx, layer), { mode: 'cors' });
   if (!response.ok) throw new Error(`WMS ${response.status}`);
@@ -528,47 +529,13 @@ const markersOf = (report) => {
   ];
 };
 
-const INK = [24, 30, 38];
-const DIM = [96, 104, 116];
-const RULE = [150, 156, 166];
-const MARGIN = 45;
-
 /**
  * Der Bericht als PDF (A4 hoch), fortlaufend gesetzt: Was nicht mehr ganz auf
  * die Seite passt (Tabelle, Abbildung), beginnt auf der nächsten.
  * `renderMap` liefert das Kartenbild (im Browser renderZonalMap).
  */
 export async function zonalReportPdf(report, { renderMap = renderZonalMap, fetchImpl = (...a) => globalThis.fetch(...a) } = {}) {
-  const pdf = createPdfDocument({ title: report.title, subject: report.meta });
-  const pages = [];
-  const flow = { page: null, y: 0, W: 0, bottom: 0 };
-  const next = () => {
-    flow.page = pdf.addPage({ width: 595.28, height: 841.89 });
-    pages.push(flow.page);
-    flow.W = flow.page.width - 2 * MARGIN;
-    flow.bottom = flow.page.height - MARGIN - 16;
-    flow.y = MARGIN;
-  };
-  /** Platz für `height` pt; sonst eine neue Seite. */
-  const need = (height) => {
-    if (flow.y + height > flow.bottom) next();
-  };
-  const paragraph = (value, { size = 9.5, color = INK, bold = false, gap = 6 } = {}) => {
-    for (const line of flow.page.wrap(value, flow.W, { size, bold })) {
-      need(size * 1.35);
-      flow.y += size * 1.35;
-      flow.page.text(line, MARGIN, flow.y, { size, color, bold });
-    }
-    flow.y += gap;
-  };
-  const heading = (value) => {
-    need(60);
-    flow.y += 8;
-    paragraph(value, { size: 11.5, bold: true, gap: 3 });
-  };
-  next();
-  paragraph(report.title, { size: 16, bold: true, gap: 2 });
-  paragraph(report.meta, { size: 8.5, color: DIM, gap: 4 });
+  const { pdf, flow, need, paragraph, heading, finish } = startReport(report);
   heading(t('Summary'));
   paragraph(report.summary);
   pdfTable(flow, need, report.captions.base, [{ width: 0.3 }, { width: 0.7 }], [{ rows: report.base.map((row) => ({ cells: [row.label, row.value] })) }]);
@@ -588,62 +555,7 @@ export async function zonalReportPdf(report, { renderMap = renderZonalMap, fetch
       report.classHead,
     );
   if (report.polygon) await addMapToPdf(pdf, flow, need, paragraph, report, { renderMap, fetchImpl });
-  pages.forEach((page, i) => {
-    page.line(MARGIN, page.height - MARGIN - 6, page.width - MARGIN, page.height - MARGIN - 6, { color: RULE, width: 0.4 });
-    page.text(report.title, MARGIN, page.height - MARGIN + 6, { size: 7.5, color: DIM });
-    page.text(t('Page {n} of {total}', { n: i + 1, total: pages.length }), page.width - MARGIN, page.height - MARGIN + 6, { size: 7.5, color: DIM, align: 'right' });
-  });
-  return pdf.toBytes();
-}
-
-const rgbOf = (css) => /(\d+), (\d+), (\d+)/.exec(css)?.slice(1).map(Number) ?? [255, 255, 255];
-
-/** Tabelle mit waagrechten Linien (oben, unter dem Kopf, unten), Beschriftung darüber. */
-function pdfTable(flow, need, caption, columns, groups, head = null) {
-  const size = 8.5;
-  const lineH = 11;
-  const widths = columns.map((column) => column.width * flow.W);
-  const cellLines = (cells, bold) => cells.map((cell, i) => flow.page.wrap(cell, widths[i] - 8, { size, bold }));
-  const heightOf = (cells, bold) => Math.max(...cellLines(cells, bold).map((lines) => lines.length)) * lineH + 3;
-  const put = (cells, { bold = false, color = null } = {}) => {
-    const lines = cellLines(cells, bold);
-    let left = MARGIN;
-    lines.forEach((list, i) => {
-      const inset = i === 0 && color ? 16 : 2;
-      if (i === 0 && color) flow.page.rect(left + 2, flow.y + 3.5, 10, 7, { fill: rgbOf(color), stroke: RULE, width: 0.3 });
-      list.forEach((line, k) => {
-        const right = columns[i].align === 'right';
-        flow.page.text(line, right ? left + widths[i] - 2 : left + inset, flow.y + 10 + k * lineH, { size, bold, color: INK, align: right ? 'right' : 'left' });
-      });
-      left += widths[i];
-    });
-    flow.y += heightOf(cells, bold);
-  };
-  const rule = (width = 0.8) => flow.page.line(MARGIN, flow.y, MARGIN + flow.W, flow.y, { color: INK, width });
-  // Ganze Tabelle zusammenhalten, wenn sie auf eine Seite passt.
-  const total = 30 + groups.reduce((sum, group) => sum + (group.title ? 14 : 0) + group.rows.reduce((s, row) => s + heightOf(row.cells, row.bold), 0), 0) + (head ? 14 : 0);
-  need(Math.min(total, flow.bottom - MARGIN));
-  flow.y += 13;
-  flow.page.text(caption, MARGIN, flow.y, { size: 8.5, bold: true, color: INK });
-  flow.y += 5;
-  rule();
-  if (head) {
-    put(head, { bold: true });
-    rule(0.4);
-  }
-  groups.forEach((group, i) => {
-    if (group.title) {
-      if (i) flow.page.line(MARGIN, flow.y, MARGIN + flow.W, flow.y, { color: RULE, width: 0.3 });
-      need(28);
-      put([group.title, ...columns.slice(1).map(() => '')], { bold: true });
-    }
-    for (const row of group.rows) {
-      need(heightOf(row.cells, row.bold));
-      put(row.cells, row);
-    }
-  });
-  rule();
-  flow.y += 8;
+  return finish();
 }
 
 /** Abb. 1 im PDF, gleiche Achsen und Farben wie im Pop-up. */
@@ -681,16 +593,6 @@ function pdfHistogram(flow, need, paragraph, report) {
   flow.y = base + 28;
   paragraph(report.captions.histogram, { size: 8.5, gap: 6 });
 }
-/** Senk- oder waagrechte Linie, auf Wunsch gestrichelt. */
-function markLine(page, x1, y1, x2, y2, dash) {
-  if (!dash) return page.line(x1, y1, x2, y2, { color: INK, width: 1 });
-  const length = Math.hypot(x2 - x1, y2 - y1);
-  for (let d = 0; d < length; d += 6) {
-    const e = Math.min(length, d + 3.5);
-    page.line(x1 + ((x2 - x1) * d) / length, y1 + ((y2 - y1) * d) / length, x1 + ((x2 - x1) * e) / length, y1 + ((y2 - y1) * e) / length, { color: INK, width: 1 });
-  }
-}
-
 /** Bildpixel je pt des Kartenbilds im PDF (≈ 216 dpi) und Einheit der Kartenzeichen. */
 const MAP_PX_PER_PT = 3;
 const MAP_UNIT = MAP_PX_PER_PT * 0.8;
@@ -699,7 +601,7 @@ const MAP_UNIT = MAP_PX_PER_PT * 0.8;
  * Abb. 2: Karte des Polygons mit Rahmen, LV95-Marken (E unten, N links) und
  * Mittelpunkt; mit DSM-DIFF auf einer eigenen Seite, dort ist sie gross.
  */
-async function addMapToPdf(pdf, flow, need, paragraph, report, { renderMap, fetchImpl }) {
+export async function addMapToPdf(pdf, flow, need, paragraph, report, { renderMap, fetchImpl }) {
   const [ink, dim] = [INK, DIM];
   const labelW = 40;
   const left = MARGIN + labelW;
@@ -710,7 +612,7 @@ async function addMapToPdf(pdf, flow, need, paragraph, report, { renderMap, fetc
   const mapTop = flow.y + 8;
   flow.y = mapTop + mh + (report.diff ? 64 : 28);
   try {
-    const map = await renderMap(report.polygon, { widthPx: mw * MAP_PX_PER_PT, heightPx: mh * MAP_PX_PER_PT, unit: MAP_UNIT, diff: report.diff, name: report.areaName, fetchImpl });
+    const map = await renderMap(report.polygon, { widthPx: mw * MAP_PX_PER_PT, heightPx: mh * MAP_PX_PER_PT, unit: MAP_UNIT, diff: report.diff, name: report.areaName, extent: report.extent, fetchImpl });
     const image = pdf.addImage({ bytes: map.bytes, width: map.width, height: map.height, filter: 'DCTDecode' });
     page.image(image, left, mapTop, mw, mh);
     page.rect(left, mapTop, mw, mh, { stroke: ink, width: 0.6 });
@@ -728,7 +630,7 @@ async function addMapToPdf(pdf, flow, need, paragraph, report, { renderMap, fetc
       page.line(left + mw, y, left + mw + 3, y, { color: dim, width: 0.6 });
       page.text(lv95(north), left - 5, y + 2.3, { size: 6.5, color: dim, align: 'right' });
     }
-    const [ce, cn] = polygonCentre(report.polygon);
+    const [ce, cn] = polygonCentre(report.extent ?? report.polygon);
     page.text(`${overviewCaption(map.layer)} · ${t('Centre of the area')} E ${lv95(ce)} / N ${lv95(cn)} · CH1903+ / LV95 (EPSG:2056)`, left, mapTop + mh + 23, { size: 7.5, color: dim });
     if (report.diff) {
       const { cells, breaks } = report.diff.legend;

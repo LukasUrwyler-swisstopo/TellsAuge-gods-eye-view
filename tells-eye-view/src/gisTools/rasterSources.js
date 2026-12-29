@@ -73,13 +73,15 @@ export function sourceAbout(source) {
 const touches = (a, b) => !a || !b || (a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]);
 
 /**
- * Importierte und berechnete Raster: `front` im Rechteck `view` (Grad),
+ * Landesweite Höhenmodelle (immer zuoberst, auch wenn ihr Layer aus ist; Vorgabe von Lukas,
+ * 2026-12-29), importierte und berechnete Raster: `front` im Rechteck `view` (Grad),
  * `unnamed` dort Werte ohne Hinweis auf Höhen, `back` ausserhalb. Ohne die Befliegungen, also sofort da.
  */
 export function layerRasters({ view = null, area = null, dataManager, imports = null, include = 'heights' }) {
   const front = [];
   const back = [];
   const unnamed = [];
+  const national = [];
   const place = (entry, bbox, list = front) => {
     const inside = area ? boxVisible(bbox, area) : touches(bbox, view);
     (inside ? list : back).push(inside ? { ...entry, bbox } : { ...entry, bbox, label: `${entry.label} · ${t('outside the map view')}` });
@@ -97,6 +99,11 @@ export function layerRasters({ view = null, area = null, dataManager, imports = 
     const entry = { id: `import:${item.id}`, name: item.name, label, kind: 'import', source, heights, bands: source.bands, difference: false, dataDate: source.dataDate ?? null };
     place(entry, source.bbox, include === 'heights' && values ? unnamed : front);
   }
+  if (include === 'heights')
+    for (const [id, entry] of mosaicLayers(dataManager)) {
+      const source = entry.module.rasterSource();
+      place({ id: `layer:${id}`, name: source.name, label: source.name, kind: 'import', source, heights: true, bands: 1, difference: false, dataDate: source.dataDate, national: true, enabled: Boolean(dataManager.isEnabled?.(id)) }, source.bbox, national);
+    }
   if (include !== 'images') {
     const diff = dataManager?.layers?.get(DSM_DIFF_LAYER_ID)?.module;
     for (const entry of diff?.getResults?.() ?? []) {
@@ -111,8 +118,20 @@ export function layerRasters({ view = null, area = null, dataManager, imports = 
   // Das Nächste zur Bildmitte zuerst, dort das Neuste; Importe vor den Ergebnissen.
   const rank = (list) => rankByFocus(list, area, (entry) => ({ box: entry.bbox, time: Date.parse(entry.dataDate?.start ?? '') }));
   const own = (entry) => entry.kind === 'import';
-  return { front: [...rank(front.filter(own)), ...rank(front.filter((entry) => !own(entry)))], unnamed: rank(unnamed), back };
+  return { front: [...national, ...rank(front.filter(own)), ...rank(front.filter((entry) => !own(entry)))], unnamed: rank(unnamed), back };
 }
+
+/**
+ * Layer, die selbst ein landesweites Höhenraster sind (layers/swissHeights):
+ * swissSURFACE3D vor swissALTI3D, wie von Lukas genannt.
+ */
+const mosaicLayers = (dataManager) => [...(dataManager?.layers ?? [])].filter(([, entry]) => typeof entry?.module?.rasterSource === 'function').reverse();
+
+/**
+ * Der vorgewählte Eintrag einer Liste: ein eigenes importiertes Raster im
+ * Ausschnitt, sonst der oberste.
+ */
+export const defaultSource = (list) => list.find((entry) => entry.id.startsWith('import:') && entry.heights) ?? list[0] ?? null;
 
 /**
  * Meldet, wenn Importe oder Ergebnisse dazukommen, wegfallen oder umbenannt
@@ -132,11 +151,11 @@ export function onImportsChange(imports, listener) {
 }
 
 /**
- * Die wählbaren Raster: zuerst importierte und temporäre Layer im
- * Kartenausschnitt (Importe vor den Ergebnissen), dann die Spezialbefliegungen
+ * Die wählbaren Raster: zuerst swissSURFACE3D und swissALTI3D, dann
+ * importierte und temporäre Layer im Kartenausschnitt (Importe vor den Ergebnissen), dann die Spezialbefliegungen
  * im Gebiet, je das Nächste zur Bildmitte und dort das Neuste zuerst; mit
  * `onlyInView: false` zuletzt eigene Layer ausserhalb des Ausschnitts.
- * Ids: `import:<id>`, `diff:<id>`, `analysis:<id>`, `asset:<id>`.
+ * Ids: `layer:<id>`, `import:<id>`, `diff:<id>`, `analysis:<id>`, `asset:<id>`.
  * @param {{index: object, area: object, dataManager: object, imports?: object, fetchImpl?: Function, include?: 'heights'|'images'|'all'}} options
  *   `include`: nur Höhenraster (Vorgabe), nur Bilder (mehrere Bänder) oder alles.
  */
@@ -210,14 +229,14 @@ export async function refreshToolSources(ctx, getState, present) {
   const { front, unnamed } = layerRasters({ area, dataManager: ctx.dataManager, imports: ctx.imports });
   state.loading = true;
   state.sources = [...front, ...state.sources.filter((entry) => entry.kind === 'asset'), ...unnamed];
-  if (!state.picked?.source || !state.sources.some((entry) => entry.id === state.sourceId)) state.sourceId = keepPicked(ctx, state, before) ?? state.sources[0]?.id ?? null;
+  if (!state.picked?.source || !state.sources.some((entry) => entry.id === state.sourceId)) state.sourceId = keepPicked(ctx, state, before) ?? defaultSource(state.sources)?.id ?? null;
   present();
   const sources = await rasterSources({ index: ctx.index, area, dataManager: ctx.dataManager, imports: ctx.imports, fetchImpl: ctx.fetchImpl, onlyInView: true });
   if (getState() !== state || state.sourcesToken !== token) return false;
   state.sources = sources;
   state.loading = false;
   // Von Hand gewählt: bleibt, auch wenn die Karte weiterzieht; sonst der erste Eintrag.
-  state.sourceId = keepPicked(ctx, state, before) ?? sources[0]?.id ?? null;
+  state.sourceId = keepPicked(ctx, state, before) ?? defaultSource(sources)?.id ?? null;
   present();
   return true;
 }
@@ -292,6 +311,18 @@ export async function sourceAnchor(ctx, source, work, res) {
 }
 
 /**
+ * Wie `sourceAnchor`, aber für Quellwerte (`native`) in gröberem Gitter: Enthält
+ * eine Übersichtsstufe die Quellzellen unverändert, liegen die Zellmitten genau
+ * auf diesen (cogBands.js `nestedLevel`). Dann genügt die kleine Stufe.
+ */
+export async function nativeAnchor(ctx, source, work, res) {
+  const { cog, crs } = source.source ?? {};
+  if (!cog?.nestedLevels || crs.epsg !== work.epsg || res <= cog.pixelSize) return sourceAnchor(ctx, source, work, res);
+  const shift = (cog.pixelSize - res) / 2;
+  return [cog.originX + shift, cog.originY - shift];
+}
+
+/**
  * Ein Gebiet blockweise in voller Auflösung: je Block (höchstens
  * `BLOCK_CELLS` × `BLOCK_CELLS` Zellen, mit `overlap` Zellen Rand) das Raster
  * der Quelle an `onBlock(grid)` – für beliebig grosse Gebiete.
@@ -362,8 +393,10 @@ export function rowMask(ring, y) {
   };
 }
 
-async function readSourceGrid(ctx, source, area, { res = null, band = 0, signal, onProgress = () => {}, grid: fixed = null, edge = 'nearest' } = {}) {
-  const { work, bbox, resampling = 'bilinear' } = area;
+async function readSourceGrid(ctx, source, area, { res = null, band = 0, signal, onProgress = () => {}, grid: fixed = null, edge = 'nearest', native: exact = false } = {}) {
+  const { work, bbox } = area;
+  // `native`: Quellwerte ohne Rechnen (cogBands.js gridFromBand).
+  const resampling = exact ? 'nearest' : (area.resampling ?? 'bilinear');
   if (source.kind === 'grid') {
     const grid = source.grid;
     const epsg = grid.epsg || 2056;
@@ -388,7 +421,7 @@ async function readSourceGrid(ctx, source, area, { res = null, band = 0, signal,
   // Höhenraster: nicht deklarierte NoData-Werte (z.B. −3.4e38) zählen nicht als Höhe.
   const heights = source.kind === 'asset' ? source.asset.product === 'dsmRaster' : Boolean(source.heights);
   try {
-    return await gridFromBand(input, work, bbox, cell, { fetchImpl: source.source?.fetchImpl || ctx.fetchImpl, signal, onProgress, maxCells: MAX_TOOL_CELLS, grid: fixed, edge, resampling, heights });
+    return await gridFromBand(input, work, bbox, cell, { fetchImpl: source.source?.fetchImpl || ctx.fetchImpl, signal, onProgress, maxCells: MAX_TOOL_CELLS, grid: fixed, edge, resampling, heights, native: exact });
   } catch (error) {
     if (error?.code === 'no-data') throw Object.assign(new Error(t('The raster has no data in this area.')), { code: 'no-data' });
     if (error?.code === 'too-large') throw new Error(t('The area is too large: zoom in or draw a smaller area.'));

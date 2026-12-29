@@ -28,6 +28,7 @@ import { TOOL_PANE_ID } from '../stores/toolPane.js';
 import { toolTip } from '../ribbonTools.js';
 import CoordinateEntryDialog from './panels/CoordinateEntryDialog.vue';
 import ProjectionPrompt from './panels/ProjectionPrompt.vue';
+import PerimeterNamePrompt from './panels/PerimeterNamePrompt.vue';
 import PlacesDialog from './panels/PlacesDialog.vue';
 import CloseProjectDialog from './panels/CloseProjectDialog.vue';
 import OnlineImportDialog from './panels/OnlineImportDialog.vue';
@@ -143,8 +144,8 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   <CreateRibbon />
   <ToolGroupRibbon group-id="attributes-ribbon" group="attributes" :label="t('Attribute table')" />
   <AnalysisRibbon />
-  <ToolGroupRibbon group-id="heights-ribbon" group="heights" :label="t('DSM/DTM raster tools')" />
-  <ToolGroupRibbon group-id="pointcloud-ribbon" group="pointcloud" :label="t('DSM/DTM point cloud tools')" />
+  <ToolGroupRibbon group-id="heights-ribbon" group="heights" :label="t('DEM raster tools')" />
+  <ToolGroupRibbon group-id="pointcloud-ribbon" group="pointcloud" :label="t('DEM point cloud tools')" />
   <ToolGroupRibbon group-id="simulation-ribbon" group="simulation" :label="t('Simulations')" />
   <ToolGroupRibbon group-id="create-ribbon" group="create" :label="t('Generate map')" />
   <DataRibbon />
@@ -154,12 +155,16 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   <ExportPropertiesDialog />
   <!-- Zonenstatistik: Bericht als Pop-up mit PDF (gisTools/zonalReport.js) -->
   <ZonalReportDialog />
+  <!-- Hochwasser und Bergsturz: derselbe Aufbau (simulation/simulationReport.js) -->
+  <ZonalReportDialog tool="flood-sim" icon="flood" />
+  <ZonalReportDialog tool="rockslide-sim" icon="landslide" />
   <PointSectionDialog />
   <!-- Koordinaten als Pop-up, solange das Pane "Werkzeuge" zu ist (sonst eingebettet dort) -->
   <CoordinateEntryDialog v-if="panels[TOOL_PANE_ID]?.collapsed !== false" />
   <!-- Daten ▸ Import ▸ Online: Adresse eines COG / einer COPC-Punktwolke -->
   <OnlineImportDialog />
   <ProjectionPrompt />
+  <PerimeterNamePrompt />
   <PlacesDialog />
   <CloseProjectDialog />
   <CursorReadout />

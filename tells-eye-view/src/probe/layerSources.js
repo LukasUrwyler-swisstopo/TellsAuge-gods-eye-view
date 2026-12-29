@@ -95,6 +95,8 @@ for (const id of ['ch-glamos-dsm', 'ch-glamos-dsm-raster', 'ch-glamos-pointcloud
     links: [{ label: 'STAC: ch.swisstopo.spezialbefliegungen', href: `${STAC_BROWSER}/ch.swisstopo.spezialbefliegungen?.language=en` }],
   };
 
+for (const [raster, relief] of [['ch-swissalti3d-raster', 'ch-swissalti3d-relief'], ['ch-swisssurface3d-raster', 'ch-swisssurface3d-relief']]) SWISS_SOURCES[raster] = SWISS_SOURCES[relief];
+
 const ENTITY_DECODE = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' };
 const decode = (text) => text.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (entity) => ENTITY_DECODE[entity]);
 

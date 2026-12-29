@@ -1,27 +1,37 @@
 import * as Cesium from 'cesium';
-import { formatNumber, msg, t } from '../i18n/index.js';
+import { formatDate, formatNumber, msg, t } from '../i18n/index.js';
+import { inMosaic } from '../data/swissHeightMosaic.js';
+import { createWaterGauges, stationsInside } from '../data/waterGauges.js';
 import { claimPointer, releasePointer } from '../data/inputOwnership.js';
 import { pickSurface } from '../geoprocessing/sketch.js';
 import { alignGrid } from '../export/exportDialog.js';
 import { readCopcBox } from '../layers/swissSpecialFlights/pointCloudLayer.js';
-import { ANALYSIS_LAYER_ID } from '../gisTools/analysisLayer.js';
+import { ANALYSIS_LAYER_ID, newResultGroup } from '../gisTools/analysisLayer.js';
 import { clipField, takeClip, zoneOptions } from '../gisTools/clipAreas.js';
 import { advanced, numberOrNull } from '../gisTools/environment.js';
 import { cloudSources, createPointGridder, takeClouds } from '../gisTools/pointCloudTools.js';
 import { fillGaps } from '../gisTools/pointFilter.js';
-import { areaText, drawnAreas, loadSourceGrid, nativeResOf, pickResolution, refreshToolSources, resolutionChoices, rowMask, sourceAbout, sourceAnchor, toolArea } from '../gisTools/rasterSources.js';
+import { defaultSource, drawnAreas, loadSourceGrid, nativeResOf, pickResolution, refreshToolSources, resolutionChoices, rowMask, sourceAbout, nativeAnchor, toolArea } from '../gisTools/rasterSources.js';
 import { crsText } from '../gisTools/rasterTools.js';
 import { ROUGHNESS, buildFloodModel, floodResults, openCulvert, scaleTop } from './floodModel.js';
 import { hydrograph, parseHydrograph } from './floodRun.js';
-import { clockText, flowChartSvg, flowSeries } from './floodView.js';
+import { buildFloodReport } from './floodReport.js';
+import { simulationReportPdf } from './simulationReport.js';
+import { clockText, flowSeries } from './floodView.js';
 
 /**
- * @file Ribbon ▸ Simulationen ▸ Hochwassersimulation: Wasser aus Quellen
+ * @file Ribbon ▸ Simulationen ▸ Hochwasser: Wasser aus Quellen
  * und/oder Regen fliesst über ein Höhenmodell innerhalb eines Perimeters.
  * Gerechnet wird mit den vollen zweidimensionalen Flachwassergleichungen
  * (shallowWater.js, shallowWaterGpu.js) in einem Worker. Ergebnisse unter
  * "Temporäre Layer": Verlauf der Wassertiefe (Zeitregler), grösste Tiefe,
- * grösste Geschwindigkeit, Intensität und Ankunftszeit.
+ * grösste Geschwindigkeit, Intensität und Ankunftszeit; Kennzahlen, Diagramm
+ * und Karten im Bericht (Pop-up und PDF, floodReport.js).
+ *
+ * Gerechnet wird auf den Quellhöhen: Jede Zelle trägt die Höhe der
+ * Originalzelle in ihrer Mitte, nie einen Wert aus einer Pyramidenstufe.
+ * Zufluss und Regen lassen sich aus aktuellen Messwerten übernehmen (BAFU,
+ * MeteoSchweiz; data/waterGauges.js) und danach frei ändern.
  *
  * Schliessen beendet die Rechnung nicht; die Angaben bleiben für die Sitzung.
  * @module simulation/floodTool
@@ -53,8 +63,10 @@ const SURFACES = Object.freeze({
 
 const metres = (value, digits = 2) => `${formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits })} m`;
 const resText = (res) => `${formatNumber(res, { maximumFractionDigits: 3 })} m`;
-const cubic = (m3) => (m3 >= 1e6 ? `${formatNumber(m3 / 1e6, { maximumFractionDigits: 3 })} Mio. m³` : `${formatNumber(m3, { maximumFractionDigits: m3 < 100 ? 1 : 0 })} m³`);
 const flowText = (litres) => `${formatNumber(litres / 1000, { maximumFractionDigits: 3 })} m³/s`;
+const whenText = (time) => formatDate(new Date(time), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+/** Drei gültige Stellen genügen für Messwerte (l/s). */
+const round3 = (value) => Number(value.toPrecision(3));
 const clamp = (value, min, max, standard) => (Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : standard);
 
 /** Zahlenfelder: [kleinster, grösster, Vorgabe]. */
@@ -71,6 +83,7 @@ const NUMBERS = Object.freeze({
   culvertWidth: [0.5, 100, 3],
   threshold: [0.1, 50, 2],
   frames: [6, 240, 48],
+  boost: [0.1, 100, 1],
 });
 
 const freshState = () => ({
@@ -98,7 +111,14 @@ const freshState = () => ({
   nativeKey: '',
   progress: null,
   message: null,
-  rows: null,
+  /** Messstationen im Perimeter: {key, loading, failed, flow, rain}. */
+  gauges: { key: '', loading: false, failed: false, flow: [], rain: [] },
+  gaugeFlow: '',
+  gaugeRain: '',
+  /** Übernommener Messwert für den Regen: {value, text}. */
+  rainMeasured: null,
+  report: null,
+  reportOpen: false,
   /** Letzte Simulation: Gitter, Zeitbilder und Ids der Ergebnisse. */
   sim: null,
   frame: 0,
@@ -129,7 +149,7 @@ export function hydrographOf(state, kind) {
 /** Regen als Rate bei Anteil 1 (m/s): die Intensität ist das Mittel über die Dauer. */
 export const rainRateOf = ({ rain, rainShape, runoff }) => ((rain * (rainShape === 'triangle' ? 2 : 1)) / 3.6e6) * (runoff / 100);
 
-export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('./flood.worker.js', import.meta.url), { type: 'module' }) } = {}) {
+export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('./flood.worker.js', import.meta.url), { type: 'module' }), gauges = createWaterGauges({ fetchImpl: ctx.fetchImpl }) } = {}) {
   let state = null;
   let open = false;
   /** Laufende Rechnung: {controller, worker, stopping}. */
@@ -153,7 +173,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     const clouds = state.cloud.clouds.map((cloud) => ({ id: cloud.id, label: cloud.label, kind: 'cloud', cloud, dataDate: cloud.dataDate ?? null, group: t('Point clouds') }));
     return [...rasters, ...clouds];
   }
-  const selected = (list = sourceList()) => list.find((entry) => entry.id === state.pickedId) ?? list[0] ?? null;
+  const selected = (list = sourceList()) => list.find((entry) => entry.id === state.pickedId) ?? defaultSource(list);
   const areaOf = (source) => (state.areaId ? toolArea(ctx, state.areaId, { work: source?.kind === 'cloud' ? source.cloud.frame.crs : null }) : null);
   const strickler = () => numberOrNull(state.strickler) ?? ROUGHNESS[state.surface];
 
@@ -187,16 +207,116 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     ];
   }
 
+  // ── Messwerte ─────────────────────────────────────────────────────────────
+  /** Auswahl einer Messstation; `kind`: 'flow' | 'rain'. */
+  function gaugeField(kind) {
+    const { loading, failed, key } = state.gauges;
+    if (!key) return [];
+    const list = state.gauges[kind];
+    const id = kind === 'flow' ? 'gaugeFlow' : 'gaugeRain';
+    const value = (entry) => (kind === 'flow' ? flowText(1000 * entry.flow) : `${formatNumber(entry.rain)} mm/h`);
+    return [
+      {
+        id,
+        type: 'select',
+        label: kind === 'flow' ? t('Current discharge (FOEN stations)') : t('Current rain (MeteoSwiss)'),
+        value: list.some((entry) => entry.id === state[id]) ? state[id] : '',
+        options: [
+          { value: '', label: loading && !list.length ? t('Loading measured values …') : list.length ? t('Own value (no measured value)') : t('No station in the perimeter') },
+          ...list.map((entry) => ({ value: entry.id, label: `${stationName(entry)}: ${value(entry)} · ${whenText(entry.time)}` })),
+        ],
+        hover: 'show-station',
+        hint: failed ? t('The measured values are not available at the moment.') : '',
+      },
+    ];
+  }
+  /** Die Station unter dem Zeiger im Dropdown blinkt in der Karte; das Radar gilt für den ganzen Perimeter. */
+  function showStation(id) {
+    const entry = id ? [...state.gauges.flow, ...state.gauges.rain].find((station) => station.id === id) : null;
+    ctx.flashPoint?.(entry && entry.id !== 'radar' ? { lon: entry.lon, lat: entry.lat, label: stationName(entry) } : null);
+    ctx.flashBox?.(entry?.id === 'radar' ? (areaOf(selected())?.wgs84 ?? null) : null);
+  }
+  const stationName = (entry) => (entry.id === 'radar' ? t('Rain radar') : [entry.water, entry.name].filter(Boolean).join(' – '));
+  const measuredText = (measured) => t('Measured: {value}. You can change the value freely.', { value: measured.text });
+
+  /** Faktor auf alle übernommenen Messwerte: "Was, wenn es mehr wäre?" */
+  function boostField() {
+    if (!((withInflow() && state.sources.some((source) => source.measured)) || (withRain() && state.rainMeasured?.value > 0))) return [];
+    return [{ id: 'boost', type: 'number', label: t('Multiply the measured values by'), value: state.boost, min: 0.1, step: 0.5, hint: t('1 = as measured now; 2 = twice as much water.') }];
+  }
+  function applyBoost() {
+    const scaled = (measured, [min, max]) => clamp(round3(measured.value * state.boost), min, max, min);
+    for (const source of state.sources) if (source.measured) source.flow = scaled(source.measured, NUMBERS.flow);
+    if (state.rainMeasured?.value > 0) state.rain = scaled(state.rainMeasured, NUMBERS.rain);
+  }
+
+  function takeFlow(id) {
+    state.gaugeFlow = id;
+    const station = state.gauges.flow.find((entry) => entry.id === id);
+    if (!station) return;
+    const measured = { value: 1000 * station.flow, text: `${flowText(1000 * station.flow)}, ${stationName(station)}, ${whenText(station.time)} (${t('FOEN')})` };
+    const known = state.sources.find((source) => source.gauge === id);
+    if (known) known.measured = measured;
+    else state.sources.push({ lon: station.lon, lat: station.lat, flow: 0, gauge: id, measured });
+    stopPicking();
+    applyBoost();
+  }
+
+  function takeRain(id) {
+    state.gaugeRain = id;
+    const entry = state.gauges.rain.find((item) => item.id === id);
+    if (!entry) {
+      state.rainMeasured = null;
+      return;
+    }
+    state.rainMeasured = { value: entry.rain, text: `${formatNumber(entry.rain)} mm/h, ${stationName(entry)}, ${whenText(entry.time)} (${t('MeteoSwiss')})` };
+    applyBoost();
+    state.message = entry.rain > 0 ? null : { kind: 'info', text: t('It is not raining there at the moment. The entered rain intensity stays; change it for your case.') };
+  }
+
+  /** Welche Stationen gelten: auch ein umgeformtes Polygon enthält andere. */
+  const gaugeKey = (area) => `${state.areaId}|${state.water}|${area.ring}`;
+  /** Stationen im Perimeter lesen; nur in der Schweiz. */
+  async function updateGauges(area) {
+    const key = gaugeKey(area);
+    state.gauges = { ...state.gauges, key, loading: true, failed: false };
+    const centre = [(area.wgs84[0] + area.wgs84[2]) / 2, (area.wgs84[1] + area.wgs84[3]) / 2];
+    const next = { flow: [], rain: [] };
+    let failed = false;
+    const jobs = [];
+    const fail = (error) => {
+      console.warn('[Flood] measured values not available:', error);
+      return null;
+    };
+    if (withInflow())
+      jobs.push(gauges.discharge().catch(fail).then((all) => {
+        if (all) next.flow = stationsInside(all, inPerimeter, centre);
+        else failed = true;
+      }));
+    if (withRain()) {
+      const box = area.work.epsg === 2056 ? area.bbox : null;
+      jobs.push(Promise.all([box ? gauges.radar(box).catch(fail) : null, gauges.rain().catch(fail)]).then(([radar, all]) => {
+        next.rain = [...(radar ? [radar] : []), ...stationsInside(all ?? [], inPerimeter, centre)];
+        if (!radar && !all) failed = true;
+      }));
+    }
+    await Promise.all(jobs);
+    if (state.gauges.key !== key) return;
+    state.gauges = { key, loading: false, failed, ...next };
+    if (open) present();
+  }
+
   function inflowFields() {
     const place = {
       action: { id: 'pick-source', icon: 'pin_drop', label: picking === 'source' ? t('Cancel placing') : state.sources.length ? t('Add another water source') : t('Set the water source in the map') },
       hint: picking === 'source' ? t('Click the position of the water source inside the polygon; Esc cancels.') : '',
     };
     const flows = state.sources.length
-      ? state.sources.map((source, i) => ({ id: `flow:${i}`, type: 'number', label: t('Source {n}: discharge (l/s) = {flow}', { n: i + 1, flow: flowText(source.flow) }), value: source.flow, min: NUMBERS.flow[0], step: 100 }))
-      : [{ id: 'flow', type: 'number', label: t('Discharge (l/s) = {flow}', { flow: flowText(state.flow) }), value: state.flow, min: NUMBERS.flow[0], step: 100 }];
-    Object.assign(flows.at(-1), place);
+      ? state.sources.map((source, i) => ({ id: `flow:${i}`, type: 'number', label: t('Source {n}: discharge (l/s) = {flow}', { n: i + 1, flow: flowText(source.flow) }), value: source.flow, min: NUMBERS.flow[0], step: 100, hint: source.measured ? measuredText(source.measured) : '' }))
+      : [{ id: 'flow', type: 'number', label: t('Discharge (l/s) = {flow}', { flow: flowText(state.flow) }), value: state.flow, min: NUMBERS.flow[0], step: 100, hint: '' }];
+    Object.assign(flows.at(-1), { action: place.action, hint: place.hint || flows.at(-1).hint });
     return [
+      ...gaugeField('flow'),
       ...flows,
       ...(state.inflowShape === 'custom' ? [] : [{ id: 'inflowMinutes', type: 'number', label: t('Duration of the inflow (min)'), value: state.inflowMinutes, min: 1, step: 5 }]),
       ...shapeFields('inflow'),
@@ -205,6 +325,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
 
   function rainFields() {
     return [
+      ...gaugeField('rain'),
       {
         id: 'rain',
         type: 'number',
@@ -212,7 +333,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
         value: state.rain,
         min: 0.1,
         step: 5,
-        hint: state.rainShape === 'custom' ? '' : t('Mean over the duration: {sum} mm in total. Values for your place: MeteoSwiss, extreme value analyses.', { sum: formatNumber((state.rain * state.rainMinutes) / 60, { maximumFractionDigits: 1 }) }),
+        hint: state.rainMeasured ? measuredText(state.rainMeasured) : state.rainShape === 'custom' ? '' : t('Mean over the duration: {sum} mm in total. Values for your place: MeteoSwiss, extreme value analyses.', { sum: formatNumber((state.rain * state.rainMinutes) / 60, { maximumFractionDigits: 1 }) }),
       },
       ...(state.rainShape === 'custom' ? [] : [{ id: 'rainMinutes', type: 'number', label: t('Duration of the rain (min)'), value: state.rainMinutes, min: 1, step: 5 }]),
       ...shapeFields('rain'),
@@ -235,7 +356,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
           { value: 'auto', label: t('Automatic ({res})', { res: resText(auto) }) },
           ...resolutionChoices(native).map((res, i) => ({ value: String(res), label: i || source.kind === 'cloud' ? resText(res) : t('Input ({res})', { res: resText(res) }), disabled: size(res) > MAX_FLOOD_CELLS })),
         ],
-        hint: t('Smaller cells show narrow passages better, but half the size takes about eight times as long.'),
+        hint: t('Every cell carries an original height, never an averaged one. Smaller cells show narrow passages better, but half the size takes about eight times as long.'),
       },
     ];
   }
@@ -282,7 +403,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     if (!open) {
       ctx.annotations?.release?.(ID);
       if (state) marks();
-      ctx.publish(ID, { open: false, icon: 'flood', startLabel: job ? t('Show the running flood simulation') : t('New flood simulation') });
+      ctx.publish(ID, { open: false, icon: 'flood', startLabel: job ? t('Show the running simulation') : t('New simulation') });
       return;
     }
     const areas = drawnAreas(ctx.annotations?.list?.() || []);
@@ -294,6 +415,9 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     const source = selected(list);
     const area = areaOf(source);
     if (source && state.nativeKey !== source.id) void updateNative(source);
+    if (!job && area?.wgs84 && inMosaic((area.wgs84[0] + area.wgs84[2]) / 2, (area.wgs84[1] + area.wgs84[3]) / 2)) {
+      if (state.gauges.key !== gaugeKey(area)) void updateGauges(area);
+    } else if (!job) state.gauges = { key: '', loading: false, failed: false, flow: [], rain: [] };
     const loading = state.raster.loading || state.cloudsLoading;
     const missing = !source ? '' : !state.areaId ? t('Next: choose or draw the polygon.') : withInflow() && !state.sources.length ? t('Next: set the water source in the map.') : '';
     ctx.publish(ID, {
@@ -324,6 +448,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
         },
         ...(withInflow() ? inflowFields() : []),
         ...(withRain() ? rainFields() : []),
+        ...boostField(),
         { id: 'duration', type: 'number', label: t('Simulated time (min)'), value: state.duration, min: 1, step: 10, hint: t('Longer than the inflow or rain, so that the water can run off.') },
         {
           id: 'surface',
@@ -383,11 +508,10 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
       busy: Boolean(job),
       progress: state.progress,
       message: state.message ?? (missing && !job ? { kind: 'info', text: missing } : null),
-      rows: state.rows,
-      svg: state.sim?.done ? flowChartSvg(flowSeries(state.sim.frames)) : null,
+      report: state.reportOpen ? state.report : null,
       actions: [
         { id: 'close', label: t('Close') },
-        ...(state.sim?.done ? [{ id: 'copy', label: t('Copy as CSV'), icon: 'content_copy', title: t('Inflow, outflow and stored water over time') }] : []),
+        ...(state.report ? [{ id: 'report', label: t('Show report'), icon: 'query_stats' }] : []),
         ...(job ? [{ id: 'cancel', label: t('Stop'), disabled: job.stopping }] : []),
         { id: 'compute', label: t('Start simulation'), primary: true, disabled: Boolean(job) || !source || Boolean(missing) },
       ],
@@ -483,6 +607,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     if (picking === 'source') {
       if (!inPerimeter(lon, lat)) state.message = { kind: 'warn', text: t('This position is outside the polygon.') };
       else {
+        const first = !state.sources.length;
         state.sources.push({ lon, lat, flow: state.sources.at(-1)?.flow ?? state.flow });
         state.message = null;
         stopPicking();
@@ -501,10 +626,10 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
       state.progress = 0.99 * Math.min(1, value);
       present();
     };
-    const box = floodGrid(area.bbox, res, source.kind === 'cloud' ? undefined : await sourceAnchor(ctx, source, area.work, res));
+    const box = floodGrid(area.bbox, res, source.kind === 'cloud' ? undefined : await nativeAnchor(ctx, source, area.work, res));
     if (box.width * box.height > MAX_FLOOD_CELLS)
       throw new Error(t('{n} million cells are too many (at most {max} million): choose a larger cell size or a smaller polygon.', { n: formatNumber((box.width * box.height) / 1e6, { maximumFractionDigits: 1 }), max: formatNumber(MAX_FLOOD_CELLS / 1e6) }));
-    if (source.kind !== 'cloud') return { grid: await loadSourceGrid(ctx, source, area, { grid: box, signal, onProgress }), about: [] };
+    if (source.kind !== 'cloud') return { grid: await loadSourceGrid(ctx, source, area, { grid: box, native: true, signal, onProgress }), about: [] };
     // Punktwolke: höchster Punkt je Zelle aus Boden, Gebäuden und Wasser; ohne Klassen aus allen Punkten.
     const classed = createPointGridder(box, 'max', (c) => c === 2 || c === 6 || c === 9);
     const all = createPointGridder(box, 'max', (c) => c !== 7 && c !== 18);
@@ -551,7 +676,8 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     stopPlayer();
     const controller = new AbortController();
     const own = (job = { controller, worker: null, stopping: false });
-    state.rows = null;
+    state.report = null;
+    state.reportOpen = false;
     // Die vorige Simulation läge sonst sichtbar unter der neuen.
     for (const id of Object.values(state.sim?.layers ?? {})) if (layer()?.getResultById(id)?.visible) layer().updateResult(id, { visible: false });
     state.sim = null;
@@ -591,14 +717,15 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
         infiltration: state.infiltration / 3.6e6,
       };
       const { values, ...box } = grid;
+      const base = state.name.trim() || `${t('Flood')} ${waterText()}`;
       state.sim = {
         box: { ...box, epsg: area.work.epsg },
         wetFrom,
         frames: [],
         layers: {},
         done: false,
-        base: state.name.trim() || `${t('Flood')} ${waterText()}`,
-        common: { source: source.label, dataDate: source.dataDate ?? null, origin: source.kind === 'cloud' ? source.cloud.about : sourceAbout(source), method: methodText({ kSt, res, wetFrom }) },
+        base,
+        common: { group: newResultGroup(base), source: source.label, dataDate: source.dataDate ?? null, origin: source.kind === 'cloud' ? source.cloud.about : sourceAbout(source), method: methodText({ kSt, res, wetFrom }) },
       };
       state.progress = 0;
       state.message = { kind: 'info', text: t('Calculating the flood …') };
@@ -606,7 +733,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
       const started = performance.now();
       const { result, engine } = await runWorker(own, built.model, run, started);
       if (own.controller.signal.aborted) return;
-      finish({ result, engine, run, built, about, lowered, source, seconds: (performance.now() - started) / 1000 });
+      finish({ result, engine, run, built, about, lowered, source, area, kSt, seconds: (performance.now() - started) / 1000 });
     } catch (error) {
       if (error?.name !== 'AbortError') state.message = { kind: 'error', text: failureText(error) };
     } finally {
@@ -660,14 +787,21 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
 
   const waterText = () => [withInflow() ? flowText(state.sources.reduce((sum, entry) => sum + entry.flow, 0)) : '', withRain() ? `${formatNumber(state.rain)} mm/h` : ''].filter(Boolean).join(' + ');
 
+  const course = (kind) => {
+    const shape = { constant: t('Constant'), triangle: t('Rise and fall (flood wave)'), custom: t('Own hydrograph') };
+    return state[`${kind}Shape`] === 'custom' ? `${shape.custom} ${state[`${kind}Points`]}` : `${shape[state[`${kind}Shape`]]}, ${state[`${kind}Minutes`]} min`;
+  };
+  const measuredNote = (measured) => (measured ? ` (${t('measured')}: ${measured.text})` : '');
+  const inflowText = () => `${state.sources.map(({ lon, lat, flow, measured }) => `${flowText(flow)}, ${placeText(lon, lat)}${measuredNote(measured)}`).join('; ')}; ${course('inflow')}`;
+  const rainText = () => `${formatNumber(state.rain)} mm/h${measuredNote(state.rainMeasured)}; ${course('rain')}; ${t('runoff share')} ${state.runoff} %`;
+
   /** Rechenweg für die Metadaten der Exporte. */
   function methodText({ kSt, res, wetFrom }) {
-    const shape = { constant: t('Constant'), triangle: t('Rise and fall (flood wave)'), custom: t('Own hydrograph') };
-    const course = (kind) => (state[`${kind}Shape`] === 'custom' ? state[`${kind}Points`] : `${shape[state[`${kind}Shape`]]}, ${state[`${kind}Minutes`]} min`);
     return [
       t('Two-dimensional shallow water equations, explicit finite volumes (HLL flux, Toro 2001; hydrostatic reconstruction, Chen & Noelle 2017), friction after Manning-Strickler. Estimate without calibration, not an official hazard map.'),
-      withInflow() ? `${t('Inflow')}: ${state.sources.map(({ lon, lat, flow }) => `${formatNumber(flow)} l/s (${placeText(lon, lat)})`).join(', ')}; ${course('inflow')}` : '',
-      withRain() ? `${t('Rain')}: ${formatNumber(state.rain)} mm/h; ${course('rain')}; ${t('runoff share')} ${state.runoff} %` : '',
+      withInflow() ? `${t('Inflow')}: ${inflowText()}` : '',
+      withRain() ? `${t('Rain')}: ${rainText()}` : '',
+      t('Heights: original cells of the input, without pyramid levels or averaging'),
       `${t('Simulated time (min)')}: ${state.duration}`,
       `kSt ${formatNumber(kSt)} m^⅓/s`,
       `${t('Cell size')} ${resText(res)}`,
@@ -678,7 +812,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     ].filter(Boolean).join('; ');
   }
 
-  function finish({ result, engine, run, built, about, lowered, source, seconds }) {
+  function finish({ result, engine, run, built, about, lowered, source, area, kSt, seconds }) {
     const { sim } = state;
     const { box, frames, common, base } = sim;
     const last = frames.at(-1);
@@ -700,31 +834,48 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     add(t('Intensity'), out.intensity, { ramp: 'intensity', unit: t('(1 low, 2 medium, 3 high)'), info: t('Low, medium, high: limits 0.5 and 2 for depth (m) and depth × velocity (m²/s), BWW/BRP/BUWAL 1997'), range: [1, 3] });
     add(t('Greatest velocity'), out.speed, { ramp: 'viridis', unit: 'm/s', info: `≤ ${formatNumber(out.topSpeed, { maximumFractionDigits: 1 })} m/s`, range: [0, scaleTop(out.speed)] });
     sim.layers.max = add(t('Greatest depth'), out.depth, { ramp: 'water', unit: 'm', info: `≤ ${metres(out.topDepth)}`, range: [0, top] }, true);
-    const share = (part) => (last.inflow > 0 ? ` (${formatNumber((100 * part) / last.inflow, { maximumFractionDigits: 1 })} %)` : '');
     const error = last.inflow > 0 ? (100 * (last.inflow - last.stored - last.outflow - last.infiltrated)) / last.inflow : 0;
-    state.rows = [
-      { label: t('Height model'), value: source.label },
-      ...about,
-      { label: t('Cell size'), value: `${resText(box.res)} · ${formatNumber(built.cells)} ${t('cells')}` },
-      { label: t('Reference system'), value: source.kind === 'cloud' ? `${source.cloud.frame.label}${source.cloud.frame.heights ? ` · ${source.cloud.frame.heights}` : ''}` : crsText(box.epsg) },
-      ...(built.holes ? [{ label: t('Cells without height'), value: `${formatNumber(built.holes)} · ${t('act like a wall')}` }] : []),
-      ...(lowered.length ? [{ label: t('Opened culverts'), value: lowered.map((n) => t('{n} cells lowered', { n: formatNumber(n) })).join(', ') }] : []),
-      { label: t('Simulated time (h:min)'), value: clockText(result.time) },
-      { label: t('Water supplied'), value: cubic(last.inflow) },
-      { label: t('Flowed out over the edge'), value: `${cubic(last.outflow)}${share(last.outflow)}` },
-      { label: t('In the perimeter at the end'), value: `${cubic(last.stored)}${share(last.stored)}` },
-      ...(last.infiltrated > 0 ? [{ label: t('Infiltrated'), value: `${cubic(last.infiltrated)}${share(last.infiltrated)}` }] : []),
-      { label: t('Balance error'), value: `${formatNumber(Math.abs(error) < 0.005 ? 0 : error, { maximumFractionDigits: 2 })} %` },
-      { label: t('Flooded area'), value: `${areaText(out.flooded)} (≥ ${formatNumber(state.threshold)} cm)` },
-      { label: t('Greatest depth'), value: metres(out.topDepth) },
-      { label: t('Greatest velocity'), value: `${formatNumber(out.topSpeed, { maximumFractionDigits: 1 })} m/s` },
-      { label: t('Intensity low / medium / high'), value: out.areas.slice(1).map(areaText).join(' / '), hint: t('Low, medium, high: limits 0.5 and 2 for depth (m) and depth × velocity (m²/s), BWW/BRP/BUWAL 1997') },
-      { label: t('Calculated'), value: `${formatNumber(result.steps)} ${t('time steps')} · ${formatNumber(seconds, { maximumFractionDigits: 0 })} s · ${engine === 'gpu' ? t('graphics card') : t('processor')}` },
-      ...(run.frames < state.frames ? [{ label: t('Number of time images'), value: `${run.frames} (${t('limited by memory')})` }] : []),
-    ];
+    const native = state.native?.id === source.id && source.kind !== 'cloud' ? state.native.res : null;
+    state.report = buildFloodReport({
+      name: base,
+      areaName: area.name ?? t('Polygon'),
+      area: built.area,
+      water: waterText(),
+      out,
+      last,
+      box,
+      polygon: area.work.epsg === 2056 ? area.ring : null,
+      time: result.time,
+      threshold: state.threshold,
+      error,
+      series: flowSeries(frames),
+      closed: state.edge === 'closed',
+      measured: Boolean((withInflow() && state.sources.some((entry) => entry.measured)) || (withRain() && state.rainMeasured)),
+      base: [
+        { label: t('Height model'), value: source.label },
+        ...about,
+        { label: t('Heights'), value: source.kind === 'cloud' ? t('highest measured point per cell') : native ? t('original cells of the input ({res}), without pyramid levels or averaging', { res: resText(native) }) : t('original cells of the input, without pyramid levels or averaging') },
+        { label: t('Coordinate system'), value: source.kind === 'cloud' ? `${source.cloud.frame.label}${source.cloud.frame.heights ? ` · ${source.cloud.frame.heights}` : ''}` : crsText(box.epsg) },
+        { label: t('Perimeter of the simulation (polygon)'), value: area.name ?? t('Polygon') },
+        ...(withInflow() ? [{ label: t('Water source'), value: inflowText() }] : []),
+        ...(withRain() ? [{ label: t('Rain'), value: rainText() }] : []),
+        { label: t('Simulated time (h:min)'), value: clockText(result.time) },
+        { label: t('Surface (roughness)'), value: `kSt ${formatNumber(kSt)} m^⅓/s${numberOrNull(state.strickler) ? '' : ` (${t(SURFACES[state.surface])})`}` },
+        ...(state.infiltration ? [{ label: t('Infiltration into the ground (mm/h)'), value: formatNumber(state.infiltration) }] : []),
+        { label: t('Edge of the perimeter'), value: state.edge === 'closed' ? t('closed') : t('open') },
+        ...(lowered.length ? [{ label: t('Opened culverts'), value: lowered.map((n) => t('{n} cells lowered', { n: formatNumber(n) })).join(', ') }] : []),
+      ],
+      run: [
+        { label: t('Cell size'), value: `${resText(box.res)} · ${formatNumber(built.cells)} ${t('cells')}` },
+        ...(built.holes ? [{ label: t('Cells without height'), value: `${formatNumber(built.holes)} · ${t('act like a wall')}` }] : []),
+        { label: t('Calculated'), value: `${formatNumber(result.steps)} ${t('time steps')} · ${formatNumber(seconds, { maximumFractionDigits: 0 })} s · ${engine === 'gpu' ? t('graphics card') : t('processor')}` },
+        ...(run.frames < state.frames ? [{ label: t('Number of time images'), value: `${run.frames} (${t('limited by memory')})` }] : []),
+      ],
+    });
+    state.reportOpen = open;
     state.message = result.stopped
       ? { kind: 'warn', text: t('Stopped after {time} h: the results show the state up to then.', { time: clockText(result.time) }) }
-      : { kind: 'ok', text: t('"{name}" is listed under Temporary layers › Analysis results: greatest depth is shown, the other results are switched off.', { name: base }) };
+      : { kind: 'ok', text: t('"Analysis-{name}" is listed under Temporary layers: greatest depth is shown, the other results are switched off.', { name: base }) };
   }
 
   // ── Zeitbilder ────────────────────────────────────────────────────────────
@@ -761,12 +912,26 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     tick();
   }
 
+  /** Tabellen des Berichts und die Zeitreihe in die Zwischenablage. */
   function copyCsv() {
-    const lines = flowSeries(state.sim.frames).map((entry) => [(entry.time / 60).toFixed(2), entry.inflow.toFixed(3), entry.outflow.toFixed(3), entry.stored.toFixed(1)].join(';'));
-    void globalThis.navigator?.clipboard?.writeText?.(['minute;zufluss_m3s;abfluss_m3s;wasser_im_perimeter_m3', ...lines].join('\n')).then(
+    const { report } = state;
+    const row = ({ label, value }) => `"${label}";"${value}"`;
+    const lines = report.chart.series.map((entry) => [(entry.time / 60).toFixed(2), entry.inflow.toFixed(3), entry.outflow.toFixed(3), entry.stored.toFixed(1)].join(';'));
+    const text = [...report.base.map(row), ...report.figures.flatMap((group) => group.rows.map(row)), '', 'minute;zufluss_m3s;abfluss_m3s;wasser_im_perimeter_m3', ...lines].join('\n');
+    void globalThis.navigator?.clipboard?.writeText?.(text).then(
       () => ctx.toast(t('Copied')),
       () => ctx.toast(t('Could not copy')),
     );
+  }
+  function exportPdf() {
+    const { report } = state;
+    ctx.requestExport({
+      kind: 'files',
+      title: report.title,
+      baseName: report.title.replace(/[^\w.-]+/g, '_'),
+      bbox: null,
+      files: async () => [{ name: 'hochwasser.pdf', bytes: await simulationReportPdf(report), type: 'application/pdf' }],
+    });
   }
 
   function setArea(id) {
@@ -797,6 +962,8 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
       stopPicking();
       stopPlayer();
       open = false;
+      showStation(null);
+      state.reportOpen = false;
       present();
     },
     field(id, value) {
@@ -807,10 +974,13 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
         return;
       }
       if (job) return;
+      state.message = null;
       if (id.startsWith('flow:')) {
         const source = state.sources[Number(id.slice(5))];
         if (source) source.flow = clamp(Number(value), NUMBERS.flow[0], NUMBERS.flow[1], source.flow);
-      } else if (NUMBERS[id]) state[id] = clamp(Number(value), NUMBERS[id][0], NUMBERS[id][1], NUMBERS[id][2]);
+      } else if (id === 'gaugeFlow') takeFlow(String(value));
+      else if (id === 'gaugeRain') takeRain(String(value));
+      else if (NUMBERS[id]) state[id] = clamp(Number(value), NUMBERS[id][0], NUMBERS[id][1], NUMBERS[id][2]);
       else if (id === 'source') {
         state.pickedId = value;
         state.resolution = 'auto';
@@ -826,7 +996,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
       else if (['inflowPoints', 'rainPoints'].includes(id)) state[id] = String(value).slice(0, 2000);
       else if (id === 'strickler') state.strickler = String(value).slice(0, 20);
       else if (id === 'name') state.name = String(value).slice(0, 80);
-      state.message = null;
+      if (id === 'boost') applyBoost();
       present();
     },
     action(id, payload) {
@@ -838,8 +1008,13 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
         job.stopping = true;
         present();
       } else if (id === 'close') this.close();
+      else if (id === 'show-station' && state) showStation(open ? payload : null);
       else if (id === 'play') play();
-      else if (id === 'copy' && state?.sim?.done) copyCsv();
+      else if ((id === 'report' || id === 'reportClose') && state) {
+        state.reportOpen = id === 'report';
+        present();
+      } else if (id === 'copy' && state?.report) copyCsv();
+      else if (id === 'reportPdf' && state?.report) exportPdf();
       else if (id === 'pick-source' || id === 'pick-culvert') {
         const kind = id.slice(5);
         if (picking === kind) stopPicking(true);

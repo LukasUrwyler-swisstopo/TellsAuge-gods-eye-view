@@ -4,21 +4,25 @@ import { computed } from 'vue';
 import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 
-// Pop-up "Zonenstatistik" (gisTools/zonalReport.js): links Zusammenfassung,
-// Methode, Tabellen und Histogramm, rechts gross die Karte des Polygons (mit
-// DSM-DIFF, wenn gewählt), die beim Scrollen stehen bleibt; PDF über das Pop-up "Export-Eigenschaften".
+// Bericht eines Werkzeugs als Pop-up: Zonenstatistik (gisTools/zonalReport.js)
+// und Hochwassersimulation (simulation/floodReport.js). Links Zusammenfassung,
+// Methode, Tabellen und Diagramm, rechts gross die Karten, die beim Scrollen
+// stehen bleiben; PDF über das Pop-up "Export-Eigenschaften".
+const props = defineProps({ tool: { type: String, default: 'zonal-stats' }, icon: { type: String, default: 'query_stats' } });
 const display = useDisplayStore();
 const { gisTools } = storeToRefs(display);
-const report = computed(() => gisTools.value?.['zonal-stats']?.report ?? null);
-const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
+const report = computed(() => gisTools.value?.[props.tool]?.report ?? null);
+// `maps`: mehrere Karten; sonst die eine des Berichts.
+const maps = computed(() => report.value?.maps ?? (report.value?.map ? [{ map: report.value.map, diff: report.value.diff, caption: report.value.captions.map }] : []));
+const act = (id) => display.act('gisToolAction', props.tool, id);
 </script>
 
 <template>
   <Teleport to="body">
-    <section v-if="report" class="draw-export zonal-report" :class="{ 'has-map': report.map }" role="dialog" aria-labelledby="zonal-report-title" @keydown.esc.stop="act('reportClose')">
+    <section v-if="report" class="draw-export zonal-report" :class="{ 'has-map': maps.length }" role="dialog" :aria-labelledby="`${tool}-report-title`" @keydown.esc.stop="act('reportClose')">
       <header class="draw-export-head">
-        <span class="material-symbols-outlined" aria-hidden="true">query_stats</span>
-        <strong id="zonal-report-title">{{ report.title }}</strong>
+        <span class="material-symbols-outlined" aria-hidden="true">{{ icon }}</span>
+        <strong :id="`${tool}-report-title`">{{ report.title }}</strong>
         <button type="button" class="draw-export-close" :aria-label="t('Close')" :title="t('Close')" @click="act('reportClose')">
           <span class="material-symbols-outlined" aria-hidden="true">close</span>
         </button>
@@ -60,36 +64,36 @@ const act = (id) => display.act('gisToolAction', 'zonal-stats', id);
             </tbody>
           </table>
         </div>
-        <div v-if="report.map" class="zonal-report-location">
+        <div v-if="maps.length" class="zonal-report-location" :class="{ 'is-many': maps.length > 1 }">
           <!-- Lage des Polygons: Landeskarte (WMS swisstopo), Marken in LV95. -->
-          <figure class="zonal-report-map">
-            <div class="zonal-report-map-frame" :class="{ 'has-diff': report.map.diff }" :style="{ '--map-aspect': report.map.width / report.map.height }">
-              <img :src="report.map.src" alt="" />
-              <svg :viewBox="`0 0 ${report.map.width} ${report.map.height}`" aria-hidden="true">
-                <image v-if="report.map.diff" :href="report.map.diff.src" :opacity="report.map.diff.opacity" :x="report.map.diff.x" :y="report.map.diff.y" :width="report.map.diff.width" :height="report.map.diff.height" preserveAspectRatio="none" />
-                <polygon class="zonal-report-map-halo" :points="report.map.points" />
-                <polygon class="zonal-report-map-area" :points="report.map.points" />
+          <figure v-for="{ map, diff, caption } in maps" :key="caption" class="zonal-report-map">
+            <div class="zonal-report-map-frame" :class="{ 'has-diff': map.diff }" :style="{ '--map-aspect': map.width / map.height }">
+              <img :src="map.src" alt="" />
+              <svg :viewBox="`0 0 ${map.width} ${map.height}`" aria-hidden="true">
+                <image v-if="map.diff" :href="map.diff.src" :opacity="map.diff.opacity" :x="map.diff.x" :y="map.diff.y" :width="map.diff.width" :height="map.diff.height" preserveAspectRatio="none" />
+                <polygon class="zonal-report-map-halo" :points="map.points" />
+                <polygon class="zonal-report-map-area" :points="map.points" />
                 <g class="zonal-report-map-ticks">
-                  <text v-for="tick in report.map.ticksE" :key="`e${tick.label}`" :x="tick.px" :y="report.map.height - 4" text-anchor="middle">{{ tick.label }}</text>
-                  <text v-for="tick in report.map.ticksN" :key="`n${tick.label}`" x="4" :y="tick.px + 3">{{ tick.label }}</text>
+                  <text v-for="tick in map.ticksE" :key="`e${tick.label}`" :x="tick.px" :y="map.height - 4" text-anchor="middle">{{ tick.label }}</text>
+                  <text v-for="tick in map.ticksN" :key="`n${tick.label}`" x="4" :y="tick.px + 3">{{ tick.label }}</text>
                 </g>
-                <g class="zonal-report-map-scale" :transform="`translate(${report.map.width - report.map.scaleBar.px - 12} 14)`">
-                  <rect :width="report.map.scaleBar.px" height="3" />
-                  <text :x="report.map.scaleBar.px / 2" y="-3" text-anchor="middle">{{ report.map.scaleBar.label }}</text>
+                <g class="zonal-report-map-scale" :transform="`translate(${map.width - map.scaleBar.px - 12} 14)`">
+                  <rect :width="map.scaleBar.px" height="3" />
+                  <text :x="map.scaleBar.px / 2" y="-3" text-anchor="middle">{{ map.scaleBar.label }}</text>
                 </g>
-                <g v-if="report.map.legend" class="zonal-report-map-legend" transform="translate(8 8)">
-                  <rect class="is-box" :width="report.map.legend.width" height="24" rx="2" />
+                <g v-if="map.legend" class="zonal-report-map-legend" transform="translate(8 8)">
+                  <rect class="is-box" :width="map.legend.width" height="24" rx="2" />
                   <rect class="is-sample" x="9" y="7" width="20" height="10" />
-                  <text x="37" y="16.5" translate="no">{{ report.map.legend.name }}</text>
+                  <text x="37" y="16.5" translate="no">{{ map.legend.name }}</text>
                 </g>
               </svg>
             </div>
-            <div v-if="report.diff" class="zonal-report-legend" role="img" :aria-label="report.diff.note">
-              <span v-for="cell in report.diff.legend.cells" :key="cell.label" :style="{ background: cell.color }" :title="cell.label"></span>
-              <small v-for="(label, i) in report.diff.legend.breaks" :key="label" :style="{ left: `${((i + 1) / report.diff.legend.cells.length) * 100}%` }" translate="no">{{ label }}</small>
+            <div v-if="diff" class="zonal-report-legend" role="img" :aria-label="diff.note">
+              <span v-for="cell in diff.legend.cells" :key="cell.label" :style="{ background: cell.color }" :title="cell.label"></span>
+              <small v-for="(label, i) in diff.legend.breaks" :key="label" :style="{ left: `${((i + 1) / diff.legend.cells.length) * 100}%` }" translate="no">{{ label }}</small>
             </div>
-            <p v-if="report.diff" class="zonal-report-meta">{{ report.diff.note }}</p>
-            <figcaption>{{ report.captions.map }}. {{ report.map.caption }} · {{ t('Centre of the area') }} {{ report.map.centre }} · CH1903+ / LV95</figcaption>
+            <p v-if="diff" class="zonal-report-meta">{{ diff.note }}</p>
+            <figcaption>{{ caption }}. {{ map.caption }} · {{ t('Centre of the area') }} {{ map.centre }} · CH1903+ / LV95</figcaption>
           </figure>
         </div>
         </div>

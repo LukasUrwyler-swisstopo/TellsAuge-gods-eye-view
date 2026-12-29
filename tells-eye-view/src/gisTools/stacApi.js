@@ -2,7 +2,8 @@ import { collectionInfo } from './collectionInfo.js';
 import { withPublicCopies } from './publicCopies.js';
 import { msg, t } from '../i18n/index.js';
 import { rasterMeasure } from '../import/heightRaster.js';
-import { boxesOverlap } from './stacKeywords.js';
+import { boxesOverlap, conceptScore } from './stacKeywords.js';
+import { distanceTo } from './stacNearest.js';
 
 /**
  * @file Zugriff auf STAC-Kataloge weltweit: Anbieterliste, Collections, Items
@@ -112,13 +113,14 @@ export function collectionThemes(entry) {
   // "DEM" gross oder in der Id: klein ist es im Deutschen der Artikel "dem". In der
   // Beschreibung zählen nur eindeutige Wörter ("in der Höhe von …" ist kein Höhenmodell).
   if (
+    conceptScore({ id: entry?.id, title: entry?.title }, 'heights') > 1 ||
     /(dsm|dtm|elevation|height|höhe|hoehe|alti3d|surface3d|terrain|relief|arcticdem|rema\b|nasadem|cop-dem|geländemodell|gelaendemodell)/i.test(name) ||
     /dem\b/i.test(entry?.id || '') ||
     /DEM\b/.test(`${name} ${about}`) ||
     /(\bdsm\b|\bdtm\b|elevation|height (model|raster)|höhenmodell|höhenraster|terrainmodell|oberflächenmodell|geländemodell|alti3d|surface3d)/i.test(about)
   )
     themes.push('heights');
-  if (/(ortho|aerial|swissimage|\bq?dop\b|naip|luftbild|drone|uav|imagery)/.test(text)) themes.push('ortho');
+  if (conceptScore({ id: entry?.id, title: entry?.title }, 'ortho') > 1 || /(ortho|aerial|swissimage|\bq?dop\b|naip|luftbild|drone|uav|imagery)/.test(text)) themes.push('ortho');
   if (/(sentinel|landsat|modis|satellite|\bhls\b|\bspot\b|cbers|planet|swisseo|\baster|viirs|\bsar\b|radar)/.test(text)) themes.push('eo');
   if (/(point ?cloud|punktwolke|lidar|\blaz\b|copc)/.test(text)) themes.push('pointcloud');
   // Heisst die Collection selbst Punktwolke, ist sie kein Höhen-Raster, auch
@@ -341,6 +343,29 @@ export async function fetchStaticCollections({ api, fetchImpl, signal } = {}) {
 }
 
 /**
+ * Kachelsammlungen: Manche Kataloge (OpenTopography: COP30, AW3D30, NASADEM,
+ * SRTM …) führen die ganze Welt als ein Item mit Tausenden Dateien, jede mit
+ * eigener `bbox`. Daraus wird je Datei im Rechteck ein eigenes Item, das
+ * Nächste zu dessen Mitte zuerst; ohne Datei dort eine leere Liste. Andere Items bleiben, wie sie sind.
+ */
+export function splitTiles(item, bbox) {
+  const tiles = Object.entries(item?.assets || {})
+    .filter(([, asset]) => assetKind(asset))
+    .map(([key, asset]) => ({ key, asset, box: boxOf(asset.bbox) }));
+  if (tiles.some(({ box }) => !box) || new Set(tiles.map(({ box }) => String(box))).size < 2) return [item];
+  return tiles
+    .filter(({ box }) => overlaps(box, bbox))
+    .sort((a, b) => distanceTo(a.box, bbox) - distanceTo(b.box, bbox))
+    .map(({ key, asset, box: [w, s, e, n] }) => ({
+      ...item,
+      id: key.replace(/\.tiff?$/i, ''),
+      bbox: [w, s, e, n],
+      geometry: { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] },
+      assets: { data: asset },
+    }));
+}
+
+/**
  * Items einer Collection eines statischen Katalogs im Rechteck [W, S, O, N]:
  * Kinder (bis 3 Stufen) und Items werden durchlaufen, Teile ausserhalb des
  * Ausschnitts übersprungen; höchstens MAX_STATIC_FETCHES Abrufe. Relative
@@ -389,7 +414,7 @@ export async function searchStaticItems({ href, bbox, from = '', to = '', maxClo
         // Links des Items absolut (Data-Info: STAC Browser, Collection, Lizenz).
         const links = (Array.isArray(doc.links) ? doc.links : []).filter((link) => link?.rel !== 'self').map((link) => ({ ...link, href: resolveHref(link?.href, entry.href) || link?.href }));
         doc.links = [...links, { rel: 'self', href: entry.href }];
-        items.push(itemSummary(doc, key));
+        items.push(...splitTiles(doc, bbox).slice(0, maxItems - items.length).map((part) => itemSummary(part, key)));
         continue;
       }
       // Katalog oder Collection: ausserhalb des Ausschnitts nicht weiter.

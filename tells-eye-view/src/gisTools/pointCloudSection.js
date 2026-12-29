@@ -6,7 +6,7 @@ import { defaultPointFilter, pointFilterFields, pointLimit, pointTest, setPointF
 import { pngBytes, ticks } from '../export/svgTools.js';
 
 /**
- * @file Ribbon ▸ DSM/DTM-PointCloud Tools ▸ Querprofil: die Punkte einer
+ * @file Ribbon ▸ DEM-PointCloud Tools ▸ Querprofil: die Punkte einer
  * COPC-Punktwolke in einem Korridor entlang einer Linie, als Schnitt (Distanz
  * entlang der Linie, Höhe), nach Klasse oder Höhe eingefärbt. Gelesen werden
  * nur die Oktree-Knoten, die den Korridor berühren (im System der Datei). Ergebnis als

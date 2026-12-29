@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseCoordinates, parseNumber } from './coordinateInput.js';
-import { cameraPositionParts, cursorText, swissNumber } from './cursorReadout.js';
+import { cameraPositionParts, cursorText } from './cursorReadout.js';
+import { lv95Text, setLv95Format, swissNumber } from './lv95Format.js';
 import { presetCityIds, PRESET_CITY_POIS, SWISS_REGION_POIS } from '../data/swissRegions.js';
 import { CITY_POIS } from '../cityPois.js';
 
@@ -53,6 +54,18 @@ test('Cursor: LV95 + LN02 nur mit swisstopo in der Schweiz, sonst WGS 84', () =>
   assert.equal(cursorText(bern, { swiss: false }).system, 'WGS 84 · EPSG:4326');
   assert.equal(cursorText({ lon: -97.74, lat: 30.27, height: 150 }, { swiss: true }).system, 'WGS 84 · EPSG:4326');
   assert.equal(swissNumber(1234567.891), "1'234'567.9");
+});
+
+test('LV95: Nachkommastellen und Trennzeichen nach den Einstellungen', () => {
+  const bern = { lon: 7.438633, lat: 46.951083, height: 599 };
+  setLv95Format({ status: '3', tools: '0', separator: 'none' });
+  assert.match(cursorText(bern, { swiss: true }).parts.join(' '), /^E 2\d{6}\.\d{3} N 1\d{6}\.\d{3} H 5\d\d\.\d{3} m LN02$/);
+  assert.equal(lv95Text(2600000.6, { tools: true }), '2600001');
+  // Ungültiges fällt auf die Vorgabe.
+  setLv95Format({ status: '9', separator: 'x' });
+  assert.equal(lv95Text(2600000.55), "2'600'000.5");
+  assert.equal(lv95Text(2600000.556, { tools: true }), "2'600'000.56");
+  setLv95Format();
 });
 
 test('Standort-Presets: die Schweizer Regionen von "Tell’s Auge"', () => {

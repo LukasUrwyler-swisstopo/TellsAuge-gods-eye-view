@@ -542,10 +542,10 @@
         content: 'Analysis';
       }
       > #heights-ribbon::after {
-        content: 'DSM/DTM raster tools';
+        content: 'DEM raster tools';
       }
       > #pointcloud-ribbon::after {
-        content: 'DSM/DTM point cloud tools';
+        content: 'DEM point cloud tools';
       }
       > #simulation-ribbon::after {
         content: 'Simulations';
@@ -3158,10 +3158,10 @@
       content: 'Attributtabelle';
     }
     #command-dock > #heights-ribbon::after {
-      content: 'DSM/DTM-Raster Tools';
+      content: 'DEM-Raster Tools';
     }
     #command-dock > #pointcloud-ribbon::after {
-      content: 'DSM/DTM-PointCloud Tools';
+      content: 'DEM-PointCloud Tools';
     }
     #command-dock > #simulation-ribbon::after {
       content: 'Simulationen';

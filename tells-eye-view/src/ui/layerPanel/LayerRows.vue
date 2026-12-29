@@ -96,7 +96,7 @@ const entries = computed(() => {
       if (isActive(item))
         for (const heading of stack) {
           heading.active += 1;
-          heading.activeIds.push(item.id);
+          heading.activeIds.push(item.key);
         }
       list.push({
         item,
@@ -139,8 +139,8 @@ const entries = computed(() => {
 // ── Auswahl und Menü der rechten Maustaste (LayerMenu.vue) ──
 const display = useDisplayStore(applicationPinia());
 const call = { toggle: (id) => props.onToggle(id), zoom: (id) => props.onZoom(id), sublayer: (...args) => props.onSublayer(...args), move: (key, delta) => props.onMoveBy(key, delta) };
-function choose(layerId, subId = null) {
-  contents.selected = rowKey(layerId, subId);
+function choose(layerId, subId = null, key = null) {
+  contents.selected = key ?? rowKey(layerId, subId);
   const id = hubIdOf(layerId, subId);
   if (id) display.act('chooseContentsLayer', id);
 }
@@ -281,7 +281,7 @@ function moveBy(event, item, delta) {
         :draggable="item.parent ? 'true' : undefined"
         @dragstart="dragStart($event, item)"
         @dragend="dragEnd"
-        @click="choose(item.id)"
+        @click="choose(item.id, null, item.key)"
         ><button
           v-if="hasDetails(item)"
           type="button"
@@ -309,7 +309,7 @@ function moveBy(event, item, delta) {
             :aria-busy="String(item.toggle.ariaBusy)"
             :title="item.toggle.title"
             :aria-label="item.toggle.ariaLabel"
-            @click="onToggle(item.id)"
+            @click="onToggle(item.key)"
             >{{ item.toggle.text }}</button
           ><button
             v-if="item.zoomLabel"
@@ -317,7 +317,7 @@ function moveBy(event, item, delta) {
             class="data-zoom-btn"
             :title="item.zoomLabel"
             :aria-label="item.zoomLabel"
-            @click="onZoom(item.id)"
+            @click="onZoom(item.key)"
             ><span class="material-symbols-outlined" aria-hidden="true">zoom_in_map</span></button
           ></div
         ></div

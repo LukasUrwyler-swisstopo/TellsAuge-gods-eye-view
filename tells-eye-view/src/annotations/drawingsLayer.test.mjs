@@ -67,6 +67,10 @@ test('erst mit einer von Hand gezeichneten Form im Contents Pane, je Form eine U
   assert.match(sublayers[1].title, /^Line · /);
   assert.equal(sublayers[0].slider, null);
 
+  // Eigene Farbe (Perimeter eines Werkzeugs) vor der Farbe der Zeichnung.
+  board.marks.find((mark) => mark.id === 'l1').symbol = { strokeColor: '#e6007e' };
+  assert.equal(layer.getRowControls().sublayers[1].color, '#e6007e');
+
   // Auge und Papierkorb gehen ans Whiteboard.
   sublayers[1].onToggle();
   assert.equal(board.marks.find((mark) => mark.id === 'l1').hidden, true);

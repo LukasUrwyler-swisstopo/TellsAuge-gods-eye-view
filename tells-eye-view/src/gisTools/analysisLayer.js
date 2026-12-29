@@ -1,8 +1,10 @@
 import * as Cesium from 'cesium';
+import { WEB_MERCATOR } from '../data/webMercatorScheme.js';
 import { formatNumber, msg, t } from '../i18n/index.js';
 import { NO_IMAGERY_HOST, resolveImageryHost } from '../maps/imageryHost.js';
 import { lv95ToWgs84, mercatorTileLattice } from '../data/lv95.js';
 import { SWISS_IMAGERY_RANK, addRankedImageryLayer } from '../data/swissImageryOrder.js';
+import { geoJsonText } from '../export/exportFormats.js';
 import { writeGeoTiff } from '../export/geotiff.js';
 import { gridBoundsWgs84 } from '../geoprocessing/dsmDiffLayer.js';
 import { contoursToGeoJson, valueRange } from './contours.js';
@@ -37,6 +39,9 @@ function gridWgs84(grid) {
  */
 
 export const ANALYSIS_LAYER_ID = 'analysis-results';
+let groupCount = 0;
+/** Gemeinsame Gruppe für die Ergebnisse einer Berechnung (`addResult({group})`). */
+export const newResultGroup = (name) => ({ id: `run-${Date.now().toString(36)}-${(groupCount += 1)}`, name });
 const MEASURE_NAMES = Object.freeze({ hillshade: msg('Hillshade'), slope: msg('Slope'), aspect: msg('Aspect') });
 const TILE_SIZE = 256;
 /** So lange bleibt beim Wechsel eines Zeitbilds das alte unter dem neuen liegen (ms). */
@@ -136,6 +141,9 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     }
   };
 
+  /** Ergebnisse, deren Bild gerade wechselt; true: ein neueres wartet (replaceValues). */
+  const swapping = new Map();
+
   function detach(id) {
     const item = owned.get(id);
     if (!item) return;
@@ -152,7 +160,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     const span = Math.max(1e-9, max - min);
     const shade = entry.ramp === 'terrain' ? (entry.shade ||= hillshade(entry.grid)) : null;
     return {
-      tilingScheme: new Cesium.WebMercatorTilingScheme(),
+      tilingScheme: WEB_MERCATOR,
       rectangle: Cesium.Rectangle.fromDegrees(west, south, east, north),
       tileWidth: TILE_SIZE,
       tileHeight: TILE_SIZE,
@@ -216,7 +224,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
   function functionProvider(entry) {
     const [west, south, east, north] = entry.fn.bbox;
     return {
-      tilingScheme: new Cesium.WebMercatorTilingScheme(),
+      tilingScheme: WEB_MERCATOR,
       rectangle: Cesium.Rectangle.fromDegrees(west, south, east, north),
       tileWidth: TILE_SIZE,
       tileHeight: TILE_SIZE,
@@ -280,7 +288,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       [Infinity, Infinity, -Infinity, -Infinity],
     );
     return {
-      tilingScheme: new Cesium.WebMercatorTilingScheme(),
+      tilingScheme: WEB_MERCATOR,
       rectangle: Cesium.Rectangle.fromDegrees(...bounds),
       tileWidth: TILE_SIZE,
       tileHeight: TILE_SIZE,
@@ -303,6 +311,26 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
         const context = canvas.getContext('2d');
         if (!context) return canvas;
         context.lineJoin = 'round';
+        if (entry.mesh) {
+          // Alle Kanten in einem Zug; was kleiner als ein Bildpunkt wäre, bleibt weg.
+          const least = (1.5 * 360) / (n * TILE_SIZE);
+          context.beginPath();
+          for (const { coords, bbox: [w, s, e, no] } of all) {
+            if (e < lonW || w > lonE || no < latS || s > latN || (e - w < least && no - s < least)) continue;
+            coords.forEach(([lon, lat], i) => {
+              const [px, py] = tilePixel(lon, lat, x, y, n);
+              if (i) context.lineTo(px, py);
+              else context.moveTo(px, py);
+            });
+          }
+          // Dicht an dicht (Übersicht) feiner gezeichnet, sonst deckte das Netz alles zu.
+          entry.faceWidth ||= all.reduce((sum, { bbox: [w, , e] }) => sum + e - w, 0) / all.length;
+          context.globalAlpha = Math.min(1, Math.max(0.12, (entry.faceWidth * n * TILE_SIZE) / 360 / 14));
+          context.strokeStyle = entry.color;
+          context.lineWidth = entry.lineWidth;
+          context.stroke();
+          return canvas;
+        }
         const labels = level >= 14;
         for (const line of all) {
           const [w, s, e, no] = line.bbox;
@@ -381,10 +409,14 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     const entry = {
       id,
       kind: next.kind === 'lines' ? 'lines' : next.kind === 'function' ? 'function' : 'grid',
+      // Netz (gisTools/tinTool.js): geschlossene Ringe mit Höhe je Ecke, als Polygone exportiert.
+      mesh: next.kind === 'lines' && Boolean(next.mesh),
       // Dynamische Raster-Funktion (gisTools/rasterFunction.js): je Kachel gerechnet.
       fn: next.fn || null,
       // Rechenrezept der Funktion (Projektdatei): Eingang, Angaben, Ausdehnung.
       recipe: next.recipe || null,
+      // Ergebnisse derselben Berechnung stehen im Contents Pane zusammen (`newResultGroup`).
+      group: next.group?.id && next.group.name ? { id: String(next.group.id), name: String(next.group.name).slice(0, 120) } : null,
       name: String(next.name || `${t('Result')} ${counter}`).slice(0, 120),
       info: next.info || '',
       source: next.source || '',
@@ -402,7 +434,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       color: next.color || '#ffb14a',
       // Linien (Höhenlinien): Breite der normalen Linie; Zähllinien doppelt so breit.
       lineWidth: 1,
-      labels: true,
+      labels: !next.mesh,
       labelSize: 11,
       grid: next.grid || null,
       lines: next.lines || null,
@@ -422,22 +454,84 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
 
   /**
    * Andere Werte im selben Gitter zeigen (Zeitbilder einer Simulation). Die
-   * alten Kacheln bleiben, bis die neuen stehen: kein Blinken.
+   * alten Kacheln bleiben, bis die neuen stehen: kein Blinken. Kommt bis dahin
+   * schon das nächste Bild, wartet es (nur das letzte): nie mehr als zwei Ebenen.
    */
   function replaceValues(id, values) {
     const entry = byId(id);
     if (entry?.kind !== 'grid' || values.length !== entry.grid.values.length) return false;
     entry.grid = { ...entry.grid, values };
     entry.shade = null;
+    if (swapping.has(id)) {
+      swapping.set(id, true);
+      return true;
+    }
+    swap(id);
+    return true;
+  }
+  function swap(id) {
     const old = owned.get(id);
     owned.delete(id);
     sync();
-    if (old)
-      setTimeout(() => {
-        if (usable(old.collection) && old.collection.contains(old.layer)) old.collection.remove(old.layer, true);
-        viewer?.scene?.requestRender?.();
-      }, SWAP_MS);
-    return true;
+    if (!old) return;
+    swapping.set(id, false);
+    setTimeout(() => {
+      if (usable(old.collection) && old.collection.contains(old.layer)) old.collection.remove(old.layer, true);
+      const waiting = swapping.get(id);
+      swapping.delete(id);
+      if (waiting && viewer && byId(id)) swap(id);
+      viewer?.scene?.requestRender?.();
+    }, SWAP_MS);
+  }
+
+  // ── Gruppen im Contents Pane: eine Zeile je Berechnung ("Analyse-…") ──────
+  const groupIdOf = (entry) => entry.group?.id ?? entry.id;
+  /** Beim Ausschalten einer Gruppe gemerkt: welche Ergebnisse sichtbar waren. */
+  const shownBefore = new Map();
+  function showGroup(groupId, on) {
+    const members = results.filter((entry) => groupIdOf(entry) === groupId);
+    const shown = members.filter((entry) => entry.visible);
+    if (on === shown.length > 0) return;
+    if (on) {
+      const before = members.filter((entry) => shownBefore.get(groupId)?.includes(entry.id));
+      // Nichts gemerkt: das oberste, bei Simulationen das Hauptergebnis.
+      for (const entry of before.length ? before : members.slice(-1)) entry.visible = true;
+    } else {
+      shownBefore.set(groupId, shown.map((entry) => entry.id));
+      for (const entry of shown) entry.visible = false;
+    }
+  }
+  /** Name ohne den der Gruppe: "Ablagerung · Bergsturz X" → "Ablagerung"; `join` setzt ihn wieder zusammen. */
+  function shortNameOf({ name, group }) {
+    const mark = group && ` · ${group.name}`;
+    if (mark && name.endsWith(mark) && name.length > mark.length) return { short: name.slice(0, -mark.length), join: (next) => `${next}${mark}` };
+    const lead = group && `${group.name} · `;
+    if (lead && name.startsWith(lead) && name.length > lead.length) return { short: name.slice(lead.length), join: (next) => `${lead}${next}` };
+    return { short: name, join: (next) => next };
+  }
+  function resultGroups() {
+    const groups = new Map();
+    for (const entry of [...results].reverse()) {
+      const id = groupIdOf(entry);
+      if (!groups.has(id)) groups.set(id, { id, name: t('Analysis-{name}', { name: entry.group?.name ?? entry.name }), ids: [], visible: false });
+      const group = groups.get(id);
+      group.ids.push(entry.id);
+      group.visible ||= entry.visible;
+    }
+    const apply = (change) => {
+      change();
+      sync();
+      changed();
+    };
+    return [...groups.values()].map((group) => ({
+      ...group,
+      onToggle: () => apply(() => showGroup(group.id, !results.some((entry) => groupIdOf(entry) === group.id && entry.visible))),
+      /** Der ganze Layer war aus: nur diese Gruppe kommt zurück. */
+      onSolo: () => apply(() => {
+        for (const other of groups.keys()) showGroup(other, other === group.id);
+      }),
+      onZoom: () => zoomToExtent(unionBoxes(results.filter((entry) => groupIdOf(entry) === group.id).map(bboxOf))),
+    }));
   }
 
   function removeResult(id) {
@@ -495,15 +589,19 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
   function bboxOf(entry) {
     if (entry.kind === 'grid') return gridWgs84(entry.grid);
     if (entry.kind === 'function') return entry.fn.bbox;
-    const points = entry.lines.flatMap((line) => [line.coords[0], line.coords.at(-1)]);
+    if (entry.box) return entry.box;
     const crs = crsOfEntry(entry);
-    const corners = points.map(([e, n]) => crs.inverse(e, n));
-    return [
-      Math.min(...corners.map((c) => c[0])),
-      Math.min(...corners.map((c) => c[1])),
-      Math.max(...corners.map((c) => c[0])),
-      Math.max(...corners.map((c) => c[1])),
-    ];
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const { coords } of entry.lines)
+      for (const [e, n] of entry.mesh ? coords : [coords[0], coords.at(-1)]) {
+        const [lon, lat] = crs.inverse(e, n);
+        if (lon < box[0]) box[0] = lon;
+        if (lat < box[1]) box[1] = lat;
+        if (lon > box[2]) box[2] = lon;
+        if (lat > box[3]) box[3] = lat;
+      }
+    entry.box = box;
+    return box;
   }
 
   const safeName = (entry) => entry.name.replace(/[^\w.-]+/g, '_');
@@ -519,6 +617,19 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       },
       entry.origin ? [await resolveAbout(entry.origin)] : [],
     );
+
+  /** Dreiecke bzw. Zellen eines Netzes als Polygone in WGS 84 mit der Höhe als Z. */
+  function meshFeatures(entry) {
+    const { inverse } = crsOfEntry(entry);
+    return entry.lines.map((line, i) => ({
+      id: `l${i + 1}`,
+      name: `${formatNumber(line.level)} m`,
+      kind: 'polygon',
+      color: 'primary',
+      properties: { elevation: Math.round(line.level * 1000) / 1000, slope: Math.round(line.slope * 100) / 100, layer: 'tin' },
+      geometry: { type: 'Polygon', coordinates: [line.coords.map(([e, n, z]) => [...inverse(e, n).slice(0, 2), z])] },
+    }));
+  }
 
   /** Die Beschreibung für das Pop-up "Export-Eigenschaften". */
   function exportDescriptor(entry) {
@@ -561,7 +672,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
         // Höhenlinien in WGS 84 mit der Höhe als Z (DXF/Shapefile/GeoJSON).
         features: () =>
           // Dieselben Kennungen wie `lineResults` (Selektion).
-          entry.lines.filter((line) => line.coords.length > 1).map((line, i) => ({
+          entry.mesh ? meshFeatures(entry) : entry.lines.filter((line) => line.coords.length > 1).map((line, i) => ({
             id: `l${i + 1}`,
             name: `${formatNumber(line.level)} m`,
             kind: 'line',
@@ -597,7 +708,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           : [
               {
                 name: file,
-                bytes: new TextEncoder().encode(JSON.stringify(contoursToGeoJson(entry.lines, entry.name, entry.epsg))),
+                bytes: new TextEncoder().encode(entry.mesh ? geoJsonText(meshFeatures(entry), 4326, 8) : JSON.stringify(contoursToGeoJson(entry.lines, entry.name, entry.epsg))),
                 type: 'application/geo+json',
               },
             ],
@@ -707,7 +818,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           visible: enabled && entry.visible,
           color: entry.color,
           features: () =>
-            entry.lines
+            entry.mesh ? meshFeatures(entry).map(({ id, name, geometry, properties: { elevation, slope } }) => ({ id, name, geometry, properties: { hoehe: elevation, neigung: slope } })) : entry.lines
               .filter((line) => line.coords.length > 1)
               .map((line, i) => ({
                 id: `l${i + 1}`,
@@ -723,7 +834,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
         : [...results]
             .reverse()
             .filter((entry) => entry.visible)
-            .map(({ id, name, kind, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit }) => ({ id, name, kind, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit })),
+            .map(({ id, name, kind, mesh, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit }) => ({ id, name, kind, mesh, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit })),
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {};
       listeners.add(listener);
@@ -773,9 +884,12 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       if (!results.length) return null;
       const sublayers = [...results].reverse().map((entry) => {
         const transparency = Math.round((1 - entry.opacity) * 100);
+        const { short, join } = shortNameOf(entry);
         return {
           id: entry.id,
           name: entry.name,
+          shortName: short,
+          onRenameShort: (name) => updateResult(entry.id, { name: join(name) }),
           title: entry.source || entry.info,
           visible: entry.visible,
           visibleLabel: t('Show {name} on the map', { name: entry.name }),
@@ -800,7 +914,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           onZoom: () => zoomToExtent(bboxOf(entry)),
         };
       });
-      return { sublayers };
+      return { sublayers, groups: resultGroups() };
     },
     getStats() {
       return {

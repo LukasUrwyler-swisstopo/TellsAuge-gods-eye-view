@@ -1,5 +1,6 @@
 import * as Cesium from 'cesium';
 import { ellipsoidalToLn02, inSwissPerimeter, wgs84ToLv95 } from '../data/lv95.js';
+import { lv95Text } from './lv95Format.js';
 
 /**
  * @file Koordinaten des Mauszeigers für die Statusleiste (Layout ArcGIS Pro).
@@ -19,13 +20,6 @@ import { ellipsoidalToLn02, inSwissPerimeter, wgs84ToLv95 } from '../data/lv95.j
 
 /** Ab dieser Kamerahöhe (m) gilt die Ansicht als Globus. */
 const GLOBE_HEIGHT = 1_500_000;
-
-/** Meter mit Schweizer Tausendertrennung und einer Nachkommastelle. */
-export function swissNumber(value, digits = 1) {
-  const [whole, fraction] = Math.abs(value).toFixed(digits).split('.');
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, "'");
-  return `${value < 0 ? '−' : ''}${grouped}${fraction ? `.${fraction}` : ''}`;
-}
 
 /**
  * Format der WGS-84-Angaben (Einstellungen ▸ Koordinaten): 'dd' Dezimalgrad
@@ -70,7 +64,7 @@ export function cameraPositionParts(lon, lat, height = 0) {
   ];
   const [east, north] = wgs84ToLv95(lon, lat, Number.isFinite(height) ? height : 0);
   if (inSwissPerimeter(east, north))
-    parts.push({ system: 'LV95 · EPSG:2056', text: `E ${swissNumber(east, 0)} N ${swissNumber(north, 0)}` });
+    parts.push({ system: 'LV95 · EPSG:2056', text: `E ${lv95Text(east, { digits: 0 })} N ${lv95Text(north, { digits: 0 })}` });
   return parts;
 }
 
@@ -88,10 +82,10 @@ export function cursorText(point, { swiss }) {
   const groups = [];
   const [east, north] = wgs84ToLv95(point.lon, point.lat, point.height ?? 0);
   if (inSwissPerimeter(east, north)) {
-    const parts = [`E ${swissNumber(east)}`, `N ${swissNumber(north)}`];
+    const parts = [`E ${lv95Text(east)}`, `N ${lv95Text(north)}`];
     if (swiss && Number.isFinite(point.height)) {
       const ln02 = ellipsoidalToLn02(east, north, point.height);
-      if (Number.isFinite(ln02)) parts.push(`H ${swissNumber(ln02)} m LN02`);
+      if (Number.isFinite(ln02)) parts.push(`H ${lv95Text(ln02)} m LN02`);
     }
     groups.push({ system: 'LV95 · EPSG:2056', parts });
   }

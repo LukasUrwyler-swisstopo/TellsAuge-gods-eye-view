@@ -27,6 +27,8 @@ const SWISS_LAYERS = [
   'ch-landeskarte',
   'ch-swissalti3d-relief',
   'ch-swisssurface3d-relief',
+  'ch-swissalti3d-raster',
+  'ch-swisssurface3d-raster',
   'ch-glamos-dsm',
   'ch-glamos-dsm-raster',
   'ch-glamos-pointcloud',

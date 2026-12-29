@@ -248,5 +248,8 @@ test('Vorgabe der App: GLAMOS, Rapid Mapping, Standard, dann MeteoSchweiz', asyn
   const special = 'group:Switzerland/swisstopo/Special flights - swisstopo';
   assert.deepEqual(drawOrder.children('group:Switzerland'), ['group:Switzerland/swisstopo', 'group:Switzerland/MeteoSchweiz']);
   assert.deepEqual(drawOrder.children('group:Switzerland/swisstopo'), [special, 'group:Switzerland/swisstopo/Standard flights - swisstopo']);
+  const standard = 'group:Switzerland/swisstopo/Standard flights - swisstopo';
+  assert.deepEqual(drawOrder.children(standard), ['ch-swissimage', 'ch-landeskarte', `${standard}/swissALTI3D`, `${standard}/swissSURFACE3D`]);
+  assert.deepEqual(drawOrder.children(`${standard}/swissALTI3D`), ['ch-swissalti3d-relief', 'ch-swissalti3d-raster']);
   assert.deepEqual(drawOrder.children(special), [`${special}/Cryosphere / GLAMOS`, `${special}/Rapid Mapping`]);
 });

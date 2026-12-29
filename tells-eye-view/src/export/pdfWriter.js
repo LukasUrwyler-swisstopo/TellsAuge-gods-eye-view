@@ -24,6 +24,8 @@ const WIN_ANSI_HIGH = new Map([
 const FALLBACK = new Map([
   [0x2212, '-'], [0x2192, '->'], [0x2190, '<-'], [0x0394, 'D'], [0x2248, '~'],
   [0x2264, '<='], [0x2265, '>='], [0x2009, ' '], [0x202f, ' '], [0x2011, '-'],
+  // Formelzeichen (Voellmy ξ, Dichte ρ, Strickler m^⅓/s).
+  [0x03be, 'xi'], [0x03c1, 'rho'], [0x2153, '(1/3)'],
 ]);
 
 /** Text als WinAnsi-Bytes (Helvetica der Standard-14-Schriften). */

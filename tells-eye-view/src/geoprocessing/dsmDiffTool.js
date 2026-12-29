@@ -136,6 +136,7 @@ export function initDsmDiffTool({
       .map((source) => ({
         id: source.id,
         source,
+        national: Boolean(source.national),
         label: source.label,
         flightId: source.name,
         groupLabel: source.name,
@@ -359,7 +360,9 @@ export function initDsmDiffTool({
     if (!state || token !== assetsToken || state.stage === 'busy') return;
     // Vorgabe: zwei Befliegungen, sonst mit den Importen; diese stehen zuoberst.
     const own = layerAssets();
-    const preferred = assets.length >= 2 ? [...assets, ...own] : [...own, ...assets];
+    // swissSURFACE3D und swissALTI3D stehen zuoberst, sind aber nur Vorgabe, wenn sonst etwas fehlt.
+    const mine = own.filter((asset) => !asset.national);
+    const preferred = [...(assets.length >= 2 ? [...assets, ...mine] : [...mine, ...assets]), ...own.filter((asset) => asset.national)];
     assets = [...own, ...assets];
     // Von Hand gewählte DSM bleiben, auch ausserhalb des Ausschnitts (am Ende der Liste).
     if (state.picked)
