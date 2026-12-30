@@ -68,7 +68,7 @@ const sources = computed(() => {
 });
 const call = computed(() => {
   const actions = view.value?.actions ?? {};
-  return { toggle: actions.toggle, zoom: actions.zoom, sublayer: actions.sublayer, move: () => {} };
+  return { toggle: actions.toggle, zoom: actions.zoom, sublayer: actions.sublayer, remove: actions.remove, move: () => {} };
 });
 function menu(event, entry) {
   openMenu(event, { layerId: entry.layerId, subId: entry.sub?.id ?? null, item: entry.item, sub: entry.sub, key: entry.key, movable: false, call: call.value });

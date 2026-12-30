@@ -15,13 +15,17 @@ const SLOPE_SPAN = 10;
 /**
  * Sturzmassen mit ihren Reibungswerten nach Voellmy (µ, ξ in m/s²).
  * - rock: 23 Bergstürze, Reichweite in 70 % der Fälle auf 10 % genau (Hungr & Evans 1996).
- * - ice: Bereich µ 0.03–0.10, ξ 1000–2000 für Bergstürze auf Gletscher (Sosio et al. 2012).
+ * - ice: an Blatten geeicht (28.05.2025, 9.3 Mio. m³): Ablagerung aus Orthofoto und DSM von
+ *   swisstopo (30.05.2025), auf swissALTI3D 2024 mit 5 und 10 m gerechnet. Überdeckung 0.70,
+ *   Auslauf talabwärts auf 80–140 m genau, Gegenhang bis 1717–1740 m (beobachtet rund 1740 m),
+ *   Front nach 50 s im Talboden (Seismik: rund 51 s). Bergstürze auf Gletscher sonst
+ *   µ 0.03–0.10, ξ 1000–2000 (Sosio et al. 2012).
  * - dry: µ 0.35–0.45 auf Felsuntergrund (Aaron & McDougall 2019); ξ wie bei "rock" angenommen.
  * `bulking`: Auflockerung beim Zerbrechen (%), `tint`: Eisanteil der Farbe in der Animation.
  */
 export const MASSES = Object.freeze({
   rock: { mu: 0.1, xi: 500, bulking: 25, density: 2000, tint: 0 },
-  ice: { mu: 0.05, xi: 1000, bulking: 10, density: 1500, tint: 0.55 },
+  ice: { mu: 0.12, xi: 2000, bulking: 10, density: 1500, tint: 0.55 },
   dry: { mu: 0.4, xi: 500, bulking: 25, density: 2000, tint: 0 },
 });
 

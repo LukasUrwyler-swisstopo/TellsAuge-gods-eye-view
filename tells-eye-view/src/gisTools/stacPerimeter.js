@@ -1,3 +1,4 @@
+import { LAYER_COLOR } from '../data/layerColor.js';
 import { toKml } from '../export/kml.js';
 import { bboxOf, intersects } from '../features/geometry.js';
 import { screenLine, tracePath } from '../features/overlay.js';
@@ -37,12 +38,11 @@ export function itemTouches(perimeter, item) {
 }
 
 /** Farbe der Perimeter, beim Zeichnen und danach. */
-export const PERIMETER_COLOR = '#e6007e';
+export const PERIMETER_COLOR = LAYER_COLOR;
 
 /**
- * Umriss des Perimeters: kräftiges Magenta (kommt weder auf der Landeskarte
- * noch im Luftbild vor) mit weissem Saum und dunklem Rand, damit er auf jeder
- * Hintergrundkarte zu sehen ist.
+ * Umriss des Perimeters: Ultramarinblau mit weissem Saum und dunklem Rand,
+ * damit er auf jeder Hintergrundkarte zu sehen ist.
  */
 const OUTLINE = [
   ['rgba(0, 0, 0, 0.55)', 8.5],

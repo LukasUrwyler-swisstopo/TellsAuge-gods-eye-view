@@ -26,12 +26,12 @@ test('Zeichnung (auch der Perimeter eines Werkzeugs): umbenennen, editieren, exp
   assert.deepEqual(ids(items), ['remove', 'rename', 'select-feature', 'table', 'edit', 'zoom', 'symbology', 'export', 'properties']);
 });
 
-test('Raster: Werkzeuge nur für Höhen; Katalog-Layer: einschalten statt entfernen', () => {
+test('Raster: Werkzeuge nur für Höhen; Katalog-Layer: einschalten und entfernen', () => {
   const sub = { id: 'import-1', visible: true, copyable: true, zoomable: true };
   const items = layerMenu({ layerId: 'imported-layers', subId: 'import-1', item: {}, sub }, { rasterTools: [{ id: 'hillshade', label: 'H', icon: 'landscape' }], run });
   assert.ok(ids(items).includes('raster-tools') && ids(items).includes('copy') && !ids(items).includes('table'));
   const off = layerMenu({ layerId: 'ch-x', item: { toggle: { classes: { active: false } }, zoomLabel: 'Zoom' }, movable: true }, { run });
-  assert.deepEqual(ids(off), ['visible', 'zoom', 'up', 'down', 'export', 'properties']);
+  assert.deepEqual(ids(off), ['visible', 'remove', 'zoom', 'up', 'down', 'export', 'properties']);
   assert.equal(off.find(({ id }) => id === 'export').disabled, true, 'Kartendienst: keine Daten zum Exportieren');
   assert.deepEqual(ids(layerMenu({ heading: 'Schweiz', open: true, active: 2, movable: false }, { run })), ['toggle', 'group-off']);
 });

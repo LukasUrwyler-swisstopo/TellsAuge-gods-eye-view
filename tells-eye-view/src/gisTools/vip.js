@@ -196,10 +196,10 @@ export function createSelection(limit) {
  * die Regression rechnet mit den wahren Lagen der Punkte in den Nachbarzellen.
  * @param {{x: Float64Array, y: Float64Array, z: Float64Array}} points
  * @param {{bbox: number[], spacing: number, window?: number, degree?: number, threshold?: number|null}} options
- *   `threshold` null: automatisch (`AUTO_SHARE`)
- * @returns {{index: Uint32Array, threshold: number}} Nummern der gewählten Punkte
+ *   `threshold` null: automatisch (`AUTO_SHARE`); über `maxPoints` steigt der Schwellenwert
+ * @returns {{index: Uint32Array, threshold: number, capped: boolean}} Nummern der gewählten Punkte
  */
-export function vipPoints({ x, y, z }, { bbox: [west, south, east, north], spacing, window = 3, degree = 1, threshold = null }) {
+export function vipPoints({ x, y, z }, { bbox: [west, south, east, north], spacing, window = 3, degree = 1, threshold = null, maxPoints = Infinity }) {
   const width = Math.max(1, Math.ceil((east - west) / spacing));
   const height = Math.max(1, Math.ceil((north - south) / spacing));
   const slot = new Int32Array(width * height).fill(-1);
@@ -274,7 +274,11 @@ export function vipPoints({ x, y, z }, { bbox: [west, south, east, north], spaci
     if (rimSeen[w * cw + c] || (has(c - 1, w) && has(c + 1, w) && has(c, w - 1) && has(c, w + 1))) continue;
     // Je Randzelle genügt ein weiterer Punkt.
     rimSeen[w * cw + c] = 1;
+    deviation[i] = KEEP;
     index.push(i);
   }
-  return { index: Uint32Array.from(index), threshold: limit };
+  if (index.length <= maxPoints) return { index: Uint32Array.from(index), threshold: limit, capped: false };
+  // Zu viele: jene mit der grössten Abweichung; der Rand bleibt.
+  const raised = rankLimit(Float32Array.from(index, (i) => deviation[i]), maxPoints);
+  return { index: Uint32Array.from(index.filter((i) => deviation[i] >= raised).slice(0, maxPoints)), threshold: Number.isFinite(raised) ? raised : limit, capped: true };
 }

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GRAVITY, INSIDE, createCpuSolver } from './shallowWater.js';
-import { boxRing, buildSlideModel, frameThickness, reachBox, releaseThickness, scheidegger, slideResults, slopeGravity } from './slideModel.js';
+import { MASSES, boxRing, buildSlideModel, frameThickness, reachBox, releaseThickness, scheidegger, slideResults, slopeGravity } from './slideModel.js';
 import { cropFrame, runSlide } from './slideRun.js';
 
 const gridOf = (width, height, res, z) => {
@@ -118,7 +118,7 @@ test('Fahrböschung nach Scheidegger (1973)', () => {
 });
 
 test('3D-Animation: Blöcke folgen der Masse, Staub nur wo sie schnell ist', async () => {
-  const { boulderTracks, coarseFrame, dustPuffs, frameAt, meshWindow } = await import('./slideMotion.js');
+  const { AFTER, DUST_PARTS, DUST_STEP, boulderTracks, coarseFrame, dustCloud, frameAt, meshWindow } = await import('./slideMotion.js');
   // Ein Paket 4 × 4 Zellen wandert mit 20 m/s nach Osten, dann steht es.
   const frame = (time, col, speed) => ({ time, box: [col, 2, 4, 4], depth: new Uint16Array(16).fill(500), east: new Int16Array(16).fill(speed * 100), south: new Int16Array(16) });
   const frames = [frame(0, 2, 20), frame(1, 4, 20), frame(2, 6, 20), frame(3, 8, 0), frame(4, 8, 0)];
@@ -136,8 +136,73 @@ test('3D-Animation: Blöcke folgen der Masse, Staub nur wo sie schnell ist', asy
   const fields = frames.map((entry) => coarseFrame(entry, window));
   const at = (3 - window.r0) * window.cols + (3 - window.c0);
   assert.deepEqual([...fields[0].slice(at * 4, at * 4 + 2)], [5, 20]);
-  const puffs = dustPuffs({ fields, frames, window, res: 10, count: 200 });
-  assert.ok(puffs.length > 150 && puffs.every((puff) => puff.birth <= 3 && puff.east > 0));
+  // Staub entsteht nur, solange sich die Masse bewegt, und läuft mit ihr nach Osten.
+  const ground = new Float32Array(window.cols * window.rows).fill(1000);
+  const dust = dustCloud({ fields, frames, ground, window, res: 10, count: 200 });
+  assert.ok(dust.count > 150);
+  for (let i = 0; i < dust.count; i += 1) {
+    const o = dust.start[i];
+    assert.ok(dust.birth[i] <= 3 && dust.tracks[o + DUST_PARTS] > dust.tracks[o]);
+    assert.ok(((dust.start[i + 1] ?? dust.tracks.length) - o) / DUST_PARTS >= Math.min(dust.life[i], 4 + AFTER - dust.birth[i]) / DUST_STEP);
+  }
+  assert.ok(dust.tracks.every(Number.isFinite));
+  assert.equal(dustCloud({ fields: [new Float32Array(fields[0].length)], frames: [frames[0]], ground, window, res: 10 }).count, 0);
+});
+
+test('Staubwolke: läuft mit der Front zu Tal, brandet am Gegenhang auf und bleibt über dem Boden', async () => {
+  const { DUST_PARTS, DUST_STEP, coarseFrame, dustCloud, meshWindow } = await import('./slideMotion.js');
+  // Masse mit 50 m/s auf 35° nach Osten, 20 s lang, dann Talboden und Gegenhang.
+  const [width, height, res] = [400, 40, 10];
+  const z = (x) => (x < 1200 ? 840 - 0.7 * x : x < 1600 ? 0 : 0.7 * (x - 1600));
+  const frames = Array.from({ length: 41 }, (_, time) => {
+    const speed = time < 24 ? 50 : 0;
+    return { time, box: [Math.min(120, time * 5), 15, 12, 10], depth: new Uint16Array(120).fill(800), east: new Int16Array(120).fill(speed * 100), south: new Int16Array(120) };
+  });
+  const scar = new Float32Array(width * height);
+  // Das Netz soll bis zum Gegenhang reichen.
+  scar[20 * width + 390] = 1;
+  const window = meshWindow(frames, scar, width, height);
+  const ground = Float32Array.from({ length: window.cols * window.rows }, (_, i) => z(((i % window.cols) + window.c0 + 0.5) * res));
+  const dust = dustCloud({ fields: frames.map((frame) => coarseFrame(frame, window)), frames, ground, window, res, count: 600 });
+  const place = (time) => {
+    const out = [];
+    for (let i = 0; i < dust.count; i += 1) {
+      const age = time - dust.birth[i];
+      if (age < 0 || age >= dust.life[i]) continue;
+      const o = dust.start[i] + Math.floor(age / DUST_STEP) * DUST_PARTS;
+      out.push([(dust.tracks[o] + window.c0) * res, dust.tracks[o + 2]]);
+    }
+    return out;
+  };
+  const far = (time) => {
+    const xs = place(time).map(([x]) => x).sort((a, b) => a - b);
+    return xs[Math.floor(xs.length * 0.95)];
+  };
+  // Die Front der Masse steht nach 20 s bei 1120 m: der Staub ist auf gleicher Höhe.
+  assert.ok(far(20) > 1080 && far(20) < 1350, String(far(20)));
+  // Am Gegenhang ist Schluss, bevor er die Starthöhe wieder erreicht.
+  assert.ok(far(60) > 1600 && far(60) < 1600 + 840 / 0.7 / 2, String(far(60)));
+  for (const time of [10, 30, 60]) for (const [x, height] of place(time)) assert.ok(height > z(x) - 8, `${time} s: ${x} ${height}`);
+});
+
+test('Fels und Eis (an Blatten geeicht) ist schneller und kommt weiter als Fels', () => {
+  const [ice, rock] = [MASSES.ice, MASSES.rock];
+  // Endgeschwindigkeit nach Voellmy auf 35°, 20 m dick (senkrecht gemessen).
+  const speed = ({ mu, xi }) => Math.sqrt(xi * 20 * 0.819 * (0.574 - mu * 0.819));
+  assert.ok(speed(ice) > 110 && speed(ice) / speed(rock) > 1.9, `${speed(ice)} ${speed(rock)}`);
+});
+
+test('Muster der Staubwolke: vier Quellwolken und zwei Fahnen, am Rand leer', async () => {
+  const { puffPixels } = await import('./slideScene.js');
+  const side = 48;
+  const pixels = puffPixels(side);
+  assert.equal(pixels.length, side * 3 * side * 2 * 4);
+  const alpha = (cell, line, col, row) => pixels[((line * side + row) * side * 3 + cell * side + col) * 4 + 3];
+  for (let line = 0; line < 2; line += 1)
+    for (let cell = 0; cell < 3; cell += 1) {
+      assert.equal(alpha(cell, line, 0, 0), 0);
+      assert.ok(alpha(cell, line, side / 2, side / 2) > 150, `${cell} ${line}`);
+    }
 });
 
 test('3D-Animation: die Masse trägt den Ort ihres Ursprungs mit', async () => {

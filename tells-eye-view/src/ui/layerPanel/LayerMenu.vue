@@ -59,7 +59,7 @@ const run = {
   toggleGroup: () => toggleGroup(target.value.key),
   groupOff: () => target.value.activeIds.forEach((id) => target.value.call.toggle(id)),
   copy: () => (vector.value ? act('copyVectorLayer', vector.value.id) : act('copyImportedLayer', target.value.subId)),
-  remove: () => sub('remove'),
+  remove: () => (target.value.subId ? sub('remove') : target.value.call.remove(target.value.item?.key ?? target.value.layerId)),
   rename: () => (contents.renaming = `${target.value.layerId}/${target.value.subId}`),
   export() {
     const { layerId, subId, item } = target.value;

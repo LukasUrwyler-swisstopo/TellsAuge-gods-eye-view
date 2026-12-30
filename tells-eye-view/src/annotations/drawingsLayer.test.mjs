@@ -63,7 +63,7 @@ test('erst mit einer von Hand gezeichneten Form im Contents Pane, je Form eine U
   assert.deepEqual(sublayers.map((sub) => sub.name), ['Gipfel', 'Weg', 'Polygon']);
   assert.deepEqual(sublayers.map((sub) => sub.visible), [false, true, true]);
   assert.equal(sublayers[2].color, '#ff6b6b');
-  assert.equal(sublayers[1].color, '#8be9ff', 'an unknown colour falls back to primary');
+  assert.equal(sublayers[1].color, '#1f35d6', 'an unknown colour falls back to primary');
   assert.match(sublayers[1].title, /^Line · /);
   assert.equal(sublayers[0].slider, null);
 

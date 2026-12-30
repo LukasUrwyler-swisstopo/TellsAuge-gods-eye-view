@@ -1,5 +1,6 @@
 import { formatNumber, msg, t } from '../i18n/index.js';
 import { rampRgb } from '../data/colorRamps.js';
+import { LAYER_COLOR } from '../data/layerColor.js';
 import { kindOf, measureGeometry } from './geometry.js';
 
 /**
@@ -15,16 +16,16 @@ export const DEFAULT_STYLE = Object.freeze({
   opacity: 1,
   // Polygon
   fillPattern: 'solid',
-  fillColor: '#39d0ff',
+  fillColor: LAYER_COLOR,
   fillOpacity: 0.25,
   // Linie und Rand
-  strokeColor: '#39d0ff',
+  strokeColor: LAYER_COLOR,
   strokeOpacity: 1,
   strokeWidth: 3,
   strokeDash: 'solid',
   // Punkt
   pointShape: 'circle',
-  pointColor: '#39d0ff',
+  pointColor: LAYER_COLOR,
   pointSize: 12,
   pointRotation: 0,
   pointOutlineColor: '#111111',

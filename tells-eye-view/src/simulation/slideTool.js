@@ -57,7 +57,7 @@ const ringArea = (ring) => Math.abs(ring.reduce((sum, [x, y], i) => sum + (x - r
 const NUMBERS = Object.freeze({
   thickness: [0.5, 400, 20],
   duration: [20, 3600, 300],
-  interval: [0.5, 20, 2],
+  interval: [0.5, 20, 1],
   threshold: [0.05, 5, 0.3],
 });
 
@@ -84,7 +84,8 @@ const freshState = () => ({
   /** Letzte Simulation: Gitter, Zeitbilder, Ids der Ergebnisse, 3D-Szene. */
   sim: null,
   time: 0,
-  speed: 2,
+  speed: 1,
+  dust: true,
 });
 
 /** Ab diesem Anteil ohne Höhe wird gewarnt. */
@@ -164,7 +165,8 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
         output: `${formatNumber(state.time, { maximumFractionDigits: 0 })} s`,
         action: { id: 'play', icon: player ? 'pause' : 'play_arrow', label: player ? t('Pause') : t('Play the course') },
       },
-      { id: 'speed', type: 'segmented', label: t('Playback speed'), value: String(state.speed), options: SPEEDS.map((value) => ({ value: String(value), label: `${value}×` })) },
+      { id: 'speed', type: 'segmented', label: t('Playback speed'), value: String(state.speed), options: SPEEDS.map((value) => ({ value: String(value), label: value === 1 ? t('1× (real time)') : `${value}×` })) },
+      ...(sim.scene && !flat() ? [{ id: 'dust', type: 'check', label: t('Show the dust cloud'), title: t('Off: free view of the moving mass, which the dust hides in reality.'), value: state.dust }] : []),
     ];
   }
   const durationOf = (sim) => (sim.scene && !sim.scene.failed && !flat() ? sim.scene.duration : sim.frames.at(-1).time);
@@ -217,6 +219,7 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
           label: t('Type of mass'),
           value: state.mass,
           options: Object.entries(MASS_NAMES).map(([value, label]) => ({ value, label: t(label) })),
+          title: t('Decides on speed and reach. Rock and ice: much faster and further, calibrated on the event in Blatten (28 May 2025, front in the valley after about 50 s). Use it when a glacier breaks off or the mass falls onto ice or snow.'),
           hint: `µ ${formatNumber(numbers().mu)} · ξ ${formatNumber(numbers().xi)} m/s²`,
         },
         perimeterField,
@@ -478,6 +481,7 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
     } catch (error) {
       console.warn('[Slide] 3D scene failed:', error);
     }
+    sim.scene?.setDust?.(state.dust);
     // Lücken im Höhenmodell: im Abbruchgebiet fehlt Volumen, sonst zählt nur, ob Masse verloren ging.
     const gaps = built.release.gap > GAP_SHARE || (built.gap > GAP_SHARE && frames.at(-1).outflow > GAP_SHARE * built.release.volume);
     state.message = gaps
@@ -554,7 +558,7 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
     sim.scene?.playing(true);
     const tick = (now) => {
       if (player !== own) return;
-      const passed = own.last === null ? 0 : Math.min(0.25, (now - own.last) / 1000);
+      const passed = own.last === null ? 0 : Math.min(1, (now - own.last) / 1000);
       own.last = now;
       setTime(state.time + passed * state.speed);
       if (state.time >= durationOf(sim) - 1e-3) stopPlayer();
@@ -644,6 +648,12 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
         present();
         return;
       }
+      if (id === 'dust') {
+        state.dust = Boolean(value);
+        state.sim?.scene?.setDust(state.dust);
+        present();
+        return;
+      }
       if (job) return;
       state.message = null;
       if (NUMBERS[id]) state[id] = clamp(Number(value), NUMBERS[id][0], NUMBERS[id][1], NUMBERS[id][2]);
@@ -672,7 +682,12 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
         present();
       } else if (id === 'close') this.close();
       else if (id === 'play') play();
-      else if (id === 'view3d') startAnimation();
+      else if (id === 'view3d') {
+        // Der Bericht läge über dem Globus.
+        state.reportOpen = false;
+        startAnimation();
+        present();
+      }
       else if ((id === 'report' || id === 'reportClose') && state) {
         if (id === 'report') stopPlayer();
         state.reportOpen = id === 'report';

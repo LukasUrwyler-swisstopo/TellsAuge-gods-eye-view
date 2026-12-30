@@ -78,9 +78,9 @@ function optionBlocks(options = []) {
           <HoverSelect :value="field.value ?? ''" :blocks="optionBlocks(field.options)" :label="field.label" :disabled="Boolean(view.busy || field.disabled)" @change="setField(field.id, $event)" @hover="act(field.hover, $event)" />
         </div>
         <!-- Feld mit `pick`: Asset auch durch Klick in die Karte wählbar, der Knopf steht vor der Auswahl. -->
-        <component :is="field.pick ? AssetPickButton : 'label'" v-else-if="field.type === 'select'" v-bind="field.pick ? { target: `${toolId}:${field.id}`, label: field.label, disabled: Boolean(view.busy) } : { class: 'draw-export-field' }">
+        <component :is="field.pick ? AssetPickButton : 'label'" v-else-if="field.type === 'select'" v-bind="field.pick ? { target: `${toolId}:${field.id}`, label: field.label, disabled: Boolean(view.busy) } : { class: 'draw-export-field', title: field.title || undefined }">
           <span v-if="!field.pick">{{ field.label }}</span>
-          <select :aria-label="field.label" :value="field.value ?? ''" :title="field.options?.find((option) => option.value === field.value)?.hint || undefined" :disabled="view.busy || field.disabled || !field.options?.length" @change="setField(field.id, $event.target.value)">
+          <select :aria-label="field.label" :value="field.value ?? ''" :title="field.title || field.options?.find((option) => option.value === field.value)?.hint || undefined" :disabled="view.busy || field.disabled || !field.options?.length" @change="setField(field.id, $event.target.value)">
             <!-- Optionen mit `group`: aufeinanderfolgende als <optgroup> (z.B. STAC-Anbieter). -->
             <template v-for="block in optionBlocks(field.options)" :key="block.key">
               <optgroup v-if="block.group" :label="block.group">
@@ -92,15 +92,15 @@ function optionBlocks(options = []) {
             </template>
           </select>
         </component>
-        <div v-else-if="field.type === 'segmented'" class="draw-export-field">
+        <div v-else-if="field.type === 'segmented'" class="draw-export-field" :title="field.title || undefined">
           <span>{{ field.label }}</span>
           <CheckChoice :options="field.options || []" :model-value="field.value" :label="field.label" :disabled="Boolean(view.busy || field.disabled)" @update:model-value="setField(field.id, $event)" />
         </div>
-        <label v-else-if="field.type === 'number'" class="draw-export-field">
+        <label v-else-if="field.type === 'number'" class="draw-export-field" :title="field.title || undefined">
           <span>{{ field.label }}</span>
           <input type="number" :value="field.value" :min="field.min" :max="field.max" :step="field.step" :disabled="view.busy" @change="setField(field.id, numberOf($event))" />
         </label>
-        <label v-else-if="field.type === 'text'" class="draw-export-field">
+        <label v-else-if="field.type === 'text'" class="draw-export-field" :title="field.title || undefined">
           <span>{{ field.label }}</span>
           <input type="text" :value="field.value" :placeholder="field.placeholder" spellcheck="false" :disabled="view.busy" @input="field.lazy || setField(field.id, $event.target.value)" @change="field.lazy && setField(field.id, $event.target.value)" @keydown.enter="field.submit && act(field.submit)" />
         </label>
@@ -138,7 +138,7 @@ function optionBlocks(options = []) {
             <option v-for="option in field.options || []" :key="option.value" :value="option.label" translate="no">{{ option.hint || '' }}</option>
           </datalist>
         </label>
-        <label v-else-if="field.type === 'check'" class="geo-tool-check">
+        <label v-else-if="field.type === 'check'" class="geo-tool-check" :title="field.title || undefined">
           <input type="checkbox" :checked="Boolean(field.value)" :disabled="view.busy || field.disabled" @change="setField(field.id, $event.target.checked)" />
           {{ field.label }}
         </label>

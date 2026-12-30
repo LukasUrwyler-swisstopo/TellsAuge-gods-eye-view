@@ -178,7 +178,7 @@ export function useRibbonTools() {
     dsmDiffTool$(),
     profileTool$(),
     gisTool('contours', 'waves', t('Contour lines'), t('Contour lines from a height raster in the map view or a drawn area')),
-    gisTool('raster-tin', 'change_history', 'TIN', t('Triangulated irregular network from a DSM or DTM raster: important points (VIP) or Z tolerance')),
+    gisTool('raster-tin', 'change_history', 'TIN', t('Triangulation of a DSM or DTM raster (Delaunay or Thiessen): all cells, important points (VIP) or Z tolerance; editable TIN and height raster')),
     gisTool('point-series', 'trending_down', t('Point height time series'), t('Height at a point in all flights, with trend (Sen) and significance – e.g. a sinking glacier')),
     gisTool('zonal-stats', 'query_stats', t('Zonal statistics'), t('Heights, area and volume of a raster inside a drawn area')),
   ]);
@@ -186,7 +186,7 @@ export function useRibbonTools() {
   // DEM-PointCloud Tools: rastern, TIN, Statistik, Querprofil, virtuelle Punktwolke (VPC).
   const pointcloud = computed(() => [
     gisTool('pc-dsm', 'blur_on', t('Rasterize point cloud'), t('DSM, lowest/mean point or point density per cell from a COPC point cloud')),
-    gisTool('pc-tin', 'change_history', 'TIN', t('Triangulation of a point cloud (Delaunay or Thiessen) with thresholds, also with important points only (VIP): editable TIN and height raster')),
+    gisTool('pc-tin', 'change_history', 'TIN', t('Triangulation of a point cloud (Delaunay or Thiessen): all points, important points (VIP) or Z tolerance; editable TIN and height raster')),
     gisTool('pc-stats', 'scatter_plot', t('Point cloud statistics'), t('Points, density, heights and classes of a point cloud inside a drawn area')),
     gisTool('pc-section', 'ssid_chart', t('Cross-section'), t('Section through a point cloud along a line: terrain, vegetation and buildings from the side, coloured by class or height')),
     gisTool('vpc', 'stacks', t('Virtual point cloud'), t('All point clouds of the map view as one virtual point cloud (VPC) for QGIS and PDAL')),

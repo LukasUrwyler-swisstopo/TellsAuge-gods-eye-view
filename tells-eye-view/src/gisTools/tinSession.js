@@ -63,14 +63,15 @@ export function createTinSession() {
       source.add(grid, core);
       return {};
     },
-    'raster:finish'({ ring, grid = null, zFactor = 1, maxEdge = null, maxSlope = null, edits = [], bounds = null, res = 1 }, onProgress) {
+    'raster:finish'({ method = 'delaunay', ring, grid = null, zFactor = 1, maxEdge = null, maxSlope = null, maxFaces = 0, edits = [], bounds = null, res = 1 }, onProgress) {
       const { points, cover, facts } = source.finish((value) => onProgress(0.5 * value));
-      if (zFactor !== 1) points.z = points.z.map((z) => z * zFactor);
       let fit = null;
       // Die Abweichung vom Raster gilt dem TIN ohne die gewollten Änderungen.
-      const before = (tin) => (fit = source.compare(tin, zFactor));
-      const result = build(points, { ring, grid, cover, maxEdge, maxSlope, edits, bounds, onProgress: (value) => onProgress(0.5 + 0.45 * value) }, { gap: 4 * res, before });
-      if (!edits.length) before(result.tin);
+      const before = (tin) => (fit = source.compare({ tin }, zFactor));
+      const thiessen = method === 'thiessen';
+      const { checked, ...result } = build(points, { method, ring, grid, cover, maxEdge, maxSlope, maxFaces, zFactor, check: thiessen ? source.check : null, edits, bounds, onProgress: (value) => onProgress(0.5 + 0.45 * value) }, { gap: 4 * res, before });
+      if (thiessen) fit = source.compare({ values: checked }, zFactor);
+      else if (!edits.length) before(result.tin);
       source = null;
       return { ...result, facts, fit };
     },

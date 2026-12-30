@@ -16,6 +16,8 @@ import { dateFromName } from '../data/dataDate.js';
 import { gridFromBand } from '../data/cogBands.js';
 import { gridAnchor } from '../data/rasterGrid.js';
 import { alignGrid, convertRes, resampleGrid } from '../export/exportDialog.js';
+import { maskGrid } from './ringMask.js';
+export { maskGrid, rowMask } from './ringMask.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
 import { boxVisible, rankByFocus } from '../geoprocessing/viewFocus.js';
 import { isFourBandDop } from '../layers/swissSpecialFlights/rasterLayer.js';
@@ -363,34 +365,6 @@ export async function forEachBlock(ctx, source, area, res, onBlock, { overlap = 
  */
 export async function loadSourceGrid(ctx, source, area, options = {}) {
   return maskGrid(await readSourceGrid(ctx, source, area, options), area);
-}
-
-/** Zellen ausserhalb der Maske (`area.maskRing`) und des gültigen Bereichs (`area.valid`) werden NoData. */
-export function maskGrid(grid, { valid = null, maskRing = null }) {
-  const { values, width, height, originX, originY, res } = grid;
-  if (valid) for (let i = 0; i < values.length; i += 1) if (values[i] < valid[0] || values[i] > valid[1]) values[i] = Number.NaN;
-  if (maskRing)
-    for (let row = 0; row < height; row += 1) {
-      const inside = rowMask(maskRing, originY - (row + 0.5) * res);
-      for (let col = 0; col < width; col += 1) if (!inside(originX + (col + 0.5) * res)) values[row * width + col] = Number.NaN;
-    }
-  return grid;
-}
-
-/** Ob x auf der Zeile y im Ring liegt (Schnittpunkte einmal je Zeile). */
-export function rowMask(ring, y) {
-  const cuts = [];
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    if (yi > y !== yj > y) cuts.push(((xj - xi) * (y - yi)) / (yj - yi) + xi);
-  }
-  cuts.sort((a, b) => a - b);
-  return (x) => {
-    let n = 0;
-    while (n < cuts.length && cuts[n] <= x) n += 1;
-    return n % 2 === 1;
-  };
 }
 
 async function readSourceGrid(ctx, source, area, { res = null, band = 0, signal, onProgress = () => {}, grid: fixed = null, edge = 'nearest', native: exact = false } = {}) {

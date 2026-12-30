@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { autoSpacing, createTinTool } from './tinTool.js';
+import { createRasterTinTool } from './rasterTinTool.js';
 import { createTinSession } from './tinSession.js';
 import { tinToLines } from './tin.js';
 import { packLines, unpackLines } from '../project/projectState.js';
@@ -49,7 +50,7 @@ function setup() {
     onPoints(column(0), column(1), column(2), column(3), list.length);
     return { points: list.length, depth: 3 };
   };
-  const tool = createTinTool(ctx, { createWorker, read });
+  const tool = createTinTool(ctx, { createWorker, read, readHeader: async (url) => ((ctx.header = url), { min: [E0, N0, 1500], max: [E0 + 200, N0 + 200, 1600] }) });
   return { ctx, tool, results, view: () => views['pc-tin'] };
 }
 
@@ -84,7 +85,7 @@ test('TIN-Werkzeug: Delaunay und Thiessen im Perimeter, Raster und Flächen', as
   assert.deepEqual(unpackLines(packLines(lines)), lines);
 
   // VIP: auf der schiefen Ebene bleiben nur Rand und Ecken.
-  tool.field('vip', true);
+  tool.field('select', 'vip');
   tool.field('vip:threshold', '0.2');
   await tool.action('compute');
   assert.equal(view().message.kind, 'ok', view().message.text);
@@ -97,7 +98,7 @@ test('TIN-Werkzeug: Delaunay und Thiessen im Perimeter, Raster und Flächen', as
 
   tool.field('method', 'thiessen');
   assert.equal(field('maxSlope'), undefined);
-  tool.field('faces', false);
+  tool.field('layer', false);
   await tool.action('compute');
   assert.equal(results.length, 3);
   assert.match(results[2].method, /Voronoi/);
@@ -159,5 +160,94 @@ test('TIN-Werkzeug: ein 2D-See mit Höhe füllt die Lücke der Punktwolke', asyn
   assert.ok(tinToLines(tin).length > 1000);
   tool.field('method', 'thiessen');
   assert.equal(field('add:polygon'), undefined);
+  tool.close();
+});
+
+test('TIN aus Punktwolke und aus Raster haben dieselben Einstellungen', async () => {
+  const { tool, view } = setup();
+  const views = {};
+  const raster = createRasterTinTool({ annotations: { list: () => [] }, index: { ensure: async () => {}, entries: () => [] }, area: () => null, publish: (id, next) => (views[id] = next), dataManager: { layers: new Map() } });
+  tool.open();
+  raster.open();
+  // Nur diese Felder hängen am Datentyp.
+  const own = /^(cloud|classes|spacing|rule|ownSpacing|points:.*|source|resolution|env:.*)$/;
+  const shared = (fields) => fields.filter(({ id }) => !own.test(id)).map(({ id, type, label, advanced, options }) => [id, type, id === 'area' || id === 'rasterRes' ? '' : label, Boolean(advanced), id === 'area' ? '' : options?.map(({ value }) => value).join()]);
+  for (const method of ['delaunay', 'thiessen'])
+    for (const select of ['all', 'vip', 'tolerance']) {
+      for (const each of [tool, raster]) {
+        each.field('method', method);
+        each.field('select', select);
+      }
+      assert.deepEqual(shared(view().fields), shared(views['raster-tin'].fields), `${method} ${select}`);
+    }
+  tool.close();
+  raster.close();
+});
+
+test('TIN-Werkzeuge: jede Option ist erklärt, Konkurrierendes gilt nie gleichzeitig', () => {
+  const { tool, view } = setup();
+  const field = (id) => view().fields.find((entry) => entry.id === id);
+  tool.open();
+  for (const id of ['method', 'select']) for (const option of field(id).options) assert.match(option.title, /What it is: .*\n.*Advantage: /s, option.value);
+  // VIP oder Z-Toleranz: nur die Felder der gewählten Auswahl.
+  const shown = () => ['vip:threshold', 'tolerance', 'maxPoints'].filter((id) => field(id));
+  assert.deepEqual(shown(), []);
+  tool.field('select', 'vip');
+  assert.deepEqual(shown(), ['vip:threshold', 'maxPoints']);
+  tool.field('select', 'tolerance');
+  assert.deepEqual(shown(), ['tolerance', 'maxPoints']);
+  // Eigene Angabe und Auswahlliste: die Liste zeigt die eigene, eine neue Wahl verwirft sie.
+  tool.field('ownSpacing', '0.75');
+  tool.field('points:classList', '2, 9');
+  assert.deepEqual([field('spacing').value, field('classes').value], ['own', 'own']);
+  tool.field('spacing', '2');
+  tool.field('classes', 'all');
+  assert.deepEqual([field('spacing').value, field('ownSpacing').value, field('classes').value, field('points:classList').value], ['2', '', 'all', '']);
+  tool.close();
+});
+
+test('TIN-Werkzeug: Z-Toleranz, Höchstzahl, Z-Faktor, Thiessen mit VIP, ganze Punktwolke', async () => {
+  const { ctx, tool, results, view } = setup();
+  const field = (id) => view().fields.find((entry) => entry.id === id);
+  const row = (label) => view().rows.find((entry) => entry.label === label)?.value;
+  tool.open();
+  await tool.refresh();
+  tool.field('spacing', '2');
+  tool.field('select', 'tolerance');
+  tool.field('zFactor', '2');
+  tool.field('raster', false);
+  await tool.action('compute');
+  assert.equal(view().message.kind, 'ok', view().message.text);
+  assert.equal(results.length, 1);
+  // Auf der Ebene genügen wenige Punkte; die Höhen sind verdoppelt.
+  assert.ok(tinToLines(results[0].tin).length < 2000);
+  assert.ok(tinToLines(results[0].tin).every(({ coords }) => coords.every(([e, , z]) => Math.abs(z - 2 * (1500 + (e - E0) * 0.5)) < 0.02)));
+  assert.match(row('Z tolerance'), /automatic/);
+  assert.match(row('Largest deviation'), /^0\.00/);
+
+  // Thiessen mit weit auseinander liegenden Punkten: keine Löcher.
+  tool.field('zFactor', '1');
+  tool.field('raster', true);
+  tool.field('select', 'vip');
+  tool.field('vip:threshold', '0.2');
+  tool.field('method', 'thiessen');
+  await tool.action('compute');
+  assert.equal(view().message.kind, 'ok', view().message.text);
+  const [cells, lines] = results.slice(1);
+  assert.deepEqual([cells.kind, lines.kind, lines.mesh], ['grid', 'lines', true]);
+  assert.ok(cells.grid.values.every(Number.isFinite), 'lückenlos');
+  assert.ok(row('Deviation from the input (RMSE)'));
+
+  // Ganze Punktwolke: Ausdehnung aus dem Kopf der Datei.
+  tool.field('area', 'full');
+  await tool.action('compute');
+  assert.deepEqual(ctx.header, 'x');
+  assert.equal(field('area').value, 'full');
+  assert.ok(ctx.read.bbox[0] < E0 + 1 && ctx.read.bbox[0] > E0 - 60);
+
+  tool.field('layer', false);
+  tool.field('raster', false);
+  await tool.action('compute');
+  assert.match(view().message.text, /at least one result/);
   tool.close();
 });

@@ -1,4 +1,5 @@
 import { t } from '../i18n/index.js';
+import { LAYER_COLOR } from '../data/layerColor.js';
 import { DRAW_COLOR_CSS, drawMarkFallbackName, drawMarkGeometry } from '../annotations/drawMarks.js';
 import { bboxOf, explodeGeometry, kindOf } from './geometry.js';
 import { classesOf, cleanStyle, resolveStyle } from './style.js';
@@ -316,8 +317,7 @@ export function createFeatureHub() {
     /** `geometry`: Feature-Klasse ('polygon', 'line', 'point'); der Layer nimmt nur diese auf. */
     createLayer({ name = '', geometry = null, features = [], style = {}, sourceId = null, fields = [] } = {}) {
       counter += 1;
-      const palette = Object.values(DRAW_COLOR_CSS);
-      const color = palette[counter % palette.length];
+      const color = LAYER_COLOR;
       const layer = add({
         id: `features-${counter}`,
         kind: 'feature',

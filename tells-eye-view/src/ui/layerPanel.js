@@ -15,6 +15,7 @@ import {
 export { localizeLayerName } from './layerNames.js';
 import { createWeatherPanel } from './weatherPanel.js';
 import { ROOT_KEY, createDrawOrder, groupKey } from './layerPanel/drawOrder.js';
+import { removedLayers } from './layerPanel/removedLayers.js';
 import {
   translateFeedError,
   translateStatusLine,
@@ -235,9 +236,12 @@ const splitRowKey = (key) => {
   return at < 0 ? [key, null] : [key.slice(0, at), key.slice(at + 1)];
 };
 
+/** Hat der Layer eine Zeile? Vom Benutzer entfernte Katalog-Layer nicht. */
+const isListed = (layer) => layer.showInTogglePanel && !removedLayers.has(layer.id);
+
 function visibleRowsKey(layers) {
   return layers
-    .filter((layer) => layer.showInTogglePanel)
+    .filter(isListed)
     .map((layer) => layer.id)
     .sort()
     .join('\n');
@@ -513,6 +517,7 @@ export class LayerPanel {
       .sort((a, b) => drawOrder.indexOf(a.id) - drawOrder.indexOf(b.id));
     // Eine Verschiebung im Contents Pane ordnet die Zeilen neu.
     this._removers.push(drawOrder.subscribe(() => this._renderToggles()));
+    this._removers.push(removedLayers.subscribe(() => this._paint()));
     this._rows = [];
     this._rowViews = new Map();
     // Welche Zeilen sichtbar sind; eine temporäre Ebene (DSM-DIFF) erscheint
@@ -523,6 +528,7 @@ export class LayerPanel {
     let previousPath = [];
     for (const layer of layers) {
       if (!layer.showInTogglePanel) continue;
+      if (removedLayers.has(layer.id)) continue;
       const position = PANEL_ORDER[PANEL_POSITIONS.get(layer.id)];
       const path = position?.path ?? OTHER_PATH;
       const containerId = position?.containerId;
@@ -583,6 +589,8 @@ export class LayerPanel {
   _paint() {
     if (this._destroyed || !this._toggleContainer) return;
     const all = this.getAll();
+    // Anderswo wieder eingeschaltet (z.B. "Zoom to Asset"): zurück in die Liste.
+    if (removedLayers.size) removedLayers.reclaim(all.filter((layer) => layer.enabled).map((layer) => layer.id));
     if (visibleRowsKey(all) !== this._visibleKey) {
       this._renderToggles();
       return;
@@ -642,6 +650,11 @@ export class LayerPanel {
           // Umbenannt wird der gezeigte Name; in einer Gruppe ohne deren Zusatz.
           onSublayer: (layerId, subId, action, value) =>
             this._sublayerAction(layerId, subId, action === 'rename' ? 'renameShort' : action, value, generation),
+          onRemove: (key) => void this._remove(key, generation),
+          removed: id === null ? removedLayers.size : 0,
+          onRestore: () => {
+            if (this._generation === generation) removedLayers.set();
+          },
           // Darstellungsreihenfolge: unter Geschwistern verschieben (Ziehen
           // und Ablegen bzw. Alt+↑/↓); nur die gezeigten Zeilen zählen.
           onMove: (key, target, place) => {
@@ -705,6 +718,7 @@ export class LayerPanel {
           this._selectListItem(layerId, itemId, generation),
         sublayer: (layerId, subId, action, value) =>
           this._sublayerAction(layerId, subId, action, value, generation),
+        remove: (key) => void this._remove(key, generation),
       },
     });
   }
@@ -881,6 +895,33 @@ export class LayerPanel {
       // this toggle was pending.
       if (!this._destroyed) this._paint();
     }
+  }
+
+  /**
+   * "Layer entfernen": Ergebnisse, Zeichnungen und Importe werden gelöscht (ein
+   * Layer aus mehreren erst nach Rückfrage), ein Katalog-Layer wird
+   * ausgeschaltet und verlässt die Liste (layerPanel/removedLayers.js).
+   */
+  async _remove(key, generation) {
+    const [id, groupId] = splitRowKey(key);
+    const layer = this.getAll().find((entry) => entry.id === id);
+    if (this._destroyed || this._generation !== generation || !layer || this._pending.has(id)) return;
+    const group = this._groupOf(key);
+    if (groupId !== null && !group) return;
+    const subs = (this._rowControlsFor(id)?.sublayers ?? []).filter((sub) => !group || group.ids.includes(sub.id));
+    if (subs.length) {
+      if (!group && subs.length > 1 && !globalThis.confirm(t('Remove the layer "{name}" with all its {n} entries?', { name: panelLabel(layer), n: subs.length }))) return;
+      for (const sub of subs)
+        try {
+          sub.onRemove?.();
+        } catch (error) {
+          console.warn(`[Data] ${id} remove error:`, error);
+        }
+      return;
+    }
+    if (this.isEnabled(id)) await this._toggle(id, generation);
+    // Nicht ausgeschaltet (Fehler oder schon im Wechsel): die Zeile bleibt.
+    if (!this._destroyed && !this.isEnabled(id)) removedLayers.add(id);
   }
 
   // Re-read the live descriptor rather than trusting the rendered chip, so a

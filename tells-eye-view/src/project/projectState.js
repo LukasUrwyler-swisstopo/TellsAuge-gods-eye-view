@@ -10,6 +10,7 @@ import { createCogCache } from '../gisTools/rasterSources.js';
 import { createPcSigner } from '../gisTools/stacApi.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { openGroups, setOpenGroups } from '../ui/layerPanel/groupState.js';
+import { removedLayers } from '../ui/layerPanel/removedLayers.js';
 
 /**
  * @file Der ganze Zustand von Tell's Auge als Wert (`captureProject`) und
@@ -111,6 +112,7 @@ export async function captureProject(app) {
     clock: { live: app.clock.isLive(), time: app.clock.now() },
     drawOrder: app.drawOrder.snapshot(),
     openGroups: [...openGroups],
+    removedLayers: removedLayers.list(),
     layers: cleanLayers(layerSnapshot(dataManager)),
     // Darstellung ausgeschalteter Schweizer Layer (z.B. Transparenz).
     idleParams: dataManager
@@ -296,6 +298,7 @@ export async function restoreProject(app, state, { onProgress = () => {} } = {})
     new Promise((resolve) => setTimeout(resolve, LAYER_WAIT)),
   ]);
   setOpenGroups(list(state.openGroups));
+  removedLayers.set(list(state.removedLayers));
   await attempt('basemap', () => restoreBasemap(app.basemap, state.basemap));
   if (state.map2d) await attempt('projection', async () => {
     if (!(await app.map2d?.restore?.(state.map2d))) throw new Error('projection');

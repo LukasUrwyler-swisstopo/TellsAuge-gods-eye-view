@@ -480,8 +480,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
         return false;
       }
       sourceId = layer.id;
-      const color = '#ffb14a';
-      layer = hub.createLayer({ name: t('{name} (edited)', { name: layer.name }), features: list, sourceId, style: { strokeColor: color, fillColor: color, pointColor: color, strokeWidth: 2 } });
+      layer = hub.createLayer({ name: t('{name} (edited)', { name: layer.name }), features: list, sourceId, style: { strokeWidth: 2 } });
       hub.setResultVisible(sourceId, false);
       fresh = true;
     }

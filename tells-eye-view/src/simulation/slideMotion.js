@@ -1,13 +1,13 @@
 /**
  * @file Bewegung für die 3D-Animation des Bergsturzes, ohne Cesium: grobe
  * Felder je Zeitbild, Bahnen der Blöcke im gerechneten Geschwindigkeitsfeld,
- * Staubwolken dort, wo dicke Masse schnell fliesst. Alles ist eine Funktion
+ * eine Staubwolke, die mit der Front zu Tal läuft. Alles ist eine Funktion
  * der Zeit, damit der Zeitregler vor- und zurücklaufen kann.
  *
  * Masse, Mächtigkeit und Geschwindigkeit stammen aus der Rechnung. Blöcke und
  * Staub sind Veranschaulichung: Die Blöcke schwimmen mit der Masse, der Staub
- * folgt einfachen Regeln (Austritt mit der Geschwindigkeit, Aufsteigen,
- * Ausbreiten, Absinken der Dichte), nicht einer Luftströmungsrechnung.
+ * folgt einem vereinfachten Dichtestrom (`dustCloud`), nicht einer
+ * Luftströmungsrechnung.
  * @module simulation/slideMotion
  */
 
@@ -16,7 +16,7 @@ const DUST_SPEED = 9;
 /** Zeitschritt der Blockbahnen (s). */
 export const TRACK_STEP = 0.5;
 /** So lange bleibt der Staub nach dem Stillstand sichtbar (s). */
-export const AFTER = 45;
+export const AFTER = 60;
 
 /** Zufallszahlen mit festem Anfang: gleiche Simulation, gleiche Animation. */
 export function randomOf(seed) {
@@ -294,54 +294,135 @@ export function boulderTracks({ frames, scar, width, res, count = 900, biggest =
   return { count, steps, tracks, size, hop };
 }
 
+/** Zeitschritt der Staubbahnen (s). */
+export const DUST_STEP = 0.5;
+/** Werte je Bahnpunkt: Spalte, Zeile (Knoten), Höhe (m), Radius (m). */
+export const DUST_PARTS = 4;
+
 /**
- * Staubwolken: je Zeitbild so viele, wie dicke Masse schnell fliesst.
- * @returns {Array<{birth, life, col, row, east, south, radius, growth, rise, seed}>} Lage in Knoten des Netzes
+ * Staubwolke als Dichtestrom: Teilchen lösen sich von der Oberfläche der
+ * schnellen Masse, am meisten an der Front, und laufen mit ihr zu Tal.
+ *
+ * - Über der Masse nimmt sie der Staub mit (Mitnahme in 2 bis 6 s).
+ * - Staubige Luft ist schwerer als reine: Sie fliesst hangabwärts und auf der
+ *   Gegenseite wieder hinauf; mit der Verdünnung lässt das nach.
+ * - Eingemischte Luft bremst sie und lässt sie wachsen (Weg ~ Radius).
+ * - Wird sie im Talboden gebremst, quillt sie auf, danach steigt sie langsam.
+ * - Ein Teil an der Front schiesst als Fahne voraus (Wurf mit Schwerkraft),
+ *   wie in den Aufnahmen vom 28.05.2025 in Blatten zu sehen.
+ *
+ * Die Beiwerte sind nach diesen Aufnahmen gewählt, nicht gemessen.
+ * @param {object} options
+ * @param {Float32Array} options.ground Geländehöhe je Knoten (ohne Lücken)
+ * @returns {{count: number, birth: Float32Array, life: Float32Array, seed: Float32Array, jet: Uint8Array, start: Uint32Array, tracks: Float32Array}}
+ *   `tracks`: ab `start[i]` je Schritt `DUST_STEP` die Werte `DUST_PARTS`
  */
-export function dustPuffs({ fields, frames, window: { cols, k }, res, scale = 1, count = 2600, seed = 11 }) {
+export function dustCloud({ fields, frames, ground, window: { cols, rows, k }, res, scale = 1, count = 5200, seed = 11 }) {
   const random = randomOf(seed);
-  const weights = fields.map((field) => {
+  const spacing = k * res;
+  const end = frames.at(-1).time + AFTER;
+  const weights = fields.map((field, f) => {
+    const before = fields[Math.max(0, f - 1)];
     let sum = 0;
     const list = [];
     for (let i = 0; i < field.length; i += 4) {
       const speed = Math.hypot(field[i + 1], field[i + 2]);
       if (field[i] < 0.3 || speed < DUST_SPEED) continue;
-      sum += Math.min(field[i], 8) ** 0.5 * (speed - DUST_SPEED);
-      list.push([i / 4, sum]);
+      const front = f > 0 && !(before[i] > 0.3);
+      sum += Math.min(field[i], 8) ** 0.3 * (speed - DUST_SPEED) * (front ? 6 : 1);
+      list.push([i / 4, sum, front]);
     }
-    return { sum, list };
+    return { sum: sum * ((frames[f + 1]?.time ?? frames[f].time) - frames[f].time), list };
   });
   const total = weights.reduce((sum, entry) => sum + entry.sum, 0);
-  if (!total) return [];
-  const puffs = [];
-  weights.forEach(({ sum, list }, f) => {
-    const n = Math.round((count * sum) / total);
-    const span = (frames[f + 1]?.time ?? frames[f].time + 1) - frames[f].time;
-    for (let p = 0; p < n; p += 1) {
-      const at = random() * sum;
+  const n = weights.map(({ sum }) => (total ? Math.round((count * sum) / total) : 0));
+  const all = n.reduce((sum, value) => sum + value, 0);
+  const out = { count: all, birth: new Float32Array(all), life: new Float32Array(all), seed: new Float32Array(all), jet: new Uint8Array(all), start: new Uint32Array(all), tracks: null };
+  const tracks = [];
+
+  const clampCol = (col) => Math.min(cols - 1.001, Math.max(0, col));
+  const clampRow = (row) => Math.min(rows - 1.001, Math.max(0, row));
+  const heightAt = (x, y) => {
+    const [col, row] = [clampCol(x - 0.5), clampRow(y - 0.5)];
+    const [i, j] = [Math.floor(col), Math.floor(row)];
+    const [u, v] = [col - i, row - j];
+    const o = j * cols + i;
+    const [right, below] = [i + 1 < cols ? 1 : 0, j + 1 < rows ? cols : 0];
+    return (ground[o] * (1 - u) + ground[o + right] * u) * (1 - v) + (ground[o + below] * (1 - u) + ground[o + below + right] * u) * v;
+  };
+  // Gefälle über rund 60 m: einzelne Felsstufen lenken die Wolke nicht ab.
+  const reach = Math.max(1, 30 / spacing);
+  const fall = (x, y, axis) => (axis ? heightAt(x, y - reach) - heightAt(x, y + reach) : heightAt(x + reach, y) - heightAt(x - reach, y)) / (2 * reach * spacing);
+
+  let at = 0;
+  let written = 0;
+  weights.forEach(({ list }, f) => {
+    const span = (frames[f + 1]?.time ?? frames[f].time) - frames[f].time;
+    const reachable = list.at(-1)?.[1] ?? 0;
+    for (let p = 0; p < n[f]; p += 1) {
+      const pick = random() * reachable;
       let [lo, hi] = [0, list.length - 1];
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (list[mid][1] < at) lo = mid + 1;
+        if (list[mid][1] < pick) lo = mid + 1;
         else hi = mid;
       }
-      const node = list[lo][0];
-      const [east, north] = [fields[f][node * 4 + 1], fields[f][node * 4 + 2]];
-      const strength = Math.min(1.6, Math.hypot(east, north) / 40);
-      const size = scale * (0.6 + 0.8 * random());
-      puffs.push({
-        birth: frames[f].time + random() * span,
-        life: 22 + 38 * random() * (0.6 + 0.4 * strength),
-        col: (node % cols) + random(),
-        row: Math.floor(node / cols) + random(),
-        east: east * (0.45 + 0.5 * random()),
-        north: north * (0.45 + 0.5 * random()),
-        radius: Math.max(k * res * 0.8, 16 * size),
-        growth: 75 * size * (0.5 + strength),
-        rise: 90 * size * (0.3 + strength) * (0.4 + 0.6 * random()),
-        seed: random(),
-      });
+      const [node, , front] = list[lo];
+      const jet = front && random() < 0.65;
+      const birth = frames[f].time + random() * span;
+      const life = jet ? 4 + 5 * random() : 38 + 62 * random();
+      // Fahnen fächern auf und sind schneller als die Front, der Rest läuft mit ihr.
+      const turn = (jet ? 0.7 : 0.35) * (random() - 0.5);
+      const faster = jet ? 1.2 + 0.6 * random() : 0.95 + 0.25 * random();
+      const [eastward, northward] = [fields[f][node * 4 + 1] * faster, fields[f][node * 4 + 2] * faster];
+      let u = eastward * Math.cos(turn) - northward * Math.sin(turn);
+      let v = eastward * Math.sin(turn) + northward * Math.cos(turn);
+      let x = (node % cols) + random();
+      let y = Math.floor(node / cols) + random();
+      // Was nahe beieinander und zur selben Zeit entsteht, steigt gemeinsam: daraus werden Quellköpfe.
+      const head = randomOf(seed + Math.floor((x * spacing) / 130) * 7919 + Math.floor((y * spacing) / 130) * 104729 + Math.floor(birth / 3) * 1299709)();
+      const lift = jet ? 0 : (0.1 + 0.95 * head ** 2) * (0.35 + 0.85 * random());
+      const size = scale * (0.45 + 1.1 * random() ** 1.5);
+      let radius = jet ? 13 * size : 17 * size;
+      const largest = 125 * Math.sqrt(scale) * (0.35 + 0.85 * random() ** 1.3);
+      let above = 0;
+      let up = jet ? 3 + 13 * random() : 0;
+      const steps = Math.max(2, Math.ceil(Math.min(life, end - birth) / DUST_STEP) + 1);
+      [out.birth[at], out.life[at], out.seed[at], out.jet[at], out.start[at]] = [birth, life, random(), jet ? 1 : 0, written];
+      const track = new Float32Array(steps * DUST_PARTS);
+      for (let step = 0; step < steps; step += 1) {
+        track.set([x, y, heightAt(x, y) + above + 0.5 * radius, radius], step * DUST_PARTS);
+        const age = step * DUST_STEP;
+        const before = Math.hypot(u, v);
+        if (jet) up -= 7 * DUST_STEP;
+        else {
+          const [g] = frameAt(frames, birth + age);
+          const o = (Math.min(rows - 1, Math.max(0, Math.floor(y))) * cols + Math.min(cols - 1, Math.max(0, Math.floor(x)))) * 4;
+          const below = fields[g];
+          const carried = below[o] > 0.3 && Math.hypot(below[o + 1], below[o + 2]) > before ? Math.min(1, DUST_STEP / (1.5 + radius / 40)) : 0;
+          u += (below[o + 1] - u) * carried;
+          v += (below[o + 2] - v) * carried;
+          const heavy = 6.2 * Math.exp(-age / 30) * DUST_STEP;
+          u -= heavy * fall(x, y, 0);
+          v -= heavy * fall(x, y, 1);
+        }
+        const speed = Math.hypot(u, v);
+        const drag = 1 / (1 + ((jet ? 0.03 : 0.07) * speed * DUST_STEP) / Math.max(radius, 12));
+        u *= drag;
+        v *= drag;
+        const slower = Math.max(0, before - Math.hypot(u, v));
+        radius += DUST_STEP * ((jet ? 0.07 : 0.05) * speed + 0.9) * Math.max(0, 1 - (radius / largest) ** 2);
+        if (!jet) up += (lift * (0.09 * speed + 2.4 * Math.min(1, age / 8)) - up) * (DUST_STEP / 3) + 0.45 * lift * slower;
+        above = Math.max(0, above + up * DUST_STEP);
+        x += (u * DUST_STEP) / spacing;
+        y -= (v * DUST_STEP) / spacing;
+      }
+      tracks.push(track);
+      written += track.length;
+      at += 1;
     }
   });
-  return puffs;
+  out.tracks = new Float32Array(written);
+  tracks.forEach((track, i) => out.tracks.set(track, out.start[i]));
+  return out;
 }

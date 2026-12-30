@@ -1,11 +1,11 @@
 import * as Cesium from 'cesium';
 import { holdContinuousRender, releaseContinuousRender } from '../renderGovernor.js';
-import { AFTER, TRACK_STEP, boulderTracks, coarseField, coarseFrame, dustPuffs, frameAt, meshWindow, nearestIndex, randomOf, traceOrigins } from './slideMotion.js';
+import { AFTER, DUST_PARTS, DUST_STEP, TRACK_STEP, boulderTracks, coarseField, coarseFrame, dustCloud, frameAt, meshWindow, nearestIndex, randomOf, traceOrigins } from './slideMotion.js';
 
 /**
  * @file 3D-Animation des Bergsturzes auf dem Globus: die Sturzmasse als Netz,
  * das sich mit der gerechneten Mächtigkeit hebt und senkt, dazu rollende
- * Blöcke und Staubwolken (slideMotion.js). Gezeichnet mit eigenen Befehlen in
+ * Blöcke und eine Staubwolke, die mit der Front läuft (slideMotion.js). Gezeichnet mit eigenen Befehlen in
  * der Cesium-Szene; Mächtigkeit und Geschwindigkeit liegen in Texturen, je
  * Zeitbild werden nur diese ersetzt. Die Wolken werden von hinten nach vorne
  * sortiert und nach den festen Teilen gezeichnet (die reihenfolgenunabhängige
@@ -26,8 +26,18 @@ const HOLD = 'rock-avalanche';
 const NODES = 24;
 /** Licht aus Nordwesten (Ost, Nord, oben), wie eine Reliefschattierung. */
 const SUN = new Cesium.Cartesian3(-0.48, 0.42, 0.77);
-/** Staub: so viele Bildpunkte je Seite hat das Muster einer Wolke. */
-const PUFF = 128;
+/** Staub: Bildpunkte je Seite einer Quellwolke; vier verschiedene liegen in einer Textur. */
+const PUFF = 192;
+/** Werte je Wolke im Puffer: Ort und Radius, Bewegung und Streckung, Aussehen. */
+const CLOUD = 12;
+/** Speicher für die Felder der Zeitbilder auf dem Netz (Byte). */
+const FIELD_BYTES = 420e6;
+
+/** Weicher Übergang von 0 (bei a) nach 1 (bei b). */
+const smooth = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 const COMMON = `
 // Auf dem Sehstrahl zur Kamera rücken: gleiches Bild, aber vor der Karte.
@@ -45,6 +55,7 @@ uniform sampler2D u_bed;
 uniform sampler2D u_before;
 uniform sampler2D u_after;
 uniform float u_share;
+uniform float u_span; // Sekunden zwischen den beiden Zeitbildern
 uniform float u_spacing;
 uniform vec4 u_from; // Rahmen der Ursprünge: Spalte, Zeile, Breite, Höhe
 out vec2 v_origin;
@@ -54,7 +65,19 @@ out vec2 v_velocity;
 out vec2 v_place;
 out vec3 v_normal;
 ${COMMON}
-vec4 flow(ivec2 at) { return mix(texelFetch(u_before, at, 0), texelFetch(u_after, at, 0), u_share); }
+// Zwischen zwei Zeitbildern läuft die Masse weiter, statt überzublenden: das
+// frühere Bild wird mit der Geschwindigkeit nachgeschoben, das spätere zurück.
+vec2 g_back;
+vec2 g_ahead;
+vec4 between(sampler2D field, vec2 p) {
+  ivec2 last = textureSize(field, 0) - 1;
+  p = clamp(p, vec2(0.0), vec2(last));
+  ivec2 a = ivec2(p);
+  ivec2 b = min(a + 1, last);
+  vec2 f = p - vec2(a);
+  return mix(mix(texelFetch(field, a, 0), texelFetch(field, ivec2(b.x, a.y), 0), f.x), mix(texelFetch(field, ivec2(a.x, b.y), 0), texelFetch(field, b, 0), f.x), f.y);
+}
+vec4 flow(ivec2 at) { return mix(between(u_before, vec2(at) - g_back), between(u_after, vec2(at) + g_ahead), u_share); }
 float level(ivec2 at) {
   at = clamp(at, ivec2(0), textureSize(u_bed, 0) - 1);
   return texelFetch(u_bed, at, 0).r + flow(at).r;
@@ -67,7 +90,16 @@ vec2 origin(float both) {
 }
 void main() {
   ivec2 at = ivec2(node);
-  v_origin = mix(origin(texelFetch(u_before, at, 0).a), origin(texelFetch(u_after, at, 0).a), u_share);
+  vec4 a = texelFetch(u_before, at, 0);
+  vec4 b = texelFetch(u_after, at, 0);
+  float weight = a.r * (1.0 - u_share) + b.r * u_share;
+  vec2 way = weight > 0.0 ? (a.r * a.gb * (1.0 - u_share) + b.r * b.gb * u_share) / weight * u_span / u_spacing : vec2(0.0);
+  way.y = -way.y;
+  way *= min(1.0, 16.0 / max(1.0, length(way)));
+  g_back = way * u_share;
+  g_ahead = way * (1.0 - u_share);
+  ivec2 last = textureSize(u_bed, 0) - 1;
+  v_origin = mix(origin(texelFetch(u_before, clamp(ivec2(round(vec2(at) - g_back)), ivec2(0), last), 0).a), origin(texelFetch(u_after, clamp(ivec2(round(vec2(at) + g_ahead)), ivec2(0), last), 0).a), u_share);
   vec4 here = flow(at);
   float scar = texelFetch(u_bed, at, 0).g;
   v_mass = here.r;
@@ -192,60 +224,70 @@ void main() {
 
 const DUST_VERTEX = `
 in vec2 corner;
-in vec4 start;   // Ort, Zeit der Entstehung
-in vec4 motion;  // Anfangsgeschwindigkeit, Lebensdauer
-in vec4 shape;   // Radius, Wachstum, Aufstieg, Zufall
-uniform float u_time;
+in vec4 place;   // Ort, Radius
+in vec4 motion;  // Bewegungsrichtung, Streckung
+in vec4 look;    // Deckkraft, Zufall, Höhe in der Wolke, Alter (s)
 out vec2 v_corner;
-out float v_alpha;
-out float v_seed;
-out float v_age;
+out vec4 v_look;
+out vec4 v_axes;
+out float v_pull;
 ${COMMON}
 void main() {
-  float age = u_time - start.w;
-  float share = age / motion.w;
+  vec4 eye = czm_modelView * vec4(place.xyz, 1.0);
+  vec3 way = (czm_modelView * vec4(motion.xyz, 0.0)).xyz;
+  float across = length(way.xy);
+  vec2 along = across > 1e-3 ? way.xy / across : vec2(1.0, 0.0);
+  vec2 side = vec2(-along.y, along.x);
+  float radius = place.w;
   v_corner = corner;
-  v_seed = shape.w;
-  v_age = share;
-  if (age <= 0.0 || share >= 1.0) {
-    v_alpha = 0.0;
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-  float radius = shape.x + shape.y * (1.0 - exp(-age / 11.0));
-  vec3 at = start.xyz + motion.xyz * 4.5 * (1.0 - exp(-age / 4.5));
-  at.z += 0.55 * radius + shape.z * (1.0 - exp(-age / 18.0));
-  vec4 eye = czm_modelView * vec4(at, 1.0);
-  float len = length(eye.xyz);
+  v_axes = vec4(along, side);
+  v_look = look;
   // Nah an der Kamera ausblenden, sonst füllt eine Wolke das ganze Bild.
-  v_alpha = 0.72 * smoothstep(0.0, 0.08, share) * pow(1.0 - share, 1.3) * smoothstep(0.6, 2.5, len / radius);
-  eye.xy += corner * radius;
+  v_look.x *= smoothstep(0.6, 2.5, length(eye.xyz) / radius);
+  // Schnelles wird in der Bewegungsrichtung gestreckt: Fahnen statt Bälle.
+  v_pull = motion.w * across;
+  eye.xy += along * corner.x * radius * (1.0 + v_pull) + side * corner.y * radius * (1.0 - 0.12 * min(2.5, v_pull));
   gl_Position = czm_projection * gevForward(eye, gevLift(eye) + 0.8 * radius);
 }`;
 
 const DUST_FRAGMENT = `
 in vec2 v_corner;
-in float v_alpha;
-in float v_seed;
-in float v_age;
+in vec4 v_look;
+in vec4 v_axes;
+in float v_pull;
 uniform sampler2D u_puff;
 uniform vec3 u_dust;
 uniform vec3 u_sun;
+${NOISE}
+vec2 swirl(vec2 p) { return vec2(gevNoise(p), gevNoise(p + 31.7)) - 0.5; }
 void main() {
-  float r = length(v_corner);
-  if (r > 1.0 || v_alpha < 0.004) discard;
-  float turn = 6.283 * v_seed + 0.7 * v_age * (v_seed - 0.5);
+  if (dot(v_corner, v_corner) > 1.0 || v_look.x < 0.004) discard;
+  float seed = v_look.y;
+  float turn = 6.283 * fract(seed * 7.13);
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
-  vec2 uv = 0.5 + 0.42 * (spin * v_corner);
-  float n = texture(u_puff, uv).r;
-  float toward = texture(u_puff, uv + 0.05 * (spin * vec2(-0.6, 0.8))).r;
-  float body = smoothstep(0.0, 0.55, (1.0 - r) * 1.2 + (n - 0.5) * 1.3 - 0.14);
-  // Wie eine Kugel beleuchtet, vom Rauschen aufgeraut: quellende Wolken statt Nebel.
-  vec3 ball = normalize(vec3(v_corner + 1.6 * vec2(toward - n, n - toward), sqrt(max(0.05, 1.0 - r * r))));
-  float light = 0.60 + 0.42 * max(0.0, dot(ball, u_sun)) + 0.55 * (n - 0.5);
-  vec3 color = u_dust;
-  color *= 0.9 + 0.2 * fract(v_seed * 9.7);
-  out_FragColor = vec4(clamp(color * light, 0.0, 1.0), v_alpha * body);
+  // Die Wolke wälzt sich: Verwirbelung in zwei Grössen, die mit der Zeit wandert.
+  vec2 at = v_corner * 2.3 + seed * 91.0;
+  vec2 curl = 0.16 * swirl(at + vec2(0.07, -0.05) * v_look.w) + 0.075 * swirl(at * 2.9 - vec2(0.11, 0.08) * v_look.w);
+  vec2 uv = clamp(v_corner + curl, -1.0, 1.0);
+  // Links vier Quellwolken (gedreht), rechts zwei Fahnen in Bewegungsrichtung.
+  vec2 cell = vec2(floor(fract(seed * 3.7) * 2.0), floor(fract(seed * 11.3) * 2.0));
+  vec4 puff = texture(u_puff, (cell + 0.5 + 0.49 * (spin * uv)) / vec2(3.0, 2.0));
+  vec4 plume = texture(u_puff, (vec2(2.0, cell.y) + 0.5 + 0.49 * uv) / vec2(3.0, 2.0));
+  float fibre = smoothstep(0.45, 1.7, v_pull);
+  vec2 flatPart = mix((puff.rg * 2.0 - 1.0) * spin, plume.rg * 2.0 - 1.0, fibre);
+  float cover = mix(puff.a, plume.a, fibre);
+  // Feines Rauschen: der Rand franst aus.
+  float fine = gevNoise(at * 5.0 + curl * 9.0);
+  cover *= smoothstep(0.0, 0.5, cover + 0.75 * (fine - 0.42));
+  if (cover < 0.01) discard;
+  vec3 normal = vec3(v_axes.xy * flatPart.x + v_axes.zw * flatPart.y, sqrt(max(0.0, 1.0 - dot(flatPart, flatPart))));
+  float sun = max(0.0, dot(normal, u_sun));
+  // Unten und in den Falten kommt wenig Licht hin.
+  float open = mix(0.70, 1.04, mix(puff.b, plume.b, fibre)) * mix(0.60, 0.98, v_look.z) * (0.93 + 0.14 * fine);
+  vec3 color = u_dust * (0.92 + 0.16 * fract(seed * 9.7)) * (0.66 + 0.42 * sun) * open;
+  // Im Schatten bräunlich, im Licht fast weiss.
+  color = mix(color * vec3(1.05, 0.98, 0.89), color, clamp(open * (0.5 + sun), 0.0, 1.0));
+  out_FragColor = vec4(clamp(color, 0.0, 1.0), v_look.x * cover);
 }`;
 
 /** Ein kantiger Block: Zwanzigflächner, einmal unterteilt, Ecken verschoben. */
@@ -272,27 +314,134 @@ function rockShape() {
   return { positions: new Float32Array(corners.flat()), indices: new Uint16Array(fine.flat()) };
 }
 
-/** Wolkenmuster: Rauschen in vier Stufen, nahtlos genug für gedrehte Ausschnitte. */
-function puffPixels() {
-  const random = randomOf(5);
-  const out = new Float32Array(PUFF * PUFF);
-  let weight = 1;
-  for (let cells = 5; cells <= 40; cells *= 2) {
-    const nodes = Float32Array.from({ length: (cells + 1) ** 2 }, random);
-    for (let y = 0; y < PUFF; y += 1)
-      for (let x = 0; x < PUFF; x += 1) {
-        const [fx, fy] = [(x / PUFF) * cells, (y / PUFF) * cells];
-        const [i, j] = [Math.floor(fx), Math.floor(fy)];
-        const smooth = (v) => v * v * (3 - 2 * v);
-        const [u, v] = [smooth(fx - i), smooth(fy - j)];
-        const at = (c, r) => nodes[r * (cells + 1) + c];
-        out[y * PUFF + x] += weight * ((at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v);
+const byte = (value) => Math.round(255 * Math.min(1, Math.max(0, value)));
+
+/** Eine Fahne: viele Fasern in Bewegungsrichtung (nach rechts), vorne spitz. */
+function plumePixels(out, side, cell) {
+  const random = randomOf(41 + cell);
+  const cover = new Float32Array(side * side);
+  const slope = new Float32Array(side * side);
+  for (let f = 0; f < 90; f += 1) {
+    const middle = (random() + random() - 1) * 0.86;
+    const room = Math.sqrt(1 - middle * middle);
+    const head = room * (0.25 + 0.7 * random());
+    const tail = -room * (0.35 + 0.6 * random());
+    const wide = 0.025 + 0.075 * random() ** 2;
+    const strong = 0.35 + 0.5 * random();
+    const [wave, phase] = [0.05 * (random() - 0.5), 6.3 * random()];
+    for (let col = 0; col < side; col += 1) {
+      const x = ((col + 0.5) / side) * 2 - 1;
+      if (x <= tail || x >= head) continue;
+      const share = (x - tail) / (head - tail);
+      // Hinten breit und dünn, vorne schmal und dicht.
+      const width = wide * (1.5 - share) * Math.min(1, 5 * (1 - share));
+      const line = middle + wave * Math.sin(5 * x + phase);
+      const own = strong * Math.min(1, 3 * share);
+      for (let row = Math.max(0, Math.floor(((line - 2.5 * width + 1) / 2) * side)); row < Math.min(side, ((line + 2.5 * width + 1) / 2) * side); row += 1) {
+        const d = (((row + 0.5) / side) * 2 - 1 - line) / width;
+        const a = own * Math.exp(-d * d);
+        const i = row * side + col;
+        if (a > 0.3 * cover[i]) slope[i] += (Math.max(-1, Math.min(1, d)) - slope[i]) * (a / (a + cover[i] + 1e-6));
+        cover[i] = 1 - (1 - cover[i]) * (1 - a);
       }
-    weight /= 2;
+    }
   }
-  const bytes = new Uint8Array(PUFF * PUFF * 4);
-  out.forEach((value, i) => bytes.fill(Math.round((255 * value) / 1.875), i * 4, i * 4 + 4));
-  return bytes;
+  for (let i = 0; i < cover.length; i += 1) {
+    const [row, col] = [Math.floor(i / side), i % side];
+    const [x, y] = [((col + 0.5) / side) * 2 - 1, ((row + 0.5) / side) * 2 - 1];
+    out.set([byte(0.5 + 0.22 * x), byte(0.5 + 0.5 * (0.5 * slope[i] + 0.45 * y)), byte(0.35 + 0.65 * cover[i]), byte(cover[i])], ((row + cell * side) * side * 3 + col + 2 * side) * 4);
+  }
+}
+
+/**
+ * Muster der Staubwolke, drei Spalten × zwei Zeilen: links vier Quellwolken
+ * (Blumenkohl: Kugeln auf Kugeln in drei Grössen), rechts zwei Fahnen. Je
+ * Bildpunkt die Richtung der Oberfläche (rg), wie offen sie liegt (b) und die
+ * Deckung (a).
+ */
+export function puffPixels(side = PUFF) {
+  const out = new Uint8Array(side * 3 * side * 2 * 4);
+  plumePixels(out, side, 0);
+  plumePixels(out, side, 1);
+  for (let cell = 0; cell < 4; cell += 1) {
+    const random = randomOf(17 + cell);
+    const balls = [[0, 0, 0, 0.6]];
+    const sprout = (parents, count, least, most) => {
+      const from = balls.slice(...parents);
+      for (let i = 0; i < count; i += 1) {
+        const [x, y, z, r] = from[Math.floor(random() * from.length)];
+        const angle = 2 * Math.PI * random();
+        const high = random();
+        const flat = Math.sqrt(1 - high * high);
+        const size = least + (most - least) * random() ** 1.5;
+        const ball = [x + r * 0.92 * flat * Math.cos(angle), y + r * 0.92 * flat * Math.sin(angle), z + r * 0.92 * high, size];
+        if (Math.hypot(ball[0], ball[1]) + size < 0.97) balls.push(ball);
+      }
+      return balls.length;
+    };
+    const big = sprout([0, 1], 46, 0.16, 0.34);
+    sprout([1, big], 420, 0.045, 0.13);
+    // Rauschen verzerrt die Kugeln, sonst sähe man ihnen die Kreise an.
+    const grid = Float32Array.from({ length: 2 * 14 * 14 }, () => random() - 0.5);
+    const noise = (x, y, layer) => {
+      const [fx, fy] = [((x + 1) / 2) * 12, ((y + 1) / 2) * 12];
+      const [i, j] = [Math.floor(fx), Math.floor(fy)];
+      const [u, v] = [fx - i, fy - j].map((t) => t * t * (3 - 2 * t));
+      const at = (c, r) => grid[layer * 196 + r * 14 + c];
+      return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
+    };
+    const n = side * side;
+    const height = new Float32Array(n);
+    const normal = new Float32Array(n * 2);
+    for (let row = 0; row < side; row += 1)
+      for (let col = 0; col < side; col += 1) {
+        const [a, b] = [((col + 0.5) / side) * 2 - 1, ((row + 0.5) / side) * 2 - 1];
+        const x = a + 0.13 * noise(a, b, 0);
+        const y = b + 0.13 * noise(a, b, 1);
+        let best = 0;
+        for (const [cx, cy, cz, r] of balls) {
+          const [dx, dy] = [x - cx, y - cy];
+          const left = r * r - dx * dx - dy * dy;
+          if (left <= 0) continue;
+          const z = cz + Math.sqrt(left);
+          if (z <= best) continue;
+          best = z;
+          // Zum Teil die Richtung der ganzen Wolke: sonst zerfällt sie in Bälle.
+          normal[(row * side + col) * 2] = 0.48 * (dx / r) + 0.5 * x;
+          normal[(row * side + col) * 2 + 1] = 0.48 * (dy / r) + 0.5 * y;
+        }
+        height[row * side + col] = best;
+      }
+    const blur = (source, radius) => {
+      let from = source;
+      for (const [step, limit] of [[1, side], [side, side]]) {
+        const to = new Float32Array(n);
+        for (let i = 0; i < n; i += 1) {
+          const place = step === 1 ? i % side : Math.floor(i / side);
+          let [sum, count] = [0, 0];
+          for (let d = -radius; d <= radius; d += 1)
+            if (place + d >= 0 && place + d < limit) {
+              sum += from[i + d * step];
+              count += 1;
+            }
+          to[i] = sum / count;
+        }
+        from = to;
+      }
+      return from;
+    };
+    const near = blur(height, Math.round(side / 24));
+    const soft = [0, 1].map((axis) => blur(Float32Array.from({ length: n }, (_, i) => normal[i * 2 + axis]), 1));
+    for (let i = 0; i < n; i += 1) {
+      const row = Math.floor(i / side) + (cell >> 1) * side;
+      const col = (i % side) + (cell & 1) * side;
+      const [nx, ny] = [soft[0][i], soft[1][i]];
+      const length = Math.max(1, Math.hypot(nx, ny) / 0.98);
+      const cover = Math.min(1, Math.max(0, near[i] / 0.34));
+      out.set([byte(0.5 + (0.5 * nx) / length), byte(0.5 + (0.5 * ny) / length), byte(0.66 + 1.7 * (height[i] - near[i])), byte(cover * cover * (3 - 2 * cover))], (row * side * 3 + col) * 4);
+    }
+  }
+  return out;
 }
 
 /**
@@ -311,7 +460,7 @@ function puffPixels() {
  */
 export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, frames, volume, ice = 0, photo = null, onError = () => {} }) {
   const { originX, originY, width, height, res } = box;
-  const window = meshWindow(frames, scar, width, height);
+  const window = meshWindow(frames, scar, width, height, Math.min(160_000, FIELD_BYTES / 16 / frames.length));
   const { c0, r0, k, cols, rows } = window;
   const spacing = k * res;
   const ground = coarseField(bed, width, height, window, Number.NaN);
@@ -332,7 +481,9 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
   // Grösse von Blöcken und Staub nach dem Volumen: 1 bei 1 Mio. m³.
   const scale = Math.min(2.4, Math.max(0.3, (volume / 1e6) ** (1 / 3)));
   const boulders = boulderTracks({ frames, scar, width, res, biggest: 11 * Math.min(1.8, scale) });
-  const dust = dustPuffs({ fields, frames, window, res, scale });
+  const dust = dustCloud({ fields, frames, ground, window, res, scale });
+  /** So dick (m) ist die Wolke etwa: darüber liegt das Licht, darunter der Schatten. */
+  const cloudTop = 190 * Math.sqrt(scale);
 
   // ── Lage: örtliches System (Ost, Nord, oben) um die Mitte ────────────────
   const x0 = originX + c0 * res;
@@ -393,7 +544,9 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
   let failed = false;
   let time = 0;
   let share = 0;
+  let between = 0;
   let shown = false;
+  let dusty = true;
   let destroyed = false;
   let stale = true;
   const sun = new Cesium.Cartesian3(0, 0, 1);
@@ -512,7 +665,7 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
           shaderProgram: program(MASS_VERTEX, MASS_FRAGMENT, ['position', 'node']),
           renderState: solid,
           pass: Pass.OPAQUE,
-          uniformMap: { u_bed: () => bedTexture, u_before: () => pair[0], u_after: () => pair[1], u_share: () => share, u_spacing: () => spacing, u_time: () => time, u_ice: () => ice, u_from: () => fromCells, u_photo: () => photoTexture, u_photoPlace: () => photoPlace, u_mean: () => mean, u_hasPhoto: () => (photo ? 1 : 0) },
+          uniformMap: { u_bed: () => bedTexture, u_before: () => pair[0], u_after: () => pair[1], u_share: () => share, u_span: () => between, u_spacing: () => spacing, u_time: () => time, u_ice: () => ice, u_from: () => fromCells, u_photo: () => photoTexture, u_photoPlace: () => photoPlace, u_mean: () => mean, u_hasPhoto: () => (photo ? 1 : 0) },
         }),
       ];
       let rocks = null;
@@ -531,32 +684,23 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
           }),
         );
       }
-      if (dust.length) {
-        const cloud = new Float32Array(dust.length * 12);
-        dust.forEach((puff, i) => {
-          const f = frameAt(frames, puff.birth)[0];
-          const z = surface(puff.col, puff.row, fields[f], fields[f], 0);
-          local(puff.col, puff.row, z, cloud, i * 12);
-          cloud[i * 12 + 3] = puff.birth;
-          // Der Staub folgt zuerst dem Hang.
-          const ahead = 30;
-          const down = surface(puff.col + (puff.east * ahead) / 30 / spacing, puff.row - (puff.north * ahead) / 30 / spacing, fields[f], fields[f], 0) - z;
-          cloud.set([puff.east, puff.north, Math.max(-40, Math.min(10, down)), puff.life, puff.radius, puff.growth, puff.rise, puff.seed], i * 12 + 4);
-        });
-        const instances = buffer(cloud, BufferUsage.DYNAMIC_DRAW);
-        const part = (index) => ({ index, vertexBuffer: instances, componentsPerAttribute: 4, componentDatatype: ComponentDatatype.FLOAT, offsetInBytes: (index - 1) * 16, strideInBytes: 48, instanceDivisor: 1 });
-        const puffTexture = own(new Texture({ context, width: PUFF, height: PUFF, pixelFormat: PixelFormat.RGBA, pixelDatatype: PixelDatatype.UNSIGNED_BYTE, flipY: false, sampler: new Sampler({ wrapS: TextureWrap.MIRRORED_REPEAT, wrapT: TextureWrap.MIRRORED_REPEAT, minificationFilter: TextureMinificationFilter.LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR }), source: { width: PUFF, height: PUFF, arrayBufferView: puffPixels() } }));
+      if (dust.count) {
+        const data = new Float32Array(dust.count * CLOUD);
+        const instances = buffer(data, BufferUsage.DYNAMIC_DRAW);
+        const part = (index) => ({ index, vertexBuffer: instances, componentsPerAttribute: 4, componentDatatype: ComponentDatatype.FLOAT, offsetInBytes: (index - 1) * 16, strideInBytes: CLOUD * 4, instanceDivisor: 1 });
+        const puffTexture = own(new Texture({ context, width: PUFF * 3, height: PUFF * 2, pixelFormat: PixelFormat.RGBA, pixelDatatype: PixelDatatype.UNSIGNED_BYTE, flipY: false, source: { width: PUFF * 3, height: PUFF * 2, arrayBufferView: puffPixels() } }));
+        puffTexture.generateMipmap();
+        puffTexture.sampler = new Sampler({ wrapS: TextureWrap.CLAMP_TO_EDGE, wrapT: TextureWrap.CLAMP_TO_EDGE, minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR });
         clouds = {
-          all: cloud,
-          sorted: new Float32Array(cloud.length),
+          data,
           instances,
           command: command({
             vertexArray: own(new VertexArray({ context, attributes: [attribute(0, buffer(new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1])), 2), part(1), part(2), part(3)], indexBuffer: indices(new Uint16Array([0, 1, 2, 0, 2, 3]), IndexDatatype.UNSIGNED_SHORT) })),
-            shaderProgram: program(DUST_VERTEX, DUST_FRAGMENT, ['corner', 'start', 'motion', 'shape']),
+            shaderProgram: program(DUST_VERTEX, DUST_FRAGMENT, ['corner', 'place', 'motion', 'look']),
             renderState: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: false, cull: { enabled: false }, blending: Cesium.BlendingState.ALPHA_BLEND }),
             pass: Pass.OPAQUE,
-            instanceCount: dust.length,
-            uniformMap: { u_time: () => time, u_puff: () => puffTexture, u_dust: () => dustColor, u_sun: () => sun },
+            instanceCount: dust.count,
+            uniformMap: { u_puff: () => puffTexture, u_dust: () => dustColor, u_sun: () => sun },
           }),
         };
       }
@@ -572,6 +716,7 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
     const [f, part] = frameAt(frames, time);
     const wanted = [f, Math.min(f + 1, frames.length - 1)];
     share = part;
+    between = frames[wanted[1]].time - frames[f].time;
     // Einen Schritt weiter ist das "danach" von vorhin das neue "davor".
     if (gpu.slots[1] === wanted[0] && gpu.slots[0] !== wanted[0]) {
       gpu.pair.reverse();
@@ -590,22 +735,39 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
     stale = false;
   }
 
+  const spot = new Float64Array(3);
   /** Die Wolken dieser Zeit, die hintersten zuerst; gibt ihre Zahl zurück. */
   function sortClouds(camera) {
-    const { all, sorted, instances } = gpu.clouds;
+    const { data, instances } = gpu.clouds;
     const eye = Cesium.Matrix4.multiplyByPoint(toLocal, camera.positionWC, new Cesium.Cartesian3());
     const look = Cesium.Matrix4.multiplyByPointAsVector(toLocal, camera.directionWC, new Cesium.Cartesian3());
     const alive = [];
-    for (let o = 0; o < all.length; o += 12) {
-      const age = time - all[o + 3];
-      if (age <= 0 || age >= all[o + 7]) continue;
-      const drift = 4.5 * (1 - Math.exp(-age / 4.5));
-      const up = all[o + 10] * (1 - Math.exp(-age / 18));
-      alive.push([o, (all[o] + all[o + 4] * drift - eye.x) * look.x + (all[o + 1] + all[o + 5] * drift - eye.y) * look.y + (all[o + 2] + all[o + 6] * drift + up - eye.z) * look.z]);
+    const { tracks } = dust;
+    for (let i = 0; i < dust.count; i += 1) {
+      const age = time - dust.birth[i];
+      if (age <= 0 || age >= dust.life[i]) continue;
+      const last = ((dust.start[i + 1] ?? tracks.length) - dust.start[i]) / DUST_PARTS - 1;
+      const at = Math.min(last - 1e-4, age / DUST_STEP);
+      const o = dust.start[i] + Math.floor(at) * DUST_PARTS;
+      const w = at - Math.floor(at);
+      const value = (axis) => tracks[o + axis] * (1 - w) + tracks[o + DUST_PARTS + axis] * w;
+      const moved = (axis) => (tracks[o + DUST_PARTS + axis] - tracks[o + axis]) / DUST_STEP;
+      const [x, y, z, radius] = [value(0), value(1), value(2), value(3)];
+      local(x, y, z, spot, 0);
+      const share = age / dust.life[i];
+      const speed = Math.hypot(moved(0), moved(1)) * spacing;
+      const jet = dust.jet[i];
+      const alpha = (jet ? 0.8 : 0.82) * smooth(0, jet ? 0.12 : 0.03, share) * (1 - smooth(jet ? 0.35 : 0.45, 1, share));
+      const c = Math.min(cols - 1, Math.max(0, Math.floor(x)));
+      const above = z - ground[Math.min(rows - 1, Math.max(0, Math.floor(y))) * cols + c];
+      alive.push([(spot[0] - eye.x) * look.x + (spot[1] - eye.y) * look.y + (spot[2] - eye.z) * look.z, spot[0], spot[1], spot[2], radius, moved(0) * spacing, -moved(1) * spacing, moved(2), jet ? Math.min(4, speed / 16) : Math.min(0.35 + 1.2 * dust.seed[i], speed / 32) * (1 - 0.85 * smooth(0.2, 0.6, above / cloudTop)) * (1 - 0.8 * smooth(8, 22, age)), alpha, dust.seed[i], Math.min(1, above / cloudTop), age]);
     }
-    alive.sort((a, b) => b[1] - a[1]);
-    alive.forEach(([o], i) => sorted.set(all.subarray(o, o + 12), i * 12));
-    if (alive.length) instances.copyFromArrayView(sorted.subarray(0, alive.length * 12));
+    alive.sort((a, b) => b[0] - a[0]);
+    alive.forEach((puff, i) => {
+      const length = Math.hypot(puff[5], puff[6], puff[7]) || 1;
+      for (let part = 1; part < 13; part += 1) data[i * CLOUD + part - 1] = part >= 5 && part <= 7 ? puff[part] / length : puff[part];
+    });
+    if (alive.length) instances.copyFromArrayView(data.subarray(0, alive.length * CLOUD));
     // Sonne im System der Kamera.
     Cesium.Cartesian3.normalize(Cesium.Matrix4.multiplyByPointAsVector(camera.viewMatrix, Cesium.Matrix4.multiplyByPointAsVector(modelMatrix, SUN, new Cesium.Cartesian3()), new Cesium.Cartesian3()), sun);
     return alive.length;
@@ -629,7 +791,7 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
       }
       frameState.commandList.push(...gpu.commands);
       if (credit) frameState.creditDisplay?.addCreditToNextFrame(credit);
-      const count = gpu.clouds ? sortClouds(frameState.camera) : 0;
+      const count = gpu.clouds && dusty ? sortClouds(frameState.camera) : 0;
       if (count) {
         gpu.clouds.command.instanceCount = count;
         frameState.commandList.push(gpu.clouds.command);
@@ -649,8 +811,8 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
 
   return {
     /** Dauer der Animation: bis zum Stillstand, danach setzt sich der Staub (s). */
-    duration: frames.at(-1).time + (dust.length ? AFTER : 0),
-    counts: { boulders: boulders.count, dust: dust.length, nodes: cols * rows, missing: known.reduce((n, ok) => n + 1 - ok, 0) },
+    duration: frames.at(-1).time + (dust.count ? AFTER : 0),
+    counts: { boulders: boulders.count, dust: dust.count, nodes: cols * rows, missing: known.reduce((n, ok) => n + 1 - ok, 0) },
     get failed() {
       return failed;
     },
@@ -663,6 +825,11 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
     setTime(next) {
       time = Math.max(0, next);
       stale = true;
+      scene.requestRender?.();
+    },
+    /** Staub weglassen: freie Sicht auf die Masse. */
+    setDust(on) {
+      dusty = on;
       scene.requestRender?.();
     },
     show(on) {

@@ -39,10 +39,13 @@ export function layerMenu(target, { vector = null, editing = false, rasterTools 
   // Öffnet das Werkzeug Daten ▸ Exportieren mit diesem Layer (Vorgabe von Lukas, 2026-12-27).
   const exportData = { id: 'export', label: t('Export Data …'), icon: 'download', disabled: !exportable, run: run.export };
   const vectorItems = vector && !feature ? vectorPart(vector, editing, run) : [];
+  // Eine einzelne Zeichnung ist kein Layer.
+  const remove = { id: 'remove', label: feature ? t('Remove') : t('Remove layer'), icon: 'delete', run: run.remove };
 
   if (!sub)
     return tidy([
       { id: 'visible', label: item.toggle?.classes?.active ? t('Turn off') : t('Turn on'), icon: item.toggle?.classes?.active ? 'visibility_off' : 'visibility', disabled: Boolean(item.toggle?.ariaDisabled), run: run.toggle },
+      { ...remove, disabled: Boolean(item.toggle?.ariaBusy) },
       line,
       ...vectorItems.slice(0, 2),
       line,
@@ -61,7 +64,7 @@ export function layerMenu(target, { vector = null, editing = false, rasterTools 
 
   return tidy([
     (vector && !feature) || sub.copyable ? { id: 'copy', label: t('Copy'), icon: 'content_copy', run: run.copy } : null,
-    { id: 'remove', label: t('Remove'), icon: 'delete', run: run.remove },
+    remove,
     sub.renamable && { id: 'rename', label: t('Rename'), icon: 'edit', run: run.rename },
     line,
     feature && { id: 'select-feature', label: t('Select', { context: 'verb' }), icon: 'highlight_alt', disabled: !sub.visible, run: run.selectFeature },

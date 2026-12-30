@@ -4,27 +4,27 @@ import { alignGrid } from '../export/exportDialog.js';
 import { cogExtent } from '../geoprocessing/dsmDiff.js';
 import { newResultGroup } from './analysisLayer.js';
 import { clipField, takeClip } from './clipAreas.js';
-import { advanced, defaultEnvironment, environmentArea, environmentFields, environmentText, numberOrNull, setEnvironment } from './environment.js';
+import { defaultEnvironment, environmentArea, environmentFields, environmentText, setEnvironment } from './environment.js';
 import { BLOCK_CELLS, MAX_TOOL_CELLS, loadSourceGrid, nativeResOf, refreshToolSources, resolutionChoices, sourceAbout, sourceAnchor } from './rasterSources.js';
 import { createRunner, crsText } from './rasterTools.js';
 import { MAX_NODES } from './tin.js';
 import { FULL_CELLS } from './tinRaster.js';
 import { connectTinWorker } from './tinSession.js';
 import { additionsAbout, createTinAdditions } from './tinInputs.js';
-import { addTinResult, defaultVip, metres, setVipField, tinRows, vipFields, vipOptions, vipText } from './tinFields.js';
+import { TIN_DEFAULTS, defaultVip, methodField, pointFields, publishTin, rareFields, resultFields, setTinField, tinFailure, tinMethodText, tinReport, tinSettings, transparencyField } from './tinFields.js';
 
 /**
  * @file Ribbon ▸ DEM-Raster Tools ▸ TIN: ein TIN aus einem Höhenraster (DSM/DTM), wie
- * "Raster To TIN" in ArcGIS Pro. Die Knoten wählt das VIP-Verfahren (lokale
- * Regression mit Schwellenwert, vip.js) oder die Z-Toleranz (tinRaster.js). Gelesen
- * wird blockweise in voller Auflösung, gerechnet im Worker.
+ * "Raster To TIN" in ArcGIS Pro, oder Thiessen-Polygone. Knoten sind alle Zellen oder eine
+ * Auswahl: VIP-Verfahren (lokale Regression mit Schwellenwert, vip.js) oder Z-Toleranz
+ * (tinRaster.js). Diese Einstellungen teilt es mit dem TIN aus einer Punktwolke
+ * (tinFields.js, tinTool.js). Gelesen wird blockweise in voller Auflösung, gerechnet im Worker.
  * Linien, Polygone und Punkte lassen sich gleich einbauen (tinInputs.js).
  * @module gisTools/rasterTinTool
  */
 
 const ID = 'raster-tin';
-const DEFAULTS = Object.freeze({ areaId: 'view', select: 'vip', tolerance: '', maxPoints: '1500000', zFactor: '1', resolution: 'auto', raster: true, name: '', maxEdge: '', maxSlope: '', transparency: 0 });
-const TEXTS = ['tolerance', 'maxPoints', 'zFactor', 'maxEdge', 'maxSlope'];
+const DEFAULTS = Object.freeze({ ...TIN_DEFAULTS, areaId: 'view', resolution: 'auto' });
 const number = (value, digits = 2) => formatNumber(value, { maximumFractionDigits: digits });
 const whole = (value) => formatNumber(value, { maximumFractionDigits: 0 });
 
@@ -54,12 +54,9 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
       return;
     }
     const source = sourceOf();
-    const vip = state.select === 'vip';
-    const plain = (id, label, hint = '', placeholder = '–') => ({ id, type: 'text', lazy: true, label, value: state[id], placeholder, hint });
-    const tolerance = plain('tolerance', vip ? t('Z tolerance (m; empty = none)') : t('Z tolerance (m; empty = automatic)'), vip ? t('Also adds points until the TIN is nowhere further than this from the raster.') : t('Adds points until the TIN is nowhere further than this from the raster. Automatic: 1 % of the height range.'), vip ? '–' : t('automatic'));
     ctx.publish(ID, {
       open: true,
-      note: t('Selects important points of a DSM or DTM raster and connects them to a TIN (Delaunay): dense at edges and ridges, large triangles in even terrain. Result: an editable TIN and a height raster.'),
+      note: t('Connects the cells of a DSM or DTM raster, or only the important ones, to a surface: dense at edges and ridges, large triangles in even terrain. Result: an editable TIN (or the cells) as a layer, and a height raster.'),
       fields: [
         {
           id: 'source',
@@ -71,21 +68,7 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
           hint: state.loading ? t('Looking for rasters in the map view …') : !state.sources.length ? t('No height raster here: import one (Add Data, STAC search) or move the map to a special flight.') : '',
         },
         clipField(ctx.annotations, { owner: ID, value: state.areaId, base: [{ value: 'view', label: t('Map view') }, { value: 'full', label: t('Whole input raster') }] }),
-        {
-          id: 'select',
-          type: 'segmented',
-          label: t('Selection of the points'),
-          value: state.select,
-          options: [
-            { value: 'vip', label: 'VIP', title: t('Very Important Points: local regression and threshold') },
-            { value: 'tolerance', label: t('Z tolerance'), title: t('As "Raster To TIN" in ArcGIS Pro') },
-          ],
-          hint: vip ? t('Very Important Points: a cell becomes a point of the TIN when its height differs enough from the height estimated by local regression from its neighbours.') : '',
-        },
-        ...(vip ? vipFields(state.vipSet) : []),
-        tolerance,
-        plain('maxPoints', t('Maximum number of points'), t('If there are more, the ones with the largest deviation stay (at most {max} million).', { max: number(MAX_NODES / 1e6) }), '1500000'),
-        plain('zFactor', t('Z factor'), t('Heights of the raster times this factor, e.g. 0.3048 for feet.'), '1'),
+        methodField(state),
         ...(source && state.nativeRes
           ? [
               {
@@ -97,13 +80,12 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
               },
             ]
           : []),
-        ...additions.fields(),
-        { id: 'raster', type: 'check', heading: t('Result'), label: t('Also as a height raster'), value: state.raster },
-        { id: 'name', type: 'text', label: t('Output name (temporary layer)'), value: state.name, placeholder: 'TIN' },
+        ...pointFields(state, false),
+        ...(state.method === 'thiessen' ? [] : additions.fields()),
+        ...resultFields(state),
         // Erweitert (nur im Pop-up des Werkzeugs).
-        advanced(plain('maxEdge', t('Longest triangle edge (m; empty = any)')), ''),
-        advanced(plain('maxSlope', t('Steepest triangle (°; empty = none)'), t('Steeper triangles are left out, e.g. house walls.')), ''),
-        advanced({ id: 'transparency', type: 'number', label: t('Transparency of the result (%)'), value: state.transparency, min: 0, max: 95, step: 5 }, 0),
+        ...rareFields(state, false),
+        transparencyField(state),
         ...environmentFields(state.env, { use: ['extent', 'epsg', 'resampling', 'snap', 'validMin', 'validMax'], sources: state.sources }),
       ],
       busy: runner.busy,
@@ -135,21 +117,13 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
     present();
   }
 
-  /** Eingaben prüfen; wirft mit Text. */
-  function settings() {
-    const values = Object.fromEntries(TEXTS.map((id) => [id, numberOrNull(state[id])]));
-    for (const id of TEXTS) if (state[id].trim() && !(values[id] > 0)) throw new Error(t('Thresholds: numbers greater than zero, or leave the field empty.'));
-    if (values.maxSlope >= 90) throw new Error(t('The steepest triangle must be below 90°.'));
-    const maxPoints = Math.round(values.maxPoints ?? 1_500_000);
-    if (maxPoints < 3 || maxPoints > MAX_NODES) throw new Error(t('Maximum number of points: between 3 and {max}.', { max: whole(MAX_NODES) }));
-    return { ...values, maxPoints, zFactor: values.zFactor ?? 1, vip: state.select === 'vip' ? vipOptions(state.vipSet) : null };
-  }
-
   function failureText(error) {
+    const shared = tinFailure(error);
+    if (shared) return shared;
+    if (error?.code === 'too-many-cells') return t('More than {max} million cells: choose VIP or a Z tolerance, a larger cell size or a smaller area.', { max: number(MAX_NODES / 1e6) });
     if (error?.code === 'tolerance-too-large') return t('The Z tolerance needs the whole raster in memory (at most {max} million cells): use VIP without a Z tolerance, a larger cell size or a smaller area.', { max: number(FULL_CELLS / 1e6) });
     if (error?.code === 'no-data') return t('The raster has no data in this area.');
     if (error?.code === 'no-points') return t('Too few important points for a triangulation: choose a smaller threshold.');
-    if (error?.code === 'too-large') return t('The area is too large for a TIN: choose a smaller area.');
     return error?.message || String(error);
   }
 
@@ -168,25 +142,28 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
     let link = null;
     await runner.run(async (signal) => {
       try {
-        const set = settings();
+        const set = tinSettings(state);
         const area = await environmentArea(ctx, state.areaId, state.env, { sources: state.sources, full: state.areaId === 'full' ? await fullArea(ctx, source) : null });
         if (!area?.bbox) throw new Error(t('The map view could not be determined.'));
         const native = await nativeResOf(ctx, source);
         const res = state.resolution === 'auto' ? native : Math.max(native, Number(state.resolution));
         const anchor = area.anchor ?? (await sourceAnchor(ctx, source, area.work, res));
         const ring = area.maskRing;
-        const edits = additions.edits((lon, lat) => area.work.forward(lon, lat));
+        const thiessen = set.method === 'thiessen';
+        const edits = thiessen ? [] : additions.edits((lon, lat) => area.work.forward(lon, lat));
         // Mit Perimeter etwas darüber hinaus lesen: das TIN endet dann genau an ihm.
-        const radius = set.vip ? (set.vip.window - 1) / 2 : 0;
+        const radius = (set.vip ? (set.vip.window - 1) / 2 : 0) + (set.spike ? 1 : 0);
         const pad = ring ? (radius + 2) * res : 0;
         const [x0, y0, x1, y1] = area.bbox;
         const grid = alignGrid([x0 - pad, y0 - pad, x1 + pad, y1 + pad], res, anchor);
         if (!grid.width || !grid.height) throw Object.assign(new Error(), { code: 'no-data' });
         const frame = { originX: grid.originX, originY: grid.originY, width: grid.width, height: grid.height, res };
-        const target = state.raster ? alignGrid(area.bbox, res, anchor) : null;
+        const outRes = set.rasterRes ?? res;
+        const target = state.raster ? alignGrid(area.bbox, outRes, outRes === res ? anchor : (area.anchor ?? (await sourceAnchor(ctx, source, area.work, outRes)))) : null;
         const tooBig = Boolean(target) && target.width * target.height > MAX_TOOL_CELLS;
+        if (tooBig && !state.layer) throw new Error(t('The area is too large for this cell size: zoom in or choose a larger cell size.'));
         link = connectTinWorker(createWorker, { signal, onProgress: (value) => progress(0.5 + 0.5 * value) });
-        await link.run('raster:start', { whole: frame, select: state.select, maxPoints: set.maxPoints, tolerance: set.tolerance, ...set.vip });
+        await link.run('raster:start', { whole: frame, select: set.select, maxPoints: set.maxPoints, tolerance: set.tolerance, spike: set.spike, ...set.vip });
         const [cols, rows] = [Math.ceil(grid.width / blockCells), Math.ceil(grid.height / blockCells)];
         // Zuschnitt erst am TIN; der gültige Wertebereich gilt schon beim Lesen.
         const open = { ...area, maskRing: null };
@@ -206,13 +183,13 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
           }
           progress((0.5 * (i + 1)) / (cols * rows));
         }
-        state.message = { kind: 'info', text: t('Calculating the triangles …') };
+        state.message = { kind: 'info', text: thiessen ? t('Calculating the Thiessen cells …') : t('Calculating the triangles …') };
         present();
-        const raster = target && !tooBig ? { originX: target.originX, originY: target.originY, width: target.width, height: target.height, res } : null;
-        const { values, tin, stats, facts, fit, reports } = await link.run('raster:finish', { ring, grid: raster, zFactor: set.zFactor, maxEdge: set.maxEdge, maxSlope: set.maxSlope, edits: edits.map(({ op }) => op), res, bounds: [grid.originX + res / 2, grid.originY - (grid.height - 0.5) * res, grid.originX + (grid.width - 0.5) * res, grid.originY - res / 2] });
+        const raster = target && !tooBig ? { originX: target.originX, originY: target.originY, width: target.width, height: target.height, res: outRes } : null;
+        const { values, tin, faces, stats, facts, fit, reports } = await link.run('raster:finish', { method: set.method, ring, grid: raster, zFactor: set.zFactor, maxEdge: set.maxEdge, maxSlope: set.maxSlope, maxFaces: set.maxFaces, edits: edits.map(({ op }) => op), res, bounds: [grid.originX + res / 2, grid.originY - (grid.height - 0.5) * res, grid.originX + (grid.width - 0.5) * res, grid.originY - res / 2] });
         if (signal.aborted || state !== own) return;
-        if (!stats.faces) throw new Error(t('No triangles left with these thresholds: allow longer edges.'));
-        publishResult({ source, area, set, res, grid: raster && { ...raster, values, epsg: area.work.epsg }, tin, stats, facts, fit, tooBig, built: additionsAbout(edits, reports) });
+        if (!stats.faces) throw Object.assign(new Error(), { code: 'no-faces' });
+        publishResult({ source, area, set, res, grid: raster && { ...raster, values, epsg: area.work.epsg }, tin, faces, stats: { ...stats, ...facts }, fit, tooBig, built: additionsAbout(edits, reports) });
       } catch (error) {
         if (state === own) state.message = error?.name === 'AbortError' ? null : { kind: 'error', text: failureText(error) };
       } finally {
@@ -222,8 +199,8 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
     });
   }
 
-  function publishResult({ source, area, set, res, grid, tin, stats, facts, fit, tooBig, built }) {
-    const title = state.name.trim() || `TIN · ${source.name ?? source.label}`;
+  function publishResult({ source, area, set, res, grid, tin, faces, stats, fit, tooBig, built }) {
+    const title = state.name.trim() || `${set.method === 'thiessen' ? t('Thiessen') : 'TIN'} · ${source.name ?? source.label}`;
     const environment = environmentText(state.env);
     const about = {
       group: newResultGroup(title),
@@ -232,44 +209,26 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
       dataDate: source.dataDate,
       origin: sourceAbout(source),
       opacity: 1 - state.transparency / 100,
-      method: [
-        set.vip ? vipText(set.vip, facts.threshold) : t('Points added until the Z tolerance is reached (Garland & Heckbert 1995)'),
-        facts.tolerance ? t('Z tolerance {res} m', { res: number(facts.tolerance, 3) }) : '',
-        t('Delaunay triangulation, linear in the triangle'),
-        `${t('Cell size')} ${number(res, 3)} m`,
-        set.zFactor !== 1 ? `${t('Z factor')} ${number(set.zFactor, 4)}` : '',
-        fit ? t('RMSE {rmse} m, largest deviation {max} m from the raster', { rmse: number(fit.rmse, 3), max: number(fit.max, 3) }) : '',
-        built.method,
-        environment,
-      ].filter(Boolean).join(' · '),
+      method: tinMethodText({ set, stats, fit, built, input: [`${t('Cell size')} ${number(res, 3)} m`, environment] }),
     };
-    addTinResult(ctx, about, { title, tin, grid, stats });
-    state.rows = [
-      { label: t('Height raster'), value: source.label },
-      { label: t('Cells read'), value: `${whole(facts.cells)} · ${number(res, 3)} m` },
-      ...(set.vip ? [{ label: t('VIP threshold'), value: `${metres(facts.threshold, 3)}${facts.capped ? ` (${t('raised by the maximum number of points')})` : set.vip.threshold ? '' : ` (${t('automatic')})`}` }, { label: t('Important points'), value: whole(facts.important) }] : []),
-      ...(facts.tolerance ? [{ label: t('Z tolerance'), value: `${metres(facts.tolerance, 3)}${set.tolerance ? '' : ` (${t('automatic')})`}` }] : []),
-      ...tinRows(stats),
-      ...(fit
-        ? [
-            { label: t('Deviation from the raster (RMSE)'), value: metres(fit.rmse, 3) },
-            { label: t('Largest deviation'), value: metres(fit.max, 3) },
-          ]
-        : [{ label: t('Deviation from the raster (RMSE)'), value: t('not calculated: raster over {max} million cells', { max: number(FULL_CELLS / 1e6) }) }]),
-      ...built.rows,
-      ...(environment ? [{ label: t('Environment'), value: environment }] : []),
-      { label: t('Reference system'), value: crsText(area.work.epsg) },
-    ];
-    // Eine verfehlte Z-Toleranz und eine grosse Abweichung sollen nicht untergehen.
-    const missed = facts.tolerance && facts.error > facts.tolerance;
-    const listed = t('"Analysis-{name}" is listed under Temporary layers; the export symbol next to it saves it.', { name: title });
-    state.message = missed
-      ? { kind: 'warn', text: `${listed} ${t('The Z tolerance was not reached with {n} points (still {res} m off): allow more points.', { n: whole(set.maxPoints), res: number(facts.error, 2) })}` }
-      : tooBig
-        ? { kind: 'warn', text: `${listed} ${t('No height raster: more than {max} million cells.', { max: number(MAX_TOOL_CELLS / 1e6) })}` }
-        : built.warnings.length
-          ? { kind: 'warn', text: `${listed} ${built.warnings.join(' ')}` }
-          : { kind: 'ok', text: listed };
+    const warnings = tooBig ? [t('No height raster: more than {max} million cells.', { max: number(MAX_TOOL_CELLS / 1e6) })] : [];
+    state.message = publishTin(ctx, about, { state, set, title, tin, faces, grid, stats, built, warnings });
+    state.rows = tinReport({
+      set,
+      stats,
+      fit,
+      built,
+      first: [
+        { label: t('Height raster'), value: source.label },
+        { label: t('Cells read'), value: `${whole(stats.cells)} · ${number(res, 3)} m` },
+      ],
+      last: [
+        ...(fit ? [] : [{ label: t('Deviation from the input (RMSE)'), value: t('not calculated: raster over {max} million cells', { max: number(FULL_CELLS / 1e6) }) }]),
+        ...(grid ? [{ label: t('Raster'), value: `${whole(grid.width)} × ${whole(grid.height)} · ${number(grid.res, 3)} m` }] : []),
+        ...(environment ? [{ label: t('Environment'), value: environment }] : []),
+        { label: t('Reference system'), value: crsText(area.work.epsg) },
+      ],
+    });
     state.name = '';
   }
 
@@ -293,18 +252,14 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
     },
     field(id, value) {
       if (!state) return;
-      if (additions.set(id, value) || setVipField(state.vipSet, id, value) || setEnvironment(state.env, id, value)) state.message = null;
+      if (additions.set(id, value) || setTinField(state, id, value) || setEnvironment(state.env, id, value)) state.message = null;
       else if (id === 'source') {
         state.sourceId = value;
         state.picked.source = value;
         state.resolution = 'auto';
         void updateNative();
       } else if (id === 'area') takeClip(ctx.annotations, ID, value, (next) => state && (state.areaId = next), present);
-      else if (TEXTS.includes(id)) state[id] = String(value).slice(0, 20);
-      else if (id === 'raster') state.raster = Boolean(value);
-      else if (id === 'transparency') state.transparency = Math.max(0, Math.min(95, Number(value) || 0));
-      else if (id === 'name') state.name = String(value).slice(0, 120);
-      else if (id === 'select' || id === 'resolution') state[id] = value;
+      else if (id === 'resolution') state.resolution = value;
       present();
     },
     action(id) {

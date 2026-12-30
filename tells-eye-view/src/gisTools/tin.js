@@ -1,5 +1,6 @@
 import { MAX_COORD, delaunay } from './delaunay.js';
-import { clipHalf, clipTin, clipToConvex, rasterizeTin, tinStats } from './tinEdit.js';
+import { maskGrid } from './ringMask.js';
+import { clipHalf, clipTin, clipToConvex, createSampler, rasterizeTin, tinStats } from './tinEdit.js';
 import { gradient, meshData, planArea } from './tinMesh.js';
 import { vipPoints } from './vip.js';
 
@@ -25,6 +26,8 @@ const UNITS = [1000, 100, 10];
 export const EDGE_FACTOR = 10;
 /** Ecken, mit denen der Umkreis einer Thiessen-Zelle angenähert wird. */
 const CIRCLE = 24;
+/** Höchstens so viele Runden beim Ergänzen bis zur Höhentoleranz. */
+const ROUNDS = 80;
 
 const fail = (code) => Object.assign(new Error(code), { code });
 
@@ -127,13 +130,22 @@ function dropSpikes(nodes, triangles, limit) {
  * Nur so viele Knoten, dass jeder weggelassene höchstens `tolerance` vom TIN
  * abweicht: grob beginnen, je Dreieck den schlechtesten Punkt ergänzen, neu
  * triangulieren (gieriges Einfügen, Garland & Heckbert 1995).
+ * `seeds`: schon gewählte Knoten (VIP), sonst ein weites Gitter; bei `maxPoints`
+ * ist Schluss. `error`: verbleibende grösste Abweichung (m).
  */
-function decimate(nodes, tin, tolerance, onRound) {
+function decimate(nodes, tin, tolerance, { seeds = null, maxPoints = MAX_NODES, onRound }) {
   const count = nodes.x.length;
   const chosen = new Uint8Array(count);
-  for (const i of tin.hull) chosen[i] = 1;
-  for (let i = 0; i < count; i += Math.max(1, Math.floor(count / 200))) chosen[i] = 1;
-  for (let round = 0; round < 60; round += 1) {
+  let total = 0;
+  const choose = (i) => {
+    if (chosen[i] || total >= maxPoints) return;
+    chosen[i] = 1;
+    total += 1;
+  };
+  tin.hull.forEach(choose);
+  if (seeds) seeds.forEach(choose);
+  else for (let i = 0; i < count; i += Math.max(1, Math.floor(count / 200))) choose(i);
+  for (let round = 0; ; round += 1) {
     const index = [];
     for (let i = 0; i < count; i += 1) if (chosen[i]) index.push(i);
     const part = pick(nodes, index);
@@ -164,12 +176,14 @@ function decimate(nodes, tin, tolerance, onRound) {
         who[t] = i;
       }
     }
-    const add = who.filter((i) => i >= 0);
-    if (!add.length) return { nodes: part, ...mesh };
-    for (const i of add) chosen[i] = 1;
+    const add = Array.from(who.keys()).filter((f) => who[f] >= 0);
+    let error = 0;
+    for (const f of add) error = Math.max(error, worst[f]);
+    if (!add.length || total >= maxPoints || round === ROUNDS) return { nodes: part, mesh, error };
+    if (total + add.length > maxPoints) add.sort((a, b) => worst[b] - worst[a]);
+    for (const f of add) choose(who[f]);
     onRound?.(round);
   }
-  return null;
 }
 
 /** Höhe der Dreiecksebene an der Stelle (x, y). */
@@ -229,13 +243,17 @@ function frameOf({ x, y }) {
  * @param {number|null} [options.maxEdge] längste Kante bzw. (Thiessen) grösster Abstand zum Punkt (m); null: automatisch
  * @param {number|null} [options.maxSlope] steilere Dreiecke weglassen (Grad)
  * @param {number|null} [options.spike] Ausreisser: Abweichung vom Median der Nachbarn (m)
- * @param {number|null} [options.tolerance] Höhentoleranz für weniger Knoten (m)
+ * @param {number|'auto'|null} [options.tolerance] Z-Toleranz (m): nur so viele Knoten, dass jeder weggelassene
+ *   Punkt so nah am TIN liegt; mit `vip` ergänzend. 'auto': ein Hundertstel des Höhenbereichs
+ * @param {number} [options.maxPoints] Knoten höchstens, die VIP und Z-Toleranz wählen
+ * @param {number} [options.zFactor] Höhen des Ergebnisses mal diesen Faktor; Schwellenwerte gelten davor
+ * @param {object|null} [options.check] Gitter, auf dem die Thiessen-Zellen zusätzlich gerechnet werden (`checked`)
  * @param {((tin: object, info: {limit: number}) => object)|null} [options.refine] das TIN vor dem Zuschnitt ändern
  *   (Bruchkanten, weitere Knoten, Polygone; tinSession.js); `limit`: längste zulässige Kante (m)
  * @param {number} [options.maxFaces] Thiessen-Zellen höchstens (mehr: `faces` bleibt leer); 0 = keine
  * @returns {{values: Float32Array|null, tin: object|null, faces: object|null, stats: object}}
  */
-export function buildTin(points, { method = 'delaunay', ring = null, grid = null, vip = null, cover = null, maxEdge = null, maxSlope = null, spike = null, tolerance = null, maxFaces = 0, refine = null, onProgress = () => {} }) {
+export function buildTin(points, { method = 'delaunay', ring = null, grid = null, vip = null, cover = null, maxEdge = null, maxSlope = null, spike = null, tolerance = null, maxFaces = 0, maxPoints = MAX_NODES, zFactor = 1, check = null, refine = null, onProgress = () => {} }) {
   if (points.x.length < 3) throw fail('no-points');
   if (points.x.length > MAX_NODES) throw fail('too-many-nodes');
   const frame = frameOf(points);
@@ -267,28 +285,39 @@ export function buildTin(points, { method = 'delaunay', ring = null, grid = null
   const limit = maxEdge > 0 ? maxEdge : cover ? Infinity : spacing * EDGE_FACTOR * (method === 'thiessen' ? 0.5 : 1);
   // Mit weniger Punkten sind lange Kanten gewollt: Lücken misst dann die Lage aller Punkte.
   let sparse = false;
-  let threshold = null;
-  if (vip && method === 'delaunay') {
+  const facts = { threshold: null, capped: false, important: null, tolerance: null, error: null };
+  const all = nodes;
+  let seeds = null;
+  if (vip) {
     const metres = { x: nodes.x.map((v) => ox + v / unit), y: nodes.y.map((v) => oy + v / unit), z: nodes.z };
-    const chosen = vipPoints(metres, vip);
-    if (chosen.index.length < 3) throw fail('no-points');
-    nodes = pick(nodes, chosen.index);
-    ({ threshold } = chosen);
-    triangulate();
+    const { index, threshold, capped } = vipPoints(metres, { ...vip, maxPoints });
+    if (index.length < 3) throw fail('no-points');
+    Object.assign(facts, { threshold, capped, important: index.length });
+    seeds = index;
     sparse = true;
     onProgress(0.5);
   }
-  if (tolerance > 0) {
-    const level = decimate(nodes, mesh, tolerance, (round) => onProgress(0.5 + 0.1 * (1 - 0.8 ** round)));
-    if (level) {
-      ({ nodes } = level);
-      mesh = level;
-      sparse = true;
-    }
+  if (tolerance === 'auto' || tolerance > 0) {
+    facts.tolerance = tolerance === 'auto' ? Math.max(0.01, heightRange(nodes.z) / 100) : tolerance;
+    const level = decimate(nodes, mesh, facts.tolerance, { seeds, maxPoints, onRound: (round) => onProgress(0.5 + 0.1 * (1 - 0.8 ** round)) });
+    ({ nodes, mesh } = level);
+    facts.error = level.error;
+    sparse = true;
+  } else if (seeds) {
+    nodes = pick(nodes, seeds);
+    triangulate();
   }
+  // Abweichung der weggelassenen Punkte von der Oberfläche.
+  const fitOf = (heightAt) => (sparse && !cover ? deviation(all, frame, heightAt) : null);
+  const scale = (z) => (zFactor === 1 ? z : z.map((v) => v * zFactor));
   onProgress(0.6);
-  const common = { points: points.x.length, removed, spacing, limit, threshold };
-  if (method === 'thiessen') return thiessen(nodes, mesh.triangles, { frame, ring, grid, limit, maxFaces, common, onProgress });
+  const common = { points: points.x.length, removed, spacing, limit, ...facts };
+  if (method === 'thiessen') {
+    // Weit auseinander liegende Punkte brauchen grosse Zellen: Lücken misst dann die Lage aller Punkte.
+    const held = cover ?? (sparse && !(maxEdge > 0) ? createCover(points, spacing, limit) : null);
+    const cells = thiessen({ ...nodes, z: scale(nodes.z) }, mesh.triangles, { frame, ring, grid, check, cover: held, limit: maxEdge > 0 || !held ? limit : Infinity, maxFaces, common, onProgress });
+    return { ...cells, fit: fitOf(createNearest(nodes, mesh.triangles, frame)) };
+  }
 
   let tin = meshData(frame, nodes, mesh);
   const steepest = maxSlope > 0 ? Math.tan((maxSlope * Math.PI) / 180) : Infinity;
@@ -303,12 +332,75 @@ export function buildTin(points, { method = 'delaunay', ring = null, grid = null
     tin.inside[t] = 0;
   }
   onProgress(0.75);
+  const fit = fitOf(createSampler(tin).at);
+  tin.z = scale(tin.z);
   if (refine) tin = refine(tin, { limit });
   if (ring) tin = clipTin(tin, [ring]).data;
   onProgress(0.9);
   const values = grid ? rasterizeTin(tin, grid) : null;
   onProgress(1);
-  return { values, tin, faces: null, stats: { ...stats, ...tinStats(tin), ...common } };
+  return { values, tin, faces: null, fit, stats: { ...stats, ...tinStats(tin), ...common } };
+}
+
+function heightRange(z) {
+  let [min, max] = [Infinity, -Infinity];
+  for (const v of z) {
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  return max - min;
+}
+
+/** Mittlere (RMSE) und grösste Abweichung der Punkte von einer Oberfläche `heightAt(x, y)` in Metern. */
+function deviation({ x, y, z }, { ox, oy, unit }, heightAt) {
+  let [n, square, max] = [0, 0, 0];
+  for (let i = 0; i < x.length; i += 1) {
+    const d = Math.abs(heightAt(ox + x[i] / unit, oy + y[i] / unit) - z[i]);
+    if (d !== d) continue;
+    n += 1;
+    square += d * d;
+    if (d > max) max = d;
+  }
+  return n ? { rmse: Math.sqrt(square / n), max, cells: n } : null;
+}
+
+/** Höhe des nächsten Knotens: in einer Delaunay-Triangulation führt der Weg zum jeweils näheren Nachbarn immer hin. */
+function createNearest({ x, y, z }, triangles, { ox, oy, unit }) {
+  const { start, list } = adjacency(triangles, x.length);
+  let at = triangles[0];
+  return (mx, my) => {
+    const [px, py] = [(mx - ox) * unit, (my - oy) * unit];
+    let best = (x[at] - px) ** 2 + (y[at] - py) ** 2;
+    for (let moved = true; moved; ) {
+      moved = false;
+      for (let k = start[at], end = start[at + 1]; k < end; k += 1) {
+        const j = list[k];
+        const d = (x[j] - px) ** 2 + (y[j] - py) ** 2;
+        if (d < best) [best, at, moved] = [d, j, true];
+      }
+    }
+    return z[at];
+  };
+}
+
+/** Wo eine Punktwolke Punkte hat: Zellen, in denen oder neben denen einer liegt (bis etwa `limit` Meter). */
+function createCover({ x, y }, spacing, limit) {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < x.length; i += 1) {
+    if (x[i] < x0) x0 = x[i];
+    if (x[i] > x1) x1 = x[i];
+    if (y[i] < y0) y0 = y[i];
+    if (y[i] > y1) y1 = y[i];
+  }
+  const res = Math.max(spacing, limit / 2, Math.sqrt(((x1 - x0) * (y1 - y0)) / 16_000_000));
+  const [width, height] = [Math.floor((x1 - x0) / res) + 3, Math.floor((y1 - y0) / res) + 3];
+  const [originX, originY] = [x0 - res, y1 + res];
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < x.length; i += 1) {
+    const [col, row] = [Math.floor((x[i] - originX) / res), Math.floor((originY - y[i]) / res)];
+    for (let r = Math.max(0, row - 1); r <= Math.min(height - 1, row + 1); r += 1) for (let c = Math.max(0, col - 1); c <= Math.min(width - 1, col + 1); c += 1) mask[r * width + c] = 1;
+  }
+  return { originX, originY, width, height, res, mask };
 }
 
 /**
@@ -335,29 +427,72 @@ function createCoverTest({ originX, originY, width, height, res, mask }, tin) {
   };
 }
 
-/** Thiessen-Zellen um die Knoten, am Perimeter zugeschnitten. */
-function thiessen({ x, y, z }, tri, { frame: { ox, oy, unit }, ring, grid, limit, maxFaces, common, onProgress }) {
-  const local = ring.map(([px, py]) => [(px - ox) * unit, (py - oy) * unit]);
+/**
+ * Zeilen eines Gitters, die eine konvexe Fläche trifft: `visit(row, c0, c1)` mit den
+ * Spalten, deren Mitte darin liegt (auch ausserhalb des Gitters).
+ */
+function eachRow(face, { gx, gy, cell }, visit) {
+  const [, y0, , y1] = boxOf(face);
+  for (let row = Math.ceil((gy - y1) / cell - 0.5); row <= (gy - y0) / cell - 0.5; row += 1) {
+    const py = gy - (row + 0.5) * cell;
+    let [from, to] = [Infinity, -Infinity];
+    for (let i = 0; i < face.length; i += 1) {
+      const [[ax, ay], [bx, by]] = [face[i], face[(i + 1) % face.length]];
+      if ((ay < py && by < py) || (ay > py && by > py)) continue;
+      const cut = ay === by ? ax : ax + ((bx - ax) * (py - ay)) / (by - ay);
+      from = Math.min(from, cut, ay === by ? bx : cut);
+      to = Math.max(to, cut, ay === by ? bx : cut);
+    }
+    const [c0, c1] = [Math.ceil((from - gx) / cell - 0.5 - 1e-6), Math.floor((to - gx) / cell - 0.5 + 1e-6)];
+    if (c0 <= c1) visit(row, c0, c1);
+  }
+}
+
+/** Konvexe Hülle gegen den Uhrzeigersinn (Andrew 1979). */
+function convexHull(points) {
+  points.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  const half = (list) => {
+    const out = [];
+    for (const p of list) {
+      while (out.length > 1 && (out.at(-1)[0] - out.at(-2)[0]) * (p[1] - out.at(-2)[1]) - (out.at(-1)[1] - out.at(-2)[1]) * (p[0] - out.at(-2)[0]) <= 0) out.pop();
+      out.push(p);
+    }
+    return out.slice(0, -1);
+  };
+  return [...half(points), ...half(points.slice().reverse())];
+}
+
+/**
+ * Thiessen-Zellen um die Knoten, am Perimeter zugeschnitten. `cover`: wo es Daten gibt;
+ * eine Zelle am Rand einer Lücke reicht nur so weit wie die Daten in ihr.
+ */
+function thiessen({ x, y, z }, tri, { frame: { ox, oy, unit }, ring, grid, check, cover, limit, maxFaces, common, onProgress }) {
+  const frameIn = ({ originX, originY, res }) => ({ gx: (originX - ox) * unit, gy: (originY - oy) * unit, cell: res * unit });
+  const held = cover && frameIn(cover);
+  const extent = cover ? [held.gx, held.gy - cover.height * held.cell, held.gx + cover.width * held.cell, held.gy] : boxOf(Array.from(x, (v, i) => [v, y[i]]));
+  const local = ring ? ring.map(([px, py]) => [(px - ox) * unit, (py - oy) * unit]) : rectangle(extent);
   if (area(local) < 0) local.reverse();
   const place = createPlace(local);
-  const values = new Float32Array(grid.width * grid.height).fill(Number.NaN);
-  const [gx, gy, cell] = [(grid.originX - ox) * unit, (grid.originY - oy) * unit, grid.res * unit];
+  const targets = [grid, check].filter(Boolean).map((target) => ({ target, frame: frameIn(target), values: new Float32Array(target.width * target.height).fill(Number.NaN) }));
   const stats = { faces: 0, long: 0, steep: 0, area: 0, surface: 0, min: Infinity, max: -Infinity };
   const [heads, coords] = [[], []];
   const { start, list } = adjacency(tri, x.length);
+  // Ohne grössten Abstand begrenzen Perimeter und Daten die Zelle.
+  const [lx0, ly0, lx1, ly1] = boxOf([...local, ...rectangle(extent)]);
   const radius = limit * unit;
+  const startFace = (i) => (radius < Infinity ? Array.from({ length: CIRCLE }, (_, k) => [x[i] + radius * Math.cos((2 * Math.PI * k) / CIRCLE), y[i] + radius * Math.sin((2 * Math.PI * k) / CIRCLE)]) : rectangle([lx0, ly0, lx1, ly1]));
   for (let i = 0; i < x.length; i += 1) {
-    // Vom Kreis mit dem grössten Abstand bleibt, was näher bei diesem Punkt liegt als bei den Nachbarn.
-    let face = Array.from({ length: CIRCLE }, (_, k) => [x[i] + radius * Math.cos((2 * Math.PI * k) / CIRCLE), y[i] + radius * Math.sin((2 * Math.PI * k) / CIRCLE)]);
+    // Von der Anfangsfläche bleibt, was näher bei diesem Punkt liegt als bei den Nachbarn.
+    let face = startFace(i);
     for (const j of new Set(list.subarray(start[i], start[i + 1]))) {
       const [mx, my] = [(x[i] + x[j]) / 2, (y[i] + y[j]) / 2];
       face = clipHalf(face, mx, my, mx - (y[j] - y[i]), my + (x[j] - x[i]));
     }
+    if (cover && face.length > 2) face = withinCover(face);
     if (face.length < 3) continue;
-    const box = boxOf(face);
-    paint(box, face, z[i]);
+    for (const target of targets) paint(target, face, z[i]);
     if (i % 50_000 === 0) onProgress(0.6 + (0.4 * i) / x.length);
-    const at = place(box);
+    const at = place(boxOf(face));
     if (at < 0) continue;
     const shape = at ? face : clipToConvex(local, face);
     const size = shape.length > 2 ? Math.abs(area(shape)) / (unit * unit) : 0;
@@ -370,21 +505,58 @@ function thiessen({ x, y, z }, tri, { frame: { ox, oy, unit }, ring, grid, limit
     heads.push(shape.length, z[i], 1);
     for (const [px, py] of shape) coords.push(ox + px / unit, oy + py / unit, z[i]);
   }
-  /** Rasterzellen, deren Mitte in der Fläche liegt. */
-  function paint([x0, y0, x1, y1], face, height) {
-    const [c0, c1] = [Math.max(0, Math.ceil((x0 - gx) / cell - 0.5)), Math.min(grid.width - 1, Math.floor((x1 - gx) / cell - 0.5))];
-    const [r0, r1] = [Math.max(0, Math.ceil((gy - y1) / cell - 0.5)), Math.min(grid.height - 1, Math.floor((gy - y0) / cell - 0.5))];
-    for (let row = r0; row <= r1; row += 1)
-      for (let col = c0; col <= c1; col += 1) if (inConvex(face, gx + (col + 0.5) * cell, gy - (row + 0.5) * cell)) values[row * grid.width + col] = height;
+  /** Die Fläche, wenn überall Daten liegen, sonst ihr Teil in der Hülle der Zellen mit Daten. */
+  function withinCover(face) {
+    const corners = [];
+    let whole = true;
+    eachRow(face, held, (row, c0, c1) => {
+      let [first, last] = [-1, -1];
+      if (row >= 0 && row < cover.height)
+        for (let col = Math.max(0, c0); col <= Math.min(cover.width - 1, c1); col += 1) {
+          if (!cover.mask[row * cover.width + col]) {
+            whole = false;
+            continue;
+          }
+          if (first < 0) first = col;
+          last = col;
+        }
+      if (first !== c0 || last !== c1) whole = false;
+      if (first < 0) return;
+      for (const col of [first, last + 1]) for (const edge of [row, row + 1]) corners.push([held.gx + col * held.cell, held.gy - edge * held.cell]);
+    });
+    if (whole) return face;
+    return corners.length ? clipToConvex(face, convexHull(corners)) : [];
   }
+  /** Rasterzellen, deren Mitte in der Fläche liegt, wo es Daten gibt. */
+  function paint({ target, frame, values }, face, height) {
+    eachRow(face, frame, (row, from, to) => {
+      if (row < 0 || row >= target.height) return;
+      const [c0, c1] = [Math.max(0, from), Math.min(target.width - 1, to)];
+      if (!cover) {
+        if (c0 <= c1) values.fill(height, row * target.width + c0, row * target.width + c1 + 1);
+        return;
+      }
+      const line = Math.floor((held.gy - frame.gy + (row + 0.5) * frame.cell) / held.cell);
+      if (line < 0 || line >= cover.height) return;
+      for (let col = c0; col <= c1; col += 1) {
+        const c = Math.floor((frame.gx + (col + 0.5) * frame.cell - held.gx) / held.cell);
+        if (c >= 0 && c < cover.width && cover.mask[line * cover.width + c]) values[row * target.width + col] = height;
+      }
+    });
+  }
+  for (const { target, values } of targets) if (ring) maskGrid({ ...target, values }, { maskRing: ring });
+  const valuesOf = (target) => targets.find((entry) => target && entry.target === target)?.values ?? null;
   onProgress(1);
   return {
-    values,
+    values: valuesOf(grid),
+    checked: valuesOf(check),
     tin: null,
     faces: maxFaces > 0 && stats.faces <= maxFaces ? { heads: Float64Array.from(heads), coords: Float64Array.from(coords) } : null,
     stats: { ...stats, surface: stats.area, nodes: x.length, ...common },
   };
 }
+
+const rectangle = ([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
 function boxOf(face) {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];

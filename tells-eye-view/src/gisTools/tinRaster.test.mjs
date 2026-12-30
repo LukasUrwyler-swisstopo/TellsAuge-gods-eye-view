@@ -89,6 +89,38 @@ test('VIP mit Punktwolke: weniger Knoten, die Form bleibt', () => {
   less.values.forEach((v, i) => assert.ok(Math.abs((i % 180) - 89.5) < 3 || Math.abs(v - all.values[i]) < 0.6, `${i}: ${v} ${all.values[i]}`));
 });
 
+test('Thiessen aus einem Raster: Zellen decken genau die Daten, Lücken bleiben leer', () => {
+  const lake = (x, y) => Math.hypot(x - 60, y - 40) < 15 || x + y < 25;
+  const grid = gridOf(120, 80, 1, (x, y) => (lake(x, y) ? Number.NaN : hills(x, y)));
+  const out = { originX: E0, originY: N0 + 80, width: 120, height: 80, res: 1 };
+  const filled = grid.values.filter(Number.isFinite).length;
+  // Jede Zelle ein Punkt: das Raster kommt unverändert heraus.
+  const all = run(grid, { select: 'all' }, { method: 'thiessen', grid: out, maxFaces: 1e6 });
+  assert.equal(all.stats.faces, filled);
+  assert.deepEqual([all.fit.max, all.tin], [0, null]);
+  assert.ok(Math.abs(all.stats.area - filled) < 0.01 * filled, `${all.stats.area} ${filled}`);
+  const vip = run(grid, { select: 'vip' }, { method: 'thiessen', grid: out, maxFaces: 1e6 });
+  assert.ok(vip.stats.nodes < filled / 4);
+  vip.values.forEach((v, i) => assert.equal(Number.isFinite(v), Number.isFinite(grid.values[i]), String(i)));
+  assert.ok(Math.abs(vip.stats.area - filled) < 0.06 * filled, `${vip.stats.area} ${filled}`);
+  // Die gemeldete Abweichung gegen das Raster selbst nachgerechnet (Ausgabe auf denselben Zellen).
+  const off = [...vip.values].map((v, i) => v - grid.values[i]).filter(Number.isFinite);
+  const rmse = Math.sqrt(off.reduce((sum, v) => sum + v * v, 0) / off.length);
+  assert.ok(Math.abs(vip.fit.rmse - rmse) < 1e-3 * rmse, `${vip.fit.rmse} ${rmse}`);
+  assert.ok(Math.abs(vip.fit.max - Math.max(...off.map(Math.abs))) < 1e-3);
+  const ring = [[E0 + 70, N0 + 10], [E0 + 110, N0 + 10], [E0 + 110, N0 + 30], [E0 + 70, N0 + 30]];
+  assert.ok(Math.abs(run(grid, { select: 'vip' }, { method: 'thiessen', ring, grid: out }).stats.area - 670) < 131);
+});
+
+test('Alle Zellen und Ausreisser: Spitze durch den Median der Nachbarn ersetzt, Höchstzahl gemeldet', () => {
+  const plane = (x, y) => 500 + 0.2 * x + 0.1 * y;
+  const grid = gridOf(60, 40, 1, (x, y) => plane(x, y) + (x === 20.5 && y === 20.5 ? 50 : 0));
+  const { stats, facts, tin } = run(grid, { select: 'all', spike: 5 });
+  assert.deepEqual([stats.nodes, facts.removed], [2400, 1]);
+  assert.ok(Math.abs(createSampler(tin).at(E0 + 20.5, N0 + 20.5) - plane(20.5, 20.5)) < 0.2);
+  assert.throws(() => run(grid, { select: 'all', maxPoints: 2000 }), { code: 'too-many-cells' });
+});
+
 test('Tempo: 9 Mio. Zellen', () => {
   const grid = gridOf(3000, 3000, 0.5, (x, y) => hills(x, y) + Math.sin(x * 1.7) * Math.cos(y * 2.3) * 0.2);
   const start = performance.now();

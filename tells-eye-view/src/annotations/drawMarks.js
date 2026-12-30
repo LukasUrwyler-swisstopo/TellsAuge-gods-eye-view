@@ -4,6 +4,7 @@
  * lists its files. The board is the annotation engine's; voice marks are not
  * listed, only `manual` ones.
  */
+import { LAYER_COLOR } from '../data/layerColor.js';
 import { msg, t } from '../i18n/index.js';
 
 export const DRAW_COLORS = Object.freeze([
@@ -15,14 +16,14 @@ export const DRAW_COLORS = Object.freeze([
 ]);
 /** Each colour as drawn: the preview, the swatches and the drawn shape. */
 export const DRAW_COLOR_CSS = Object.freeze({
-  primary: '#8be9ff',
+  primary: LAYER_COLOR,
   amber: '#ffb547',
   cyan: '#39d0ff',
   green: '#5dff9f',
   red: '#ff6b6b',
 });
 export const DRAW_COLOR_NAMES = Object.freeze({
-  primary: msg('Primary'),
+  primary: msg('Ultramarine blue'),
   amber: msg('Amber'),
   cyan: msg('Cyan'),
   green: msg('Green'),

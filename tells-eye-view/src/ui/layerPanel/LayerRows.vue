@@ -28,6 +28,11 @@ const props = defineProps({
   onSlider: { type: Function, default: () => {} },
   // Unterzeilen (DSM-DIFF): (layerId, subId, 'toggle'|'remove'|'slider', value).
   onSublayer: { type: Function, default: () => {} },
+  // Rechte Maustaste ▸ "Layer entfernen"; `removed`: so viele Katalog-Layer sind
+  // entfernt (removedLayers.js), `onRestore` fügt sie wieder ein.
+  onRemove: { type: Function, default: () => {} },
+  removed: { type: Number, default: 0 },
+  onRestore: { type: Function, default: () => {} },
   // Basemap-Auswahl zuunterst ("Hintergrund Modelle", maps/basemapControl.js): die
   // wählbaren Karten; der Schalter "Dark Canvas" steht über der Suche. Fehlt
   // sie, entfällt der Abschnitt.
@@ -138,7 +143,7 @@ const entries = computed(() => {
 
 // ── Auswahl und Menü der rechten Maustaste (LayerMenu.vue) ──
 const display = useDisplayStore(applicationPinia());
-const call = { toggle: (id) => props.onToggle(id), zoom: (id) => props.onZoom(id), sublayer: (...args) => props.onSublayer(...args), move: (key, delta) => props.onMoveBy(key, delta) };
+const call = { toggle: (id) => props.onToggle(id), zoom: (id) => props.onZoom(id), sublayer: (...args) => props.onSublayer(...args), remove: (key) => props.onRemove(key), move: (key, delta) => props.onMoveBy(key, delta) };
 function choose(layerId, subId = null, key = null) {
   contents.selected = key ?? rowKey(layerId, subId);
   const id = hubIdOf(layerId, subId);
@@ -459,5 +464,15 @@ function moveBy(event, item, delta) {
         }}</span></button
       ></div
     ></template
+  ><div v-if="removed" class="data-toggle-row basemap-row data-toggle-row--top data-clear-row"
+    ><button
+      id="contents-restore-layers"
+      type="button"
+      class="data-clear-btn"
+      :title="t('Put the layers removed with the right mouse button back into the list')"
+      @click="onRestore()"
+      ><span class="material-symbols-outlined" aria-hidden="true">playlist_add</span
+      ><span class="data-name">{{ t('Put removed layers back ({n})', { n: removed }) }}</span></button
+    ></div
   >
 </template>

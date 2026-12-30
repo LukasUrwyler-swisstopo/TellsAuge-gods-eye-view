@@ -513,3 +513,42 @@ test('a layer with no feed in view says why instead of "never"', async () => {
     setLocale('en');
   }
 });
+
+test('"Layer entfernen": Katalog-Layer verlässt die Liste und lässt sich wieder einfügen, Ergebnisse werden gelöscht', async () => {
+  const { removedLayers } = await import('./layerPanel/removedLayers.js');
+  const { container, panel, layers, rowIds, restore } = await utilitiesFixture();
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const confirm = globalThis.confirm;
+  try {
+    removedLayers.set();
+    await panel._remove('flights', panel._generation);
+    await settle();
+    assert.deepEqual(rowIds(container), ['radio']);
+    assert.deepEqual(removedLayers.list(), ['flights']);
+    container.querySelector('#contents-restore-layers').click();
+    await settle();
+    assert.deepEqual(rowIds(container), ['flights', 'radio']);
+    assert.equal(container.querySelector('#contents-restore-layers'), null);
+    // Anderswo wieder eingeschaltet: die Zeile ist zurück.
+    await panel._remove('flights', panel._generation);
+    layers.find(({ id }) => id === 'flights').enabled = true;
+    panel._paint();
+    await settle();
+    assert.deepEqual(rowIds(container), ['flights', 'radio']);
+
+    // Ergebnisse: mehrere erst nach Rückfrage, eine Gruppe nur mit ihren Einträgen.
+    const gone = [];
+    panel._rowControlsFor = (id) => (id === 'radio' ? { groups: [{ id: 'g', ids: ['a', 'b'] }], sublayers: ['a', 'b', 'c'].map((sub) => ({ id: sub, onRemove: () => gone.push(sub) })) } : null);
+    globalThis.confirm = () => false;
+    await panel._remove('radio', panel._generation);
+    assert.deepEqual(gone, []);
+    globalThis.confirm = () => true;
+    await panel._remove('radio', panel._generation);
+    assert.deepEqual(gone, ['a', 'b', 'c']);
+    assert.equal(removedLayers.size, 0);
+  } finally {
+    globalThis.confirm = confirm;
+    removedLayers.set();
+    restore();
+  }
+});
