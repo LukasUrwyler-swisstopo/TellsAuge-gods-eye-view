@@ -40,6 +40,8 @@ export const PANE_TOOLS = Object.freeze(
     'pc-stats',
     'pc-section',
     'pc-tin',
+    'raster-tin',
+    'edit-tin',
     'vpc',
     // Simulationen (simulation/).
     'flood-sim',
@@ -169,13 +171,14 @@ export function useRibbonTools() {
 
   // DEM-Raster Tools: alles, was ein Höhenraster auswertet.
   // Reihenfolge (Vorgabe von Lukas): Hillshade, Neigung & Exposition, DSM-Differenz,
-  // dann Höhenprofil, Höhenlinien, Punkt-Höhen-Zeitreihe, Zonenstatistik.
+  // dann Höhenprofil, Höhenlinien, TIN, Punkt-Höhen-Zeitreihe, Zonenstatistik.
   const heights = computed(() => [
     gisTool('hillshade', 'landscape', t('Hillshade'), t('Shaded relief of a height raster (sun azimuth and altitude, multidirectional)')),
     gisTool('slope-aspect', 'elevation', t('Slope & aspect'), t('Slope in degrees or percent, or aspect, from a height raster')),
     dsmDiffTool$(),
     profileTool$(),
     gisTool('contours', 'waves', t('Contour lines'), t('Contour lines from a height raster in the map view or a drawn area')),
+    gisTool('raster-tin', 'change_history', 'TIN', t('Triangulated irregular network from a DSM or DTM raster: important points (VIP) or Z tolerance')),
     gisTool('point-series', 'trending_down', t('Point height time series'), t('Height at a point in all flights, with trend (Sen) and significance – e.g. a sinking glacier')),
     gisTool('zonal-stats', 'query_stats', t('Zonal statistics'), t('Heights, area and volume of a raster inside a drawn area')),
   ]);
@@ -183,7 +186,7 @@ export function useRibbonTools() {
   // DEM-PointCloud Tools: rastern, TIN, Statistik, Querprofil, virtuelle Punktwolke (VPC).
   const pointcloud = computed(() => [
     gisTool('pc-dsm', 'blur_on', t('Rasterize point cloud'), t('DSM, lowest/mean point or point density per cell from a COPC point cloud')),
-    gisTool('pc-tin', 'change_history', 'TIN', t('Triangulation of a point cloud (Delaunay or Thiessen) with thresholds: height raster and triangles')),
+    gisTool('pc-tin', 'change_history', 'TIN', t('Triangulation of a point cloud (Delaunay or Thiessen) with thresholds, also with important points only (VIP): editable TIN and height raster')),
     gisTool('pc-stats', 'scatter_plot', t('Point cloud statistics'), t('Points, density, heights and classes of a point cloud inside a drawn area')),
     gisTool('pc-section', 'ssid_chart', t('Cross-section'), t('Section through a point cloud along a line: terrain, vegetation and buildings from the side, coloured by class or height')),
     gisTool('vpc', 'stacks', t('Virtual point cloud'), t('All point clouds of the map view as one virtual point cloud (VPC) for QGIS and PDAL')),
@@ -248,6 +251,8 @@ export function useRibbonTools() {
       },
       // Eine Gruppe "Create/Edit Features": danach die Werkzeuge zum Editieren.
       ...edit.value,
+      // TINs aus dem Contents Pane (Vorgabe von Lukas, 2026-12-30).
+      gisTool('edit-tin', 'tune', t('Edit TIN'), t('Change a TIN with points, breaklines (hard or soft) and polygons: water surface, erase, clip')),
     ];
   });
 

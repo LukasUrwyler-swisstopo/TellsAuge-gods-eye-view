@@ -60,6 +60,15 @@ export function unpackLines({ heads, xy, size = 2 }) {
   });
 }
 
+/** Netz eines TIN: gleich lange Reihen, Verweise im Bereich. */
+const checkTin = (tin) => {
+  const faces = tin?.inside?.length;
+  const nodes = tin?.x?.length;
+  const good = faces > 0 && nodes > 2 && tin.y?.length === nodes && tin.z?.length === nodes && tin.tag?.length === faces && [tin.tri, tin.nbr, tin.edge].every((list) => list?.length === 3 * faces) && [tin.ox, tin.oy].every(Number.isFinite) && tin.unit > 0;
+  if (!good || tin.tri.some((v) => v >= nodes) || tin.nbr.some((f) => f < -1 || f >= faces)) throw new Error('tin');
+  return tin;
+};
+
 const checkGrid = (grid) => {
   if (!grid?.values || grid.values.length !== grid.width * grid.height || !(grid.res > 0)) throw new Error('grid');
   return grid;
@@ -86,7 +95,7 @@ export async function captureProject(app) {
   const results = [];
   for (const { id } of analysis?.getResults?.() ?? []) {
     // Ohne abgeleitete Werte (Schummerung, Lage in Grad).
-    const { fn: _fn, shade: _shade, lonLat: _lonLat, box: _box, faceWidth: _faceWidth, lines, origin, id: _id, created: _created, ...entry } = analysis.getResultById(id);
+    const { fn: _fn, shade: _shade, lonLat: _lonLat, box: _box, faceWidth: _faceWidth, cache: _cache, lines, origin, id: _id, created: _created, ...entry } = analysis.getResultById(id);
     results.push({ ...entry, origin: await resolveOrigin(origin), lines: lines ? packLines(lines) : null });
   }
   const map = app.map2d;
@@ -249,6 +258,7 @@ export async function restoreProject(app, state, { onProgress = () => {} } = {})
       const next = { ...saved, lines: saved.lines ? unpackLines(saved.lines) : null };
       await crsFor(saved.grid?.epsg ?? saved.epsg ?? 2056, { fetchImpl });
       if (saved.kind === 'grid') checkGrid(saved.grid);
+      if (saved.kind === 'tin') checkTin(saved.tin);
       if (saved.kind === 'function') {
         const { importId, layerId = null, href, params, clip, ring = null } = saved.recipe;
         const own = layerId ? dataManager.layers.get(layerId)?.module?.rasterSource?.() : importId ? imports.sourceOf(importIds.get(importId)) : null;

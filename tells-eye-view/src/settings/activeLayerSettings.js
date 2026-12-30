@@ -4,6 +4,7 @@ import { createEyeDomeLighting } from '../layers/swissSpecialFlights/eyeDomeLigh
 import { rampCss } from '../data/colorRamps.js';
 import { cssColor, rgbHex, schemeLegend } from '../geoprocessing/diffClasses.js';
 import { styleFromControl, vectorItems } from '../features/symbologyItems.js';
+import { TIN_PARTS, tinControls } from '../gisTools/tinStyle.js';
 import { layerNameForId, localizeLayerName } from '../ui/layerNames.js';
 
 /**
@@ -14,6 +15,8 @@ import { layerNameForId, localizeLayerName } from '../ui/layerNames.js';
  *   Klassierung und Beschriftung (features/symbologyItems.js).
  * - Rechenergebnisse: Farbverlauf und Wertebereich bzw. Linienfarbe, -breite
  *   und Beschriftung der Höhenlinien.
+ * - TIN: Punkte, Höhenlinien, Kanten und Oberfläche, je mit Klassen und
+ *   Klassengrenzen (gisTools/tinStyle.js).
  * - Alle übrigen: Transparenz und die Regler ihrer Zeile im Contents Pane.
  * - Punktwolken (Spezialbefliegungen, importierte COPC): Farbton,
  *   Punktgrösse, Ausdünnung, Schattierung (Eye-Dome-Lighting wie Potree; eine
@@ -115,11 +118,17 @@ const transparencyControl = (opacity, param = 'opacity') => {
 };
 const optionsWithNames = () => [...rampOptions(), { value: 'rdbu', label: t('Red – white – blue') }];
 
-/** Rechenergebnisse (gisTools/analysisLayer.js): Raster und Höhenlinien. */
-function resultItems(module) {
+/** Rechenergebnisse (gisTools/analysisLayer.js): Raster, Höhenlinien und TIN. `parts`: gewählter Teil je TIN. */
+function resultItems(module, parts) {
   return (module?.styles?.() ?? []).map((entry) => {
     const controls = [];
-    if (entry.kind === 'lines') {
+    if (entry.kind === 'tin') {
+      const part = parts.get(entry.id) ?? 'surface';
+      controls.push(
+        { param: '@part', type: 'segmented', stacked: true, label: t('Symbology using'), value: part, options: Object.entries(TIN_PARTS).map(([value, label]) => ({ value, label: `${entry.symbology[value].on ? '● ' : ''}${t(label)}`, title: entry.symbology[value].on ? t('Shown on the map') : t('Not shown') })) },
+        ...tinControls(entry.symbology, entry.look, part, optionsWithNames()),
+      );
+    } else if (entry.kind === 'lines') {
       controls.push(
         { param: 'color', type: 'color', label: t('Line colour'), value: entry.color },
         { param: 'lineWidth', type: 'slider', label: t('Line width'), min: 0.5, max: 6, step: 0.5, value: entry.lineWidth, text: `${formatNumber(entry.lineWidth)} px` },
@@ -145,7 +154,7 @@ function resultItems(module) {
       }
     }
     controls.push(transparencyControl(entry.opacity ?? 1));
-    return { key: `result:${entry.id}`, kind: 'result', name: entry.name, group: t('Temporary layers'), icon: entry.mesh ? 'change_history' : entry.kind === 'lines' ? 'waves' : 'grid_on', controls };
+    return { key: `result:${entry.id}`, kind: 'result', name: entry.name, group: t('Temporary layers'), icon: entry.mesh || entry.kind === 'tin' ? 'change_history' : entry.kind === 'lines' ? 'waves' : 'grid_on', controls };
   });
 }
 
@@ -230,8 +239,8 @@ const withPalette = (controls, cog) =>
   cog?.palette ? controls.map((control) => (control.param === 'ramp' ? { ...control, options: [{ value: 'palette', label: t('Colours of the file') }, ...control.options] } : control)) : controls;
 
 /** Die eingeschalteten Layer mit Reglern. */
-export function activeLayerItems(dataManager, { hub = null, scopes = new Map() } = {}) {
-  const items = [...vectorItems(hub, scopes, rampOptions()), ...resultItems(dataManager?.layers?.get(ANALYSIS_ID)?.module)];
+export function activeLayerItems(dataManager, { hub = null, scopes = new Map(), parts = new Map() } = {}) {
+  const items = [...vectorItems(hub, scopes, rampOptions()), ...resultItems(dataManager?.layers?.get(ANALYSIS_ID)?.module, parts)];
   for (const [id, entry] of dataManager?.layers ?? []) {
     const module = entry?.module;
     if (!module || id === ANALYSIS_ID || id === IMPORTED_LAYERS_ID || !dataManager.isEnabled?.(id)) continue;
@@ -272,9 +281,11 @@ export function initActiveLayerSettings({ viewer = null, dataManager, hub = null
   const edl = viewer ? edlFactory(viewer) : null;
   /** Vektor-Layer, bei denen die Regler nur für die Auswahl gelten. */
   const scopes = new Map();
+  /** TIN: welcher Teil (Punkte, Höhenlinien, Kanten, Oberfläche) offen ist. */
+  const parts = new Map();
 
   function present() {
-    const items = activeLayerItems(dataManager, { hub, scopes });
+    const items = activeLayerItems(dataManager, { hub, scopes, parts });
     // Schattierung der Punktwolken: die stärkste der eingeschalteten.
     const strongest = items
       .filter((item) => item.kind === 'pointcloud')
@@ -301,7 +312,9 @@ export function initActiveLayerSettings({ viewer = null, dataManager, hub = null
       const module = moduleOf(ANALYSIS_ID);
       const range = module?.styles?.().find((entry) => entry.id === id)?.range;
       const number = Number(value);
-      if (param === 'opacity') module?.updateResult?.(id, { opacity: 1 - number / 100 });
+      if (param === '@part') parts.set(id, value);
+      else if (param.includes('.')) module?.updateResult?.(id, { symbology: [param, value] });
+      else if (param === 'opacity') module?.updateResult?.(id, { opacity: 1 - number / 100 });
       else if (param === 'min' || param === 'max') {
         const next = param === 'min' ? [number, range?.[1]] : [range?.[0], number];
         if (next.every(Number.isFinite) && next[1] > next[0]) module?.updateResult?.(id, { range: next });

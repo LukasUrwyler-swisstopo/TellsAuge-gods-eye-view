@@ -92,10 +92,31 @@ const nameOf = (item, control) => `${item.name} · ${control.label}`;
               <input type="checkbox" :checked="control.value" :disabled="control.disabled" @change="set(item, control, $event.target.checked)" />
               <span>{{ control.label }}</span>
             </label>
-            <div v-else-if="control.type === 'segmented'" class="symbology-row">
+            <div v-else-if="control.type === 'segmented'" class="symbology-row" :class="{ 'is-stacked': control.stacked }">
               <span class="symbology-label">{{ control.label }}</span>
               <UiSegmented class="symbology-seg symbology-wide" item-class="symbology-seg-item" keyboard="none" :label="nameOf(item, control)" :options="control.options" :model-value="control.value" @update:model-value="set(item, control, $event)" />
             </div>
+            <!-- Klassengrenzen wie in ArcGIS Pro: Symbol, Obergrenze, Beschriftung -->
+            <table v-else-if="control.type === 'breaks'" class="symbology-breaks" :aria-label="nameOf(item, control)">
+              <caption>{{ control.label }}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{{ t('Symbol') }}</th>
+                  <th v-if="control.rows[0]?.upperParam" scope="col">{{ t('Upper value') }}</th>
+                  <th scope="col">{{ t('Label') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in control.rows" :key="row.colorParam">
+                  <td><input type="color" :value="row.color" :aria-label="`${row.label} · ${t('Colour')}`" @change="set(item, { param: row.colorParam }, $event.target.value)" /></td>
+                  <td v-if="row.upperParam">
+                    <span v-if="row.fixed">{{ row.upper }}</span>
+                    <input v-else type="number" step="any" :value="row.upper" :aria-label="`${row.label} · ${t('Upper value')}`" @change="set(item, { param: row.upperParam }, $event.target.value)" />
+                  </td>
+                  <td translate="no">{{ row.label }}</td>
+                </tr>
+              </tbody>
+            </table>
             <button v-else-if="control.type === 'button'" type="button" class="symbology-button" @click="set(item, control, null)">
               <span v-if="control.icon" class="material-symbols-outlined" aria-hidden="true">{{ control.icon }}</span>{{ control.label }}
             </button>

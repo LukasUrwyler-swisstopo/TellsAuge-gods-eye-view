@@ -18,6 +18,7 @@ wählen, Layer einschalten, durch die Jahre gehen, rechnen, exportieren.
 | **17 Jahre Spezialbefliegungen** | Gletscher (GLAMOS) und Naturereignisse (Rapid Mapping) seit 2009: Orthofotos, Oberflächenmodelle und Punktwolken auf einer Zeitachse |
 | **Veränderung messen** | DSM-Differenz, Höhenprofil über alle Jahre, Zeitreihe an einem Punkt mit Trend, Zonenstatistik mit Volumen |
 | **Naturgefahren simulieren** | [Hochwasser](#hochwasser) mit aktuellen Messwerten von BAFU und MeteoSchweiz; [Bergsturz](#bergsturz) mit 3D-Animation von Sturzmasse, Blöcken und Staub. In der Schweiz und [weltweit](#simulieren-ausserhalb-der-schweiz) |
+| **TIN erstellen und bearbeiten** | [TIN](#tin) aus Höhenraster (VIP, Z-Toleranz) oder Punktwolke, Symbology mit Punkten, Höhenlinien, Kanten und Oberfläche, [Edit TIN](#edit-tin) |
 | **Punktwolken auswerten** | COPC im Browser: rastern, [TIN](#tin) (Delaunay, Thiessen), Dichte und Klassen, Querprofil, virtuelle Punktwolke |
 | **Arbeiten wie im Desktop-GIS** | Contents Pane, Attributtabelle, Selektion nach Lage und Attribut, Editieren mit Fangen, Symbolisierung, 2D-Karte in LV95 und weiteren Projektionen |
 | **Ergebnisse weitergeben** | Berichte als PDF, Karten mit LV95-Netz, Export als COG, GeoTIFF, Shapefile, GeoJSON, DXF, LAS und weitere, mit Metadaten für QGIS |
@@ -68,7 +69,7 @@ Layer je Produkt, eine Zeitachse über alle Befliegungen und LV95 / LN02 als Bez
 - [Werkzeuge](#werkzeuge)
   - [STAC-Suche](#stac-suche)
   - [Hochwasser](#hochwasser) und [Bergsturz](#bergsturz), auch [weltweit](#simulieren-ausserhalb-der-schweiz)
-  - [Höhenprofil](#höhenprofil), [DSM-Differenz](#dsm-differenz), [TIN](#tin)
+  - [Höhenprofil](#höhenprofil), [DSM-Differenz](#dsm-differenz), [TIN](#tin), [Edit TIN](#edit-tin)
   - [Perimeter und Ergebnisse](#perimeter-und-ergebnisse)
 - [Bezugssysteme und Methoden](#bezugssysteme-und-methoden)
 - [Installation und Start](#installation-und-start)
@@ -164,6 +165,7 @@ Werkzeug schliesst das vorherige.
 | | **Swipe** | Links und rechts einer verschiebbaren Linie vergleichen, auf dem Globus und in 2D: je Seite alle eingeschalteten Layer frei kombinierbar, dazu eine einzelne Aufnahme |
 | Selection | | Features von Hand, **nach Attribut** oder **nach Lage** auswählen (schneiden, berühren, innerhalb, enthalten, Abstand; Begriffe nach OGC Simple Features / DE-9IM, mit einstellbarer Toleranz) |
 | Create/Edit Features | | Eigene Layer anlegen, zeichnen und bearbeiten, mit Fangen an Stützpunkten und Kanten |
+| | **Edit TIN** | TIN mit Punkten, Bruchkanten und Polygonen ändern (hart/weich, Replace, Erase, Clip), mit Rückgängig |
 | Attributtabelle | | Attribute ansehen, Felder bearbeiten und berechnen, Statistik als Grafik |
 | DEM-Raster Tools | **Hillshade** | Reliefschattierung mit wählbarem Sonnenstand, auch multidirektional |
 | | **Neigung & Exposition** | Neigung in Grad oder Prozent, Exposition in Grad |
@@ -172,8 +174,9 @@ Werkzeug schliesst das vorherige.
 | | **Höhenlinien** | Aus einem Höhenraster im Ausschnitt oder in einem Polygon |
 | | **Punkt-Höhen-Zeitreihe** | Höhe eines Punkts in allen Befliegungen, mit Trend (Sen) und Signifikanz |
 | | **Zonenstatistik** | Höhen, Fläche und Volumen in einem Polygon, auch gegen ein Referenz-DSM; Bericht als Pop-up und PDF mit Kennzahlen (NMAD, Perzentile), Histogramm, Anteilen je Höhenklasse, Karte und Methode |
+| | **TIN** | TIN aus einem DSM- oder DTM-Raster: wichtige Punkte nach VIP und/oder Z-Toleranz |
 | DEM-PointCloud Tools | **Punktwolke rastern** | DSM, tiefster oder mittlerer Punkt oder Punktdichte je Zelle |
-| | **TIN** | Dreiecksnetz (Delaunay) oder Thiessen-Polygone mit Schwellenwerten: Höhenraster und Flächen als Layer |
+| | **TIN** | Dreiecksnetz (Delaunay) oder Thiessen-Polygone mit Schwellenwerten, auf Wunsch mit VIP-Auswahl: TIN, Höhenraster und Flächen als Layer |
 | | **Statistik, Querprofil** | Dichte, Höhen und Klassen in einem Polygon; Schnitt entlang einer Linie |
 | | **Virtuelle Punktwolke** | Alle Punktwolken im Ausschnitt als VPC für QGIS und PDAL |
 | Simulationen | **Hochwasser** | Wasser aus Quellen oder Regen über einem Höhenmodell: Tiefe, Geschwindigkeit, Intensität, Ankunftszeit |
@@ -346,11 +349,66 @@ in UTM.
 
 ### TIN
 
-Aus den Punkten einer Punktwolke entsteht ein Dreiecksnetz (**Delaunay**) oder ein Netz aus
-**Thiessen-Polygonen** (Voronoi). Schwellenwerte für Kantenlänge, Neigung, Ausreisser und
+**Aus einem Höhenraster** (DEM-Raster Tools). Nicht jede Zelle wird ein Punkt des Netzes, sondern
+nur die wichtigen; beide Verfahren lassen sich kombinieren:
+
+- **VIP** (Very Important Points): Eine lokale Regression schätzt die Höhe jeder Zelle aus ihren
+  Nachbarn. Weicht die tatsächliche Höhe um mindestens den Schwellenwert ab, kommt der Punkt ins
+  TIN. Leer = automatisch, die wichtigsten 10 %. Nach Chen & Guevara (1987).
+- **Z-Toleranz:** Punkte kommen dazu, bis das TIN nirgends weiter als die Toleranz vom Raster
+  abweicht (Greedy Insertion nach Garland & Heckbert 1995), wie «Raster To TIN» in ArcGIS Pro.
+- **Grenzen:** Vorgabe höchstens 1 500 000 Punkte, möglich sind 4 Mio. Das Ergebnis nennt die
+  erreichte Abweichung (RMSE und Maximum) gegenüber dem Raster.
+
+**Aus einer Punktwolke** (DEM-PointCloud Tools) entsteht ein Dreiecksnetz (**Delaunay**) oder ein
+Netz aus **Thiessen-Polygonen** (Voronoi). VIP lässt sich auch hier zuschalten. Schwellenwerte für Kantenlänge, Neigung, Ausreisser und
 Höhentoleranz halten falsche Dreiecke fern, z. B. über Lücken oder am Rand. Ausgegeben werden ein
 Höhenraster und, bis 200 000 Flächen, die Dreiecke bzw. Zellen als Layer, exportierbar auch als
 3D-Shapefile. Gelesen wird etwas über den Perimeter hinaus, damit das Netz am Rand stimmt.
+
+**TIN verbessern** (optional, bei beiden Werkzeugen): Linien, Punkte und Polygone haben je ein eigenes
+Feld. Alle, einzelne oder keine lassen sich wählen, aus einem Layer oder gezeichnet, auch mehrere je Art.
+
+- **3D:** Es gelten die Höhen der Stützpunkte. **2D:** Höhe eingeben oder aus einem Attributfeld
+  nehmen. Sind in einem Layer beide gemischt, gilt die eingegebene Höhe nur für die Features ohne
+  eigene. Eine Höhe 0 an allen Stützpunkten zählt als 2D.
+- **Linien** werden Bruchkanten, **Punkte** weitere Knoten.
+- **Polygone** korrigieren: **Replace** (konstante Höhe, z. B. See), **Erase** (Loch), **Clip** (nur das
+  Innere behalten) oder Umriss als Bruchkante.
+- Eine Wasserfläche füllt auch Lücken, etwa wo der Laser vom Wasser nicht zurückkam, und wird mit
+  dem Ufer verbunden. Zugeschnitten wird erst danach.
+
+Höhen in Dateien bleiben beim Import erhalten (GeoJSON, KML/KMZ, GPX, Shapefile Z).
+
+**Symbology.** Ein TIN ist ein eigener Layer unter «Temporäre Layer». Vier Teile lassen sich einzeln
+einschalten und einstellen:
+
+| Teil | Darstellen nach |
+| --- | --- |
+| **Punkte** | einfach oder nach Höhe |
+| **Höhenlinien** | einfach oder nach Höhe, mit Äquidistanz, Zähllinien und Beschriftung |
+| **Kanten** | einfach oder nach Kantentyp (hart, weich, Rand) |
+| **Oberfläche** | einfach, Höhe, Neigung, Exposition oder Kennwerte, mit Schattierung |
+
+Bei Klassen sind Methode (Jenks, Quantile, gleiche oder feste Intervalle, Standardabweichung,
+manuell), Anzahl, Farbschema und jede Klassengrenze wählbar.
+
+### Edit TIN
+
+Verbessert ein TIN aus dem Contents Pane mit denselben drei Feldern: Linien, Punkte und Polygone,
+einzeln oder zusammen, gezeichnet oder aus einem Layer. **Übernehmen** rechnet alles Gewählte in einem
+Schritt und wählt es danach ab; **Rückgängig** nimmt den Schritt zurück und wählt es wieder, zum
+Anpassen. Ein Höhenraster, das zum TIN gehört, wird nachgeführt.
+
+| Mit | Bearbeitung |
+| --- | --- |
+| **Punkten** | Punkte mit Höhe einfügen, Höhe ändern, Punkte löschen |
+| **Linien** | Bruchkante, **hart** (scharfer Knick) oder **weich** (sanfter Übergang) |
+| **Polygonen** | **Replace** (konstante Höhe, z. B. See), **Umriss als Bruchkante**, **Erase**, **Clip**, Kennwert zuweisen, Punkte im Innern löschen |
+
+Punkte, Linien und Polygone dürfen 2D sein: Dann fragt das Werkzeug nach der Höhe. Sie kommt aus
+der Geometrie, einem Attributfeld, einer eingegebenen Zahl, einem Versatz oder dem
+TIN selbst, bei Wasserflächen auch als tiefste Höhe am Umriss.
 
 ### STAC - Item/Asset
 
@@ -560,7 +618,7 @@ TellsAuge/
 ├─ stac-monitor/             STAC-Monitor (eigenes Tool, auch als Tkinter-GUI nutzbar)
 ├─ tells-eye-view/           die App: Mod von God's Eye View (Vue 3, CesiumJS, Vite)
 │  ├─ src/geoprocessing/     Höhenprofil, DSM-Differenz, Swipe, Messen, Export
-│  ├─ src/gisTools/          STAC-Suche, Raster- und Punktwolken-Werkzeuge, TIN, Zonenstatistik
+│  ├─ src/gisTools/          STAC-Suche, Raster- und Punktwolken-Werkzeuge, TIN und Edit TIN, Zonenstatistik
 │  ├─ src/simulation/        Hochwasser und Bergsturz (Rechenkern für CPU und GPU)
 │  ├─ src/layers/swissSpecialFlights/   Layer der Spezialbefliegungen (STAC, COG, COPC)
 │  ├─ src/data/              COG-Leser, LV95/LN02-Transformationen

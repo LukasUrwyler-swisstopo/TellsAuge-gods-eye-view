@@ -67,6 +67,11 @@ function optionBlocks(options = []) {
       </div>
       <template v-for="(field, i) in fields" :key="field.id">
         <h4 v-if="inWindow && field.advanced && tab === 'parameter' && !fields[i - 1]?.advanced" class="tool-window-heading">{{ t('Advanced settings') }}</h4>
+        <!-- Feld mit `heading`: beginnt einen Abschnitt des Formulars. -->
+        <template v-if="field.heading">
+          <h4 class="tool-window-heading">{{ field.heading }}</h4>
+          <p v-if="field.headingHint" class="tool-pane-note">{{ field.headingHint }}</p>
+        </template>
         <!-- Auswahl mit `hover`: die Aktion erhält den Eintrag unter dem Zeiger (null = keiner). -->
         <div v-if="field.type === 'select' && field.hover" class="draw-export-field">
           <span>{{ field.label }}</span>

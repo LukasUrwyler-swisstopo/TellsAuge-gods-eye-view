@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { delaunay, inCircle } from './delaunay.js';
-import { buildTin, clipToConvex, createThinner, facesToLines } from './tin.js';
+import { buildTin, createThinner, tinToLines } from './tin.js';
+import { clipToConvex } from './tinEdit.js';
+import { meshFaults } from './tinMesh.js';
 
 /** Sortierte, eindeutige Punkte. */
 function sorted(list) {
@@ -63,11 +65,12 @@ const grid = (a, b, res) => ({ originX: 2_600_000 + a, originY: 1_200_000 + b, w
 
 test('TIN: eine schiefe Ebene kommt genau heraus, Flächen am Perimeter zugeschnitten', () => {
   const points = cloud(4000, 100);
-  const { values, faces, stats } = buildTin(points, { ring: box(20, 80), grid: grid(20, 80, 1), maxFaces: 1e5 });
+  const { values, tin, stats } = buildTin(points, { ring: box(20, 80), grid: grid(20, 80, 1) });
+  assert.deepEqual(meshFaults(tin), []);
   values.forEach((v, i) => assert.ok(Math.abs(v - plane(2_600_020.5 + (i % 60), 1_200_079.5 - Math.floor(i / 60))) < 2e-3));
   assert.ok(Math.abs(stats.area - 3600) < 1e-3);
   assert.ok(Math.abs(stats.surface / stats.area - Math.sqrt(1 + 0.25 + 0.0625)) < 1e-4);
-  const lines = facesToLines(faces);
+  const lines = tinToLines(tin);
   assert.equal(lines.length, stats.faces);
   for (const { coords } of lines) for (const [e, n, h] of coords) assert.ok(e > 2_600_019.999 && e < 2_600_080.001 && n > 1_200_019.999 && n < 1_200_080.001 && Math.abs(h - plane(e, n)) < 5e-3);
   // Ein L als Perimeter: strenger Schnitt auch bei einspringender Ecke.

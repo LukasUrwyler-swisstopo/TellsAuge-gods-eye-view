@@ -328,6 +328,7 @@ export function createApplicationTools({
   // Zuschneiden in den rechnenden Werkzeugen: dieselben Polygone; ein neuer Perimeter wird eine Zeichnung.
   const perimeterName = initPerimeterName({ publish: geoPublisher('perimeterName'), connect: connectDisplay });
   defer(() => perimeterName.destroy());
+  const SKETCH_TYPES = { line: 'LineString', point: 'Point' };
   const clipAreas = createClipAreas({
     base: featureAreas,
     board: annotations,
@@ -335,7 +336,7 @@ export function createApplicationTools({
     askName: perimeterName.ask,
     sketchArea: (options) => gisTools.sketchArea(options),
     showPerimeter: (area) => perimeterPainter?.show(area),
-    onSketch: (active) => displayStore.publishGeo('clipSketch', active ? {} : null),
+    onSketch: (active, mode) => displayStore.publishGeo('clipSketch', active ? { type: SKETCH_TYPES[mode] ?? 'Polygon' } : null),
     toast,
   });
   const geoTools = [
@@ -557,7 +558,7 @@ export function createApplicationTools({
         () => displayStore.probe?.active,
         () => displayStore.gisTools?.['point-series']?.picking || displayStore.gisTools?.['flood-sim']?.picking,
         () => Boolean(displayStore.assetPick),
-        () => Boolean(displayStore.gisTools?.['stac-search']?.sketching || displayStore.clipSketch),
+        () => displayStore.clipSketch?.type ?? (displayStore.gisTools?.['stac-search']?.sketching ? 'Polygon' : null),
       ],
       ([drawActive, drawShape, measureOpen, measureMode, probeActive, seriesPicking, assetPicking, areaSketching]) => {
         if (assetPicking)
@@ -565,7 +566,7 @@ export function createApplicationTools({
         else if (seriesPicking)
           map2d.setTool({ kind: 'probe', onClick: (lonLat) => gisTools.pickAt(lonLat) });
         else if (areaSketching)
-          map2d.setTool({ kind: 'perimeter', type: 'Polygon', onDone: (coordinates) => gisTools.sketchLonLat(coordinates) });
+          map2d.setTool({ kind: 'perimeter', type: areaSketching, onDone: (coordinates) => gisTools.sketchLonLat(coordinates) });
         else if (drawActive)
           map2d.setTool({
             kind: 'draw',

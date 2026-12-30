@@ -3,13 +3,14 @@ import { signedArea2 } from '../export/features.js';
 
 /**
  * @file Shapefile-Leser (ESRI Shapefile Technical Description, 1998) ohne
- * Zusatzbibliothek: .shp und .dbf zu GeoJSON in WGS 84. Z- und M-Werte fallen
- * weg wie bei jedem Vektor-Import. Gegenstück: export/shapefile.js.
+ * Zusatzbibliothek: .shp und .dbf zu GeoJSON in WGS 84. Z-Werte bleiben als
+ * dritte Koordinate, M-Werte fallen weg. Gegenstück: export/shapefile.js.
  * @module import/shapefileReader
  */
 
 /** 1 Punkt, 3 Linie, 5 Polygon, 8 Mehrfachpunkt; +10 mit Z, +20 mit M. */
 const baseType = (type) => type % 10;
+const hasZ = (type) => type > 10 && type < 20;
 
 /** Datensätze einer .shp: Typ, Lage im Puffer, Rechteck und Umfang, noch ohne Koordinaten. */
 export function shapeRecords(shp) {
@@ -27,13 +28,15 @@ export function shapeRecords(shp) {
     const f64 = (offset) => view.getFloat64(start + offset, true);
     if (type && base === 1) {
       const [x, y] = [f64(4), f64(12)];
-      records.push({ index, base, start, box: [x, y, x, y], parts: 1, points: 1 });
+      records.push({ index, base, start, box: [x, y, x, y], parts: 1, points: 1, z: hasZ(type) && start + 28 <= end ? 20 : null });
     } else if (type && [3, 5, 8].includes(base)) {
       const multi = base === 8;
       const parts = multi ? 1 : view.getInt32(start + 36, true);
       const points = view.getInt32(start + (multi ? 36 : 40), true);
       if (parts < 0 || points < 0 || start + (multi ? 40 : 44 + 4 * parts) + 16 * points > end) throw new Error('Damaged shapefile');
-      if (points) records.push({ index, base, start, box: [f64(4), f64(12), f64(20), f64(28)], parts: multi ? points : parts, points });
+      // Nach den Lagen: tiefste und höchste Höhe, dann je Punkt eine.
+      const z = (multi ? 40 : 44 + 4 * parts) + 16 * points + 16;
+      if (points) records.push({ index, base, start, box: [f64(4), f64(12), f64(20), f64(28)], parts: multi ? points : parts, points, z: hasZ(type) && start + z + 8 * points <= end ? z : null });
     }
     at = end;
     index += 1;
@@ -70,11 +73,17 @@ function polygons(rings) {
 /** Die Geometrie eines Datensatzes, Koordinaten mit `project` nach [Länge, Breite]. */
 export function shapeGeometry(shp, record, project) {
   const view = new DataView(shp.buffer, shp.byteOffset, shp.byteLength);
-  const { base, start, points } = record;
+  const { base, start, points, z = null } = record;
   const read = (offset, count) =>
-    Array.from({ length: count }, (_, i) => [view.getFloat64(start + offset + i * 16, true), view.getFloat64(start + offset + i * 16 + 8, true)]);
-  if (base === 1) return { type: 'Point', coordinates: project(...read(4, 1)[0]) };
-  const map = (list) => list.map(([x, y]) => project(x, y));
+    Array.from({ length: count }, (_, i) => {
+      const at = [view.getFloat64(start + offset + i * 16, true), view.getFloat64(start + offset + i * 16 + 8, true)];
+      const height = z === null ? Number.NaN : view.getFloat64(start + z + i * 8, true);
+      // Kleiner als -10^38 heisst in Shapefiles "kein Wert".
+      return Number.isFinite(height) && Math.abs(height) <= 1_000_000 ? [...at, height] : at;
+    });
+  const place = ([x, y, ...height]) => [...project(x, y), ...height];
+  if (base === 1) return { type: 'Point', coordinates: place(read(4, 1)[0]) };
+  const map = (list) => list.map(place);
   if (base === 8) return { type: 'MultiPoint', coordinates: map(read(40, points)) };
   const from = Array.from({ length: record.parts }, (_, i) => view.getInt32(start + 44 + 4 * i, true));
   const all = read(44 + 4 * record.parts, points);

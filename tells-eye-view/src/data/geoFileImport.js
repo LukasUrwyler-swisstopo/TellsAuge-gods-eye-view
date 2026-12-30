@@ -911,7 +911,9 @@ export function gpxToGeoJson(
         features: features.length,
         positions,
       });
-    return [lon, lat];
+    const text = childText(el, 'ele');
+    const ele = text ? Number(text) : Number.NaN;
+    return Number.isFinite(ele) && Math.abs(ele) <= 1_000_000 ? [lon, lat, ele] : [lon, lat];
   };
   const add = (name, geometry) => {
     if (features.length >= maxFeatures)
@@ -1524,7 +1526,7 @@ export async function loadGeoFile(
     format,
     entityCount,
     removed,
-    vector: () => (vector ||= entityFeatures(dataSource)),
+    vector: () => (vector ||= entityFeatures(dataSource, new Map((groundPins.get(dataSource) ?? []).map(({ entity, original }) => [entity, original])))),
     revoke,
     mount: () => pins.mount(),
     refreshGround: (refreshSignal) =>

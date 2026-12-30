@@ -577,7 +577,8 @@ export function createFeatureHub() {
           }
         for (const entry of list) {
           const layer = layers.get(entry.id);
-          if (!layer) add({ id: entry.id, kind: 'result', name: entry.name, visible: entry.visible, adopted: false, editable: false, features: null, load: entry.features });
+          if (!layer) add({ id: entry.id, kind: 'result', name: entry.name, visible: entry.visible, version: entry.version, adopted: false, editable: false, features: null, load: entry.features });
+          else if (layer.version !== entry.version) Object.assign(layer, { visible: entry.visible, name: entry.name, version: entry.version, features: null, load: entry.features });
           else if (layer.visible === entry.visible && layer.name === entry.name) continue;
           else Object.assign(layer, { visible: entry.visible, name: entry.name });
           touched = true;

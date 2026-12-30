@@ -56,7 +56,7 @@ export function autoInterval(range) {
 }
 
 /** Gemeinsamer Ablauf: Quelle laden (mit Fortschritt), abbrechbar. */
-function createRunner(present) {
+export function createRunner(present) {
   let controller = null;
   return {
     get busy() {

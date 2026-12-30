@@ -14,6 +14,8 @@ import { createPointCloudSectionTool } from './pointCloudSection.js';
 import { createStacSearchTool } from './stacSearchTool.js';
 import { createTerrainTool } from './terrainTools.js';
 import { createTinTool } from './tinTool.js';
+import { createRasterTinTool } from './rasterTinTool.js';
+import { createEditTinTool } from './editTinTool.js';
 import { createVpcTool } from './vpcTool.js';
 import { createFloodTool } from '../simulation/floodTool.js';
 import { createSlideTool } from '../simulation/slideTool.js';
@@ -53,6 +55,8 @@ export const GIS_TOOL_IDS = Object.freeze([
   'pc-stats',
   'pc-section',
   'pc-tin',
+  'raster-tin',
+  'edit-tin',
   'vpc',
   'flood-sim',
   'rockslide-sim',
@@ -96,6 +100,8 @@ export function initGisTools({
     viewer,
     dataManager,
     annotations,
+    /** Vektor-Layer des Contents Pane und ihre Auswahl (features/featureHub.js), oder null. */
+    hub: featureHub,
     get map2d() {
       return map2d;
     },
@@ -121,12 +127,12 @@ export function initGisTools({
     /** Quellen und Durchlässe der Hochwassersimulation zeigen (simulation/floodView.js). */
     showFloodMarks,
     /**
-     * Eine Fläche für ein Werkzeug zeichnen; ablegen lässt sie danach
+     * Eine Fläche (`mode`: auch 'line' oder 'point') für ein Werkzeug zeichnen; ablegen lässt sie danach
      * clipAreas.js (`store`). In der 2D-Karte zeichnet diese selbst und meldet sich über
      * `sketchLonLat`; Enter und Esc gelten in beiden.
      * @returns {null|{cancel: Function}}
      */
-    sketchArea({ onDone, onCancel }) {
+    sketchArea({ mode = 'polygon', onDone, onCancel }) {
       const end = (run) => {
         areaSketch = null;
         run();
@@ -134,7 +140,7 @@ export function initGisTools({
       const sketch = startSketch({
         viewer,
         owner: 'stac-search',
-        mode: 'polygon',
+        mode,
         color: PERIMETER_COLOR,
         onDone: (points) => end(() => onDone(points.map(({ lon, lat }) => [lon, lat]))),
         onCancel: () => end(onCancel),
@@ -160,6 +166,7 @@ export function initGisTools({
       const id = module.addResult(result);
       if (Number.isFinite(result.opacity) && result.opacity < 1) module.updateResult(id, { opacity: result.opacity });
       void dataManager.setEnabled(ANALYSIS_LAYER_ID, true, { origin: 'user' }).catch((error) => console.warn('[GIS] layer not enabled:', error));
+      if (result.visible === false) module.updateResult(id, { visible: false });
       openLayerGroup('group:Temporary layers');
       return id;
     },
@@ -198,6 +205,8 @@ export function initGisTools({
     createPointCloudStatsTool(ctx),
     createPointCloudSectionTool(ctx),
     createTinTool(ctx),
+    createRasterTinTool(ctx),
+    createEditTinTool(ctx),
     createVpcTool(ctx),
     createFloodTool(ctx),
     createSlideTool(ctx),

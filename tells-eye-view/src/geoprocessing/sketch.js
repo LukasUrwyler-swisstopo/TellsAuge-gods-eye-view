@@ -69,7 +69,7 @@ export function pickSurface(viewer, screen) {
  * @param {object} options
  * @param {object} options.viewer
  * @param {string} options.owner Name des Zeiger-Besitzers (z.B. 'profile').
- * @param {'line'|'polygon'} [options.mode]
+ * @param {'line'|'polygon'|'point'} [options.mode] `point`: beliebig viele einzelne Punkte
  * @param {string} [options.color] CSS-Farbe.
  * @param {(points: object[], floating: object|null) => void} [options.onChange]
  * @param {(points: object[]) => void} [options.onDone]
@@ -95,6 +95,7 @@ export function startSketch({
   let ended = false;
   const cssColor = Cesium.Color.fromCssColorString(color);
   const positions = () => {
+    if (mode === 'point') return [];
     const list = points.map((point) => point.position);
     if (floating) list.push(floating.position);
     if (mode === 'polygon' && list.length > 2) list.push(list[0]);
@@ -205,7 +206,7 @@ export function startSketch({
   }
   function finish() {
     if (ended) return;
-    const minimum = mode === 'polygon' ? 3 : 2;
+    const minimum = { point: 1, polygon: 3 }[mode] ?? 2;
     if (points.length < minimum) return;
     floating = null;
     const done = points.slice();

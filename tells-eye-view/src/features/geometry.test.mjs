@@ -120,3 +120,14 @@ test('Messen, prüfen, drehen, Beschriftungspunkt, Ring mit Schlitz', () => {
   const ring = keyholeRing([holed.coordinates]).map(([lon, lat]) => wgs84ToLv95(lon, lat).slice(0, 2));
   near(ringArea(ring), 6400);
 });
+
+test('Höhen: bleiben beim Verschieben und Drehen, neue Stützpunkte liegen dazwischen', () => {
+  const line = { type: 'LineString', coordinates: [[7, 46, 500], [7.2, 46, 700]] };
+  assert.deepEqual(moveVertex(line, [0], [7.1, 46.1]).coordinates, [[7.1, 46.1, 500], [7.2, 46, 700]]);
+  const [, middle] = insertVertex(line, [1], [7.05, 46]).coordinates;
+  assert.ok(Math.abs(middle[2] - 550) < 1e-6);
+  assert.deepEqual(rotateScale(line, 90).coordinates.map((p) => p[2]), [500, 700]);
+  const ring = { type: 'Polygon', coordinates: [[[7, 46, 1], [8, 46, 2], [8, 47, 3], [7, 46, 1]]] };
+  assert.deepEqual(moveVertex(ring, [0, 0], [6.9, 46]).coordinates[0].at(-1), [6.9, 46, 1]);
+  assert.equal(moveVertex({ type: 'LineString', coordinates: [[7, 46], [8, 46]] }, [0], [7, 47]).coordinates[0].length, 2);
+});

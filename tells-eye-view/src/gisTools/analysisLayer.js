@@ -14,6 +14,8 @@ import { unionBoxes, zoomToExtent } from '../ui/zoomToLayer.js';
 import { crsSync, transformBox } from '../data/crsRegistry.js';
 import { mergeAbout, resolveAbout } from '../export/layerMetadata.js';
 import { COLOR_RAMPS, rampRgb } from '../data/colorRamps.js';
+import { MAX_SELECT_FACES, paintTinTile, tinAt, tinExtent, tinFaces, tinFeatures, tinLook } from './tinLayer.js';
+import { applyTinControl, mergeTinStyle } from './tinStyle.js';
 
 /** System eines Ergebnisses (LV95, sonst z.B. UTM ausserhalb der Schweiz). */
 const crsOfEntry = (entry) => crsSync(entry.grid?.epsg || entry.epsg || 2056) || crsSync(2056);
@@ -367,6 +369,37 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     };
   }
 
+  /** Kachelquelle eines TIN: Oberfläche, Höhenlinien, Kanten und Punkte (gisTools/tinPainter.js). */
+  function tinProvider(entry) {
+    const crs = crsOfEntry(entry);
+    return {
+      tilingScheme: WEB_MERCATOR,
+      rectangle: Cesium.Rectangle.fromDegrees(...bboxOf(entry)),
+      tileWidth: TILE_SIZE,
+      tileHeight: TILE_SIZE,
+      minimumLevel: 0,
+      maximumLevel: 22,
+      errorEvent: new Cesium.Event(),
+      credit: new Cesium.Credit(t('Analysis results · own calculation')),
+      hasAlphaChannel: true,
+      getTileCredits: () => undefined,
+      pickFeatures: () => undefined,
+      async requestImage(x, y, level) {
+        const canvas = document.createElement('canvas');
+        canvas.width = TILE_SIZE;
+        canvas.height = TILE_SIZE;
+        try {
+          paintTinTile(entry, crs, canvas, x, y, level, TILE_SIZE);
+        } catch (error) {
+          console.warn('[Analysis] TIN tile failed:', error);
+        }
+        return canvas;
+      },
+    };
+  }
+  const PROVIDERS = { lines: lineProvider, function: functionProvider, tin: tinProvider, grid: gridProvider };
+  const imageryOf = (entry) => new Cesium.ImageryLayer(PROVIDERS[entry.kind](entry));
+
   function sync() {
     if (!viewer) return;
     const any = enabled && results.some((entry) => entry.visible);
@@ -386,7 +419,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           item.layer.alpha = entry.opacity;
           return;
         }
-        const layer = new Cesium.ImageryLayer(entry.kind === 'lines' ? lineProvider(entry) : entry.kind === 'function' ? functionProvider(entry) : gridProvider(entry));
+        const layer = imageryOf(entry);
         layer.alpha = entry.opacity;
         addRankedImageryLayer(collection, layer, SWISS_IMAGERY_RANK.survey + 0.7 + index / 1000, {
           layerId: ANALYSIS_LAYER_ID,
@@ -399,7 +432,8 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
 
   /**
    * Ein Ergebnis hinzufügen.
-   * @param {object} next `{kind: 'grid', grid, ramp, unit}` oder `{kind: 'lines', lines, color}`,
+   * @param {object} next `{kind: 'grid', grid, ramp, unit}`, `{kind: 'lines', lines, color}` oder
+   *   `{kind: 'tin', tin, symbology}` (Netz aus gisTools/tinMesh.js),
    *   dazu `name`, `info` (Text der Unterzeile), `source` (Herkunft).
    * @returns {string} Id
    */
@@ -408,7 +442,13 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     const id = `analysis-${counter}`;
     const entry = {
       id,
-      kind: next.kind === 'lines' ? 'lines' : next.kind === 'function' ? 'function' : 'grid',
+      kind: next.kind in PROVIDERS ? next.kind : 'grid',
+      tin: next.tin || null,
+      symbology: next.kind === 'tin' ? mergeTinStyle(next.symbology) : null,
+      // Stand des Netzes: zählt mit jeder Bearbeitung (features/featureHub.js).
+      version: 1,
+      // Höhenraster aus einem TIN derselben Gruppe: folgt dessen Bearbeitung.
+      fromTin: Boolean(next.fromTin),
       // Netz (gisTools/tinTool.js): geschlossene Ringe mit Höhe je Ecke, als Polygone exportiert.
       mesh: next.kind === 'lines' && Boolean(next.mesh),
       // Dynamische Raster-Funktion (gisTools/rasterFunction.js): je Kachel gerechnet.
@@ -462,12 +502,13 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     if (entry?.kind !== 'grid' || values.length !== entry.grid.values.length) return false;
     entry.grid = { ...entry.grid, values };
     entry.shade = null;
-    if (swapping.has(id)) {
-      swapping.set(id, true);
-      return true;
-    }
-    swap(id);
+    renew(id);
     return true;
+  }
+  /** Neu zeichnen, ohne dass das alte Bild vorher verschwindet. */
+  function renew(id) {
+    if (swapping.has(id)) swapping.set(id, true);
+    else swap(id);
   }
   function swap(id) {
     const old = owned.get(id);
@@ -482,6 +523,31 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       if (waiting && viewer && byId(id)) swap(id);
       viewer?.scene?.requestRender?.();
     }, SWAP_MS);
+  }
+
+  /** Das Höhenraster, das zu einem TIN gehört (dieselbe Berechnung), oder null. */
+  const gridOfTin = (entry) => results.find((other) => other.fromTin && other.kind === 'grid' && other.group && other.group.id === entry.group?.id) ?? null;
+  /**
+   * Ein bearbeitetes Netz einsetzen (gisTools/editTinTool.js), samt seinem Höhenraster.
+   * @param {{tin: object, grid?: object|null, info?: string, method?: string}} next
+   */
+  function replaceTin(id, { tin, grid = null, info, method }) {
+    const entry = byId(id);
+    if (entry?.kind !== 'tin') return false;
+    entry.tin = tin;
+    entry.cache = null;
+    entry.version += 1;
+    if (info) entry.info = info;
+    if (method !== undefined) entry.method = method;
+    const raster = grid && gridOfTin(entry);
+    if (raster) {
+      raster.grid = { ...raster.grid, ...grid };
+      raster.shade = null;
+      renew(raster.id);
+    }
+    renew(id);
+    changed();
+    return true;
   }
 
   // ── Gruppen im Contents Pane: eine Zeile je Berechnung ("Analyse-…") ──────
@@ -564,6 +630,13 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       entry.invert = patch.invert;
       restyle = true;
     }
+    if (entry.kind === 'tin' && patch.symbology) {
+      const next = Array.isArray(patch.symbology) ? applyTinControl(entry.symbology, tinLook(entry), ...patch.symbology) : mergeTinStyle(patch.symbology);
+      if (next) {
+        entry.symbology = next;
+        if (owned.has(id)) renew(id);
+      }
+    }
     if (entry.kind === 'lines') {
       if (/^#[0-9a-f]{6}$/i.test(patch.color || '')) {
         entry.color = patch.color;
@@ -589,8 +662,9 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
   function bboxOf(entry) {
     if (entry.kind === 'grid') return gridWgs84(entry.grid);
     if (entry.kind === 'function') return entry.fn.bbox;
-    if (entry.box) return entry.box;
     const crs = crsOfEntry(entry);
+    if (entry.kind === 'tin') return transformBox(tinExtent(entry) ?? [0, 0, 1, 1], crs, crsSync(4326));
+    if (entry.box) return entry.box;
     const box = [Infinity, Infinity, -Infinity, -Infinity];
     for (const { coords } of entry.lines)
       for (const [e, n] of entry.mesh ? coords : [coords[0], coords.at(-1)]) {
@@ -621,6 +695,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
   /** Dreiecke bzw. Zellen eines Netzes als Polygone in WGS 84 mit der Höhe als Z. */
   function meshFeatures(entry) {
     const { inverse } = crsOfEntry(entry);
+    if (entry.kind === 'tin') return tinFeatures(entry, inverse);
     return entry.lines.map((line, i) => ({
       id: `l${i + 1}`,
       name: `${formatNumber(line.level)} m`,
@@ -672,7 +747,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
         // Höhenlinien in WGS 84 mit der Höhe als Z (DXF/Shapefile/GeoJSON).
         features: () =>
           // Dieselben Kennungen wie `lineResults` (Selektion).
-          entry.mesh ? meshFeatures(entry) : entry.lines.filter((line) => line.coords.length > 1).map((line, i) => ({
+          entry.mesh || entry.kind === 'tin' ? meshFeatures(entry) : entry.lines.filter((line) => line.coords.length > 1).map((line, i) => ({
             id: `l${i + 1}`,
             name: `${formatNumber(line.level)} m`,
             kind: 'line',
@@ -708,7 +783,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           : [
               {
                 name: file,
-                bytes: new TextEncoder().encode(entry.mesh ? geoJsonText(meshFeatures(entry), 4326, 8) : JSON.stringify(contoursToGeoJson(entry.lines, entry.name, entry.epsg))),
+                bytes: new TextEncoder().encode(entry.mesh || entry.kind === 'tin' ? geoJsonText(meshFeatures(entry), 4326, 8) : JSON.stringify(contoursToGeoJson(entry.lines, entry.name, entry.epsg))),
                 type: 'application/geo+json',
               },
             ],
@@ -718,14 +793,18 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
   /**
    * Zellwert eines Raster-Ergebnisses (statisches Grid oder dynamische
    * Funktion) an einem LV95-Punkt, im Bezugssystem des Ergebnisses gelesen.
-   * @returns {Promise<{value: number, crs: object, res: number}|null>} NaN = keine Daten, null = ausserhalb
+   * @returns {Promise<{value: number, crs: object, res: number, face?: object}|null>} NaN = keine Daten, null = ausserhalb
    */
   async function cellAt(entry, point) {
-    if (entry.kind !== 'grid' && entry.kind !== 'function') return null;
+    if (entry.kind === 'lines') return null;
     const crs = entry.kind === 'function' ? entry.fn.crs : crsOfEntry(entry);
     let x = point.east;
     let y = point.north;
     if (crs.epsg !== 2056) [x, y] = crs.forward(...crsSync(2056).inverse(point.east, point.north));
+    if (entry.kind === 'tin') {
+      const face = tinAt(entry, x, y);
+      return face && { value: face.height, crs, res: Number.NaN, face };
+    }
     if (entry.kind === 'grid') {
       const g = entry.grid;
       const col = Math.floor((x - g.originX) / g.res);
@@ -798,6 +877,15 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     removeResult,
     updateResult,
     replaceValues,
+    replaceTin,
+    /** Sichtbare TINs für "Edit TIN" (gisTools/editTinTool.js), das oberste zuerst; `grid`: ihr Höhenraster. */
+    tins: () =>
+      !enabled
+        ? []
+        : [...results]
+            .reverse()
+            .filter((entry) => entry.kind === 'tin' && entry.visible)
+            .map((entry) => ({ id: entry.id, name: entry.name, tin: entry.tin, epsg: entry.epsg, bbox: bboxOf(entry), method: entry.method, grid: gridOfTin(entry)?.grid ?? null })),
     getResultById: (id) => byId(id),
     /** Für die Werkzeuge: Ergebnisse mit Raster (Zonenstatistik), ohne Rohdaten zu kopieren. */
     getResults: () =>
@@ -806,19 +894,20 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     imageryFor(id) {
       const entry = byId(id);
       if (!entry || entry.kind === 'lines') return null;
-      return new Cesium.ImageryLayer(entry.kind === 'function' ? functionProvider(entry) : gridProvider(entry));
+      return imageryOf(entry);
     },
     /** Linien-Ergebnisse (Höhenlinien) für Selektion und Editieren (features/featureHub.js). */
     lineResults: () =>
       results
-        .filter((entry) => entry.kind === 'lines')
+        .filter((entry) => entry.kind === 'lines' || (entry.kind === 'tin' && tinFaces(entry) <= MAX_SELECT_FACES))
         .map((entry) => ({
           id: entry.id,
           name: entry.name,
           visible: enabled && entry.visible,
+          version: entry.version,
           color: entry.color,
           features: () =>
-            entry.mesh ? meshFeatures(entry).map(({ id, name, geometry, properties: { elevation, slope } }) => ({ id, name, geometry, properties: { hoehe: elevation, neigung: slope } })) : entry.lines
+            entry.mesh || entry.kind === 'tin' ? meshFeatures(entry).map(({ id, name, geometry, properties: { elevation, slope, tag } }) => ({ id, name, geometry, properties: { hoehe: elevation, neigung: slope, ...(tag === undefined ? {} : { tag }) } })) : entry.lines
               .filter((line) => line.coords.length > 1)
               .map((line, i) => ({
                 id: `l${i + 1}`,
@@ -834,7 +923,10 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
         : [...results]
             .reverse()
             .filter((entry) => entry.visible)
-            .map(({ id, name, kind, mesh, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit }) => ({ id, name, kind, mesh, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit })),
+            .map((entry) => {
+              const { id, name, kind, mesh, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit, symbology } = entry;
+              return { id, name, kind, mesh, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit, ...(kind === 'tin' ? { symbology, look: tinLook(entry) } : {}) };
+            }),
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {};
       listeners.add(listener);
@@ -866,13 +958,13 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       const { grid, fn } = entry;
       return {
         source: [
-          { label: t('Data type'), value: entry.kind === 'lines' ? t('Calculated lines of this session') : t('Calculated raster of this session') },
+          { label: t('Data type'), value: entry.kind === 'tin' ? t('Calculated TIN of this session ({n} triangles)', { n: formatNumber(tinFaces(entry)) }) : entry.kind === 'lines' ? t('Calculated lines of this session') : t('Calculated raster of this session') },
           { label: t('Input'), value: entry.source },
           { label: t('Information'), value: entry.info },
           { label: t('Method'), value: entry.method },
         ].filter(({ value }) => value),
         bbox: bboxOf(entry),
-        box: grid ? [grid.originX, grid.originY - grid.height * grid.res, grid.originX + grid.width * grid.res, grid.originY] : (fn?.box ?? null),
+        box: grid ? [grid.originX, grid.originY - grid.height * grid.res, grid.originX + grid.width * grid.res, grid.originY] : (fn?.box ?? (entry.kind === 'tin' ? tinExtent(entry) : null)),
         epsg: fn?.crs.epsg ?? grid?.epsg ?? entry.epsg,
         grid: entry.kind === 'grid' ? grid : null,
         res: fn?.nativeRes ?? null,
@@ -970,10 +1062,16 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           title: entry.name,
           subtitle: [when, entry.source, entry.info].filter(Boolean).join(' · '),
           rows: [
-            { label: isGreyShade(entry) ? t('grey value') : t('Value'), value: cellText(entry, cell.value) },
-            { label: t('Cell size'), value: resText(cell) },
+            { label: isGreyShade(entry) ? t('grey value') : cell.face ? t('Elevation') : t('Value'), value: cellText(entry, cell.value) },
+            ...(cell.face
+              ? [
+                  { label: t('Slope'), value: `${formatNumber(cell.face.slope, { maximumFractionDigits: 1 })}°` },
+                  { label: t('Aspect'), value: cellText({ measure: 'aspect' }, cell.face.aspect) },
+                  { label: t('Tag value'), value: String(cell.face.tag) },
+                ]
+              : [{ label: t('Cell size'), value: resText(cell) }]),
             { label: t('Reference system'), value: cell.crs.epsg === 2056 ? 'LV95 (EPSG:2056) · LN02' : `EPSG:${cell.crs.epsg} · ${cell.crs.name || ''}` },
-            { label: t('Type'), value: dynamic ? t('Dynamic raster function (computed per tile)') : t('Raster (computed once)') },
+            { label: t('Type'), value: cell.face ? t('TIN (triangle at this place)') : dynamic ? t('Dynamic raster function (computed per tile)') : t('Raster (computed once)') },
             { label: t('Date of the data'), value: when ? `${when} (${dataDateOrigin(entry.dataDate)})` : t('unknown') },
             { label: t('Created'), value: formatDataDate({ start: new Date(entry.created).toISOString(), time: true }) },
           ],

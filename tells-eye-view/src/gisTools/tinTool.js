@@ -2,6 +2,9 @@ import { crsSync, transformBox } from '../data/crsRegistry.js';
 import { formatNumber, msg, t } from '../i18n/index.js';
 import { alignGrid } from '../export/exportDialog.js';
 import { newResultGroup } from './analysisLayer.js';
+import { connectTinWorker } from './tinSession.js';
+import { additionsAbout, createTinAdditions } from './tinInputs.js';
+import { addTinResult, defaultVip, setVipField, tinRows, vipFields, vipOptions, vipText } from './tinFields.js';
 import { readCopcBox } from '../layers/swissSpecialFlights/pointCloudLayer.js';
 import { ringBbox } from './zonal.js';
 import { advanced, numberOrNull } from './environment.js';
@@ -15,19 +18,21 @@ import { EDGE_FACTOR, MAX_NODES, createThinner, facesToLines } from './tin.js';
  * @file Ribbon ▸ DEM-PointCloud Tools ▸ TIN: aus den Punkten einer
  * Punktwolke (GLAMOS, Rapid Mapping, Import) ein Dreiecksnetz (Delaunay) oder
  * Thiessen-Polygone, im Kartenausschnitt oder in einem Perimeter. Ergebnis:
- * ein Höhenraster und die Dreiecke bzw. Zellen als Layer.
+ * das TIN als bearbeitbarer Layer (analysisLayer.js) bzw. die Zellen, dazu ein
+ * Höhenraster. Auf Wunsch nur mit den wichtigen Punkten (VIP, vip.js).
  *
  * Gelesen wird etwas über den Perimeter hinaus, damit das Netz am Rand
- * stimmt; zugeschnitten wird streng am Perimeter. Rechnung: tin.js im Worker.
+ * stimmt; zugeschnitten wird streng am Perimeter. In ein TIN lassen sich gleich
+ * Linien, Polygone und Punkte einbauen, z.B. ein Seespiegel (tinInputs.js). Rechnung: tin.js im Worker.
  * @module gisTools/tinTool
  */
 
 const ID = 'pc-tin';
 const SPACINGS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50];
-/** Knoten, die der automatische Punktabstand höchstens erwarten lässt: mit Dreiecken als Layer (etwa zwei je Knoten) bzw. nur Raster. */
+/** Knoten, die der automatische Punktabstand höchstens erwarten lässt: mit Thiessen-Zellen als Layer bzw. für ein TIN oder nur das Raster. */
 const AUTO_NODES = Object.freeze({ faces: 90_000, raster: 600_000 });
 const MAX_POINTS = 25_000_000;
-/** Dreiecke bzw. Zellen höchstens als Layer. */
+/** Thiessen-Zellen höchstens als Layer. */
 const MAX_FACES = 200_000;
 
 const RULES = Object.freeze({
@@ -48,6 +53,7 @@ const DEFAULTS = Object.freeze({
   maxEdge: '',
   areaId: 'view',
   faces: true,
+  vip: false,
   name: '',
   rule: 'centre',
   ownSpacing: '',
@@ -62,8 +68,9 @@ const NUMBERS = ['maxEdge', 'ownSpacing', 'resolution', 'tolerance', 'maxSlope',
 
 export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./tin.worker.js', import.meta.url), { type: 'module' }), read = readCopcBox } = {}) {
   let state = null;
-  /** {controller, worker} der laufenden Rechnung. */
+  /** {controller, link} der laufenden Rechnung. */
   let job = null;
+  const additions = createTinAdditions(ctx, ID, () => present());
 
   const cloudOf = () => state.clouds.find((entry) => entry.id === state.cloudId) ?? null;
   /** Perimeter im Bezugssystem der Datei: {ring, bbox}, oder null. */
@@ -77,10 +84,12 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
     const [x0, y0, x1, y1] = bbox;
     return { ring: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], bbox };
   }
+  /** Zellen als Layer verlangen einen gröberen Punktabstand; ein TIN nicht. */
+  const cellLayer = () => state.faces && state.method === 'thiessen';
   const spacingOf = (bbox) => {
     const own = text(state, 'ownSpacing');
     if (own > 0) return Math.max(0.05, own);
-    return state.spacing === 'auto' ? bbox && autoSpacing(bbox, state.faces) : Number(state.spacing);
+    return state.spacing === 'auto' ? bbox && autoSpacing(bbox, cellLayer()) : Number(state.spacing);
   };
 
   function present() {
@@ -95,7 +104,7 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
     const plain = (id, label, hint, placeholder = '–') => advanced({ id, type: 'text', lazy: true, label, value: state[id], placeholder, hint }, '');
     ctx.publish(ID, {
       open: true,
-      note: t('Connects the points of a point cloud (GLAMOS, Rapid Mapping, import) to a surface without gaps between them. Result: a height raster and the triangles or cells as a layer.'),
+      note: t('Connects the points of a point cloud (GLAMOS, Rapid Mapping, import) to a surface without gaps between them. Result: an editable TIN (or the cells) as a layer, and a height raster.'),
       fields: [
         {
           id: 'cloud',
@@ -124,9 +133,11 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
           type: 'select',
           label: t('Point spacing (thinning)'),
           value: state.spacing,
-          options: [{ value: 'auto', label: bbox ? t('Automatic ({res} m)', { res: number(autoSpacing(bbox, state.faces)) }) : t('Automatic') }, ...SPACINGS.map((value) => ({ value: String(value), label: `${number(value)} m` }))],
+          options: [{ value: 'auto', label: bbox ? t('Automatic ({res} m)', { res: number(autoSpacing(bbox, cellLayer())) }) : t('Automatic') }, ...SPACINGS.map((value) => ({ value: String(value), label: `${number(value)} m` }))],
           hint: t('One measured point per cell of this size; smaller = more detail, more triangles.'),
         },
+        ...(thiessen ? [] : [{ id: 'vip', type: 'check', label: t('Only important points (VIP)'), value: state.vip }]),
+        ...(!thiessen && state.vip ? vipFields(state.vipSet) : []),
         {
           id: 'maxEdge',
           type: 'text',
@@ -136,7 +147,8 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
           placeholder: t('automatic'),
           hint: t('Larger gaps in the point cloud stay empty. Automatic: {n} times the median point distance.', { n: number(thiessen ? EDGE_FACTOR / 2 : EDGE_FACTOR) }),
         },
-        { id: 'faces', type: 'check', label: thiessen ? t('Cells as a layer') : t('Triangles as a layer'), value: state.faces },
+        ...(thiessen ? [] : additions.fields()),
+        { id: 'faces', type: 'check', heading: thiessen ? '' : t('Result'), label: thiessen ? t('Cells as a layer') : t('TIN as a layer (editable, with symbology)'), value: state.faces },
         { id: 'name', type: 'text', label: t('Output name (temporary layer)'), value: state.name, placeholder: 'TIN' },
         // Erweitert (nur im Pop-up des Werkzeugs).
         advanced({ id: 'rule', type: 'select', label: t('Point kept per cell'), value: state.rule, options: Object.entries(RULES).map(([value, label]) => ({ value, label: t(label) })) }, 'centre'),
@@ -177,7 +189,7 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
 
   function cancel() {
     job?.controller.abort();
-    job?.worker?.terminate();
+    job?.link?.close();
     job = null;
   }
 
@@ -191,23 +203,6 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
     }
     if (out.maxSlope >= 90) throw new Error(t('The steepest triangle must be below 90°.'));
     return out;
-  }
-
-  function runWorker(own, points, options) {
-    return new Promise((resolve, reject) => {
-      const worker = createWorker();
-      own.worker = worker;
-      own.controller.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
-      worker.onerror = (event) => reject(new Error(event.message || t('The calculation could not be started.')));
-      worker.onmessage = ({ data }) => {
-        if (data.type === 'progress') {
-          state.progress = 0.5 + 0.5 * data.value;
-          present();
-        } else if (data.type === 'done') resolve(data.result);
-        else reject(Object.assign(new Error(data.message), { code: data.code }));
-      };
-      worker.postMessage({ points, options }, [points.x.buffer, points.y.buffer, points.z.buffer]);
-    });
   }
 
   function failureText(error, limit) {
@@ -230,7 +225,7 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
       return;
     }
     cancel();
-    const own = { controller: new AbortController(), worker: null };
+    const own = { controller: new AbortController(), link: null };
     job = own;
     const { signal } = own.controller;
     const { method } = state;
@@ -241,7 +236,9 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
     present();
     try {
       const set = limits();
+      const vip = !thiessen && state.vip ? vipOptions(state.vipSet) : null;
       const { bbox, ring } = area;
+      const edits = thiessen ? [] : additions.edits(cloud.frame.crs.forward);
       const spacing = spacingOf(bbox);
       if (((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / spacing ** 2 > MAX_TOOL_CELLS) throw Object.assign(new Error(), { code: 'too-many-nodes' });
       let res = set.resolution ?? spacing;
@@ -269,18 +266,25 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
       const { x, y, z, seen } = thinner.finish();
       state.message = { kind: 'info', text: thiessen ? t('Calculating the Thiessen cells …') : t('Calculating the triangles …') };
       present();
-      const options = { method, ring, grid, maxEdge: set.maxEdge, spike: set.spike, maxSlope: thiessen ? null : set.maxSlope, tolerance: thiessen ? null : set.tolerance, maxFaces: state.faces ? MAX_FACES : 0 };
-      const { values, faces, stats } = await runWorker(own, { x, y, z }, options);
+      const options = { method, ring, grid, maxEdge: set.maxEdge, spike: set.spike, maxSlope: thiessen ? null : set.maxSlope, tolerance: thiessen ? null : set.tolerance, maxFaces: state.faces ? MAX_FACES : 0, vip: vip && { ...vip, bbox: wide, spacing }, edits: edits.map(({ op }) => op), bounds: wide };
+      own.link = connectTinWorker(createWorker, {
+        signal,
+        onProgress: (value) => {
+          state.progress = 0.5 + 0.5 * value;
+          present();
+        },
+      });
+      const { values, tin, faces, stats, reports } = await own.link.run('build', { points: { x, y, z }, options }, { move: true });
       if (signal.aborted) return;
       if (!stats.faces) throw new Error(t('No triangles left with these thresholds: allow longer edges.'));
       const raster = { ...grid, values, epsg: cloud.frame.epsg };
       // Zuschnitt: nur Zellen im Perimeter.
       maskGrid(raster, { maskRing: ring });
-      publishResult({ cloud, method, spacing, set, res, grid: raster, faces, stats, seen, got });
+      publishResult({ cloud, method, spacing, set, vip, res, grid: raster, tin, faces, stats, seen, got, built: additionsAbout(edits, reports) });
     } catch (error) {
       if (error?.name !== 'AbortError' && state) state.message = { kind: 'error', text: failureText(error, most) };
     } finally {
-      own.worker?.terminate();
+      own.link?.close();
       if (job === own) {
         job = null;
         if (state) {
@@ -291,11 +295,11 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
     }
   }
 
-  function publishResult({ cloud, method, spacing, set, res, grid, faces, stats, seen, got }) {
+  function publishResult({ cloud, method, spacing, set, vip, res, grid, tin, faces, stats, seen, got, built }) {
     const thiessen = method === 'thiessen';
     const kind = thiessen ? t('Thiessen') : 'TIN';
     const title = state.name.trim() || `${kind} · ${cloud.name ?? cloud.label.split(' · ').slice(0, 2).reverse().join(' ')}`;
-    const faceWord = thiessen ? t('cells') : t('triangles');
+    const faceWord = t('cells');
     const metres = (value, digits = 2) => `${formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits })} m`;
     const about = {
       group: newResultGroup(title),
@@ -308,22 +312,27 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
         t('one point per {res} m', { res: number(spacing) }),
         thiessen ? t('largest distance to the point {res} m', { res: number(stats.limit) }) : t('longest edge {res} m', { res: number(stats.limit) }),
         set.spike ? t('outliers over {res} m removed', { res: number(set.spike) }) : '',
+        vip ? vipText(vip, stats.threshold) : '',
         !thiessen && set.maxSlope ? t('triangles steeper than {deg}° left out', { deg: number(set.maxSlope) }) : '',
         !thiessen && set.tolerance ? t('height tolerance {res} m', { res: number(set.tolerance) }) : '',
+        built.method,
       ].filter(Boolean).join(' · '),
     };
-    ctx.addAnalysisResult({ ...about, kind: 'grid', name: title, grid, ramp: 'terrain', unit: 'm', info: `${kind} · ${number(res)} m · ${metres(stats.min, 1)} – ${metres(stats.max, 1)}` });
+    if (!thiessen) addTinResult(ctx, about, { title, tin: state.faces ? tin : null, grid, stats });
+    else ctx.addAnalysisResult({ ...about, kind: 'grid', name: title, grid, ramp: 'terrain', unit: 'm', info: `${kind} · ${number(res)} m · ${metres(stats.min, 1)} – ${metres(stats.max, 1)}` });
     if (faces)
-      ctx.addAnalysisResult({ ...about, kind: 'lines', mesh: true, name: `${title} · ${faceWord}`, lines: facesToLines(faces), color: thiessen ? '#ffd166' : '#7fd1ff', info: `${number(stats.faces)} ${faceWord}` });
-    const tooMany = state.faces && !faces;
+      ctx.addAnalysisResult({ ...about, kind: 'lines', mesh: true, name: `${title} · ${faceWord}`, lines: facesToLines(faces), color: '#ffd166', info: `${number(stats.faces)} ${faceWord}` });
+    const tooMany = thiessen && state.faces && !faces;
     state.rows = [
       { label: t('Point cloud'), value: cloud.label },
       { label: t('Points used'), value: `${number(stats.nodes)} ${t('of')} ${number(seen)} (${t('octree depth {d}', { d: got.depth })})` },
       { label: t('Median point distance'), value: metres(stats.spacing) },
-      { label: thiessen ? t('Cells') : t('Triangles'), value: number(stats.faces) },
+      ...(vip ? [{ label: t('VIP threshold'), value: `${metres(stats.threshold, 3)}${vip.threshold ? '' : ` (${t('automatic')})`}` }] : []),
+      ...(thiessen ? [{ label: t('Cells'), value: number(stats.faces) }] : tinRows(stats).slice(1, 2)),
       { label: thiessen ? t('Largest distance to the point') : t('Longest edge'), value: `${metres(stats.limit)}${set.maxEdge ? '' : ` (${t('automatic')})`}` },
       ...(thiessen ? [] : [{ label: t('Left out'), value: [`${number(stats.long)} ${t('too long')}`, ...(set.maxSlope ? [`${number(stats.steep)} ${t('too steep')}`] : [])].join(' · ') }]),
       ...(set.spike ? [{ label: t('Outliers removed'), value: number(stats.removed) }] : []),
+      ...built.rows,
       { label: t('Area (plan view)'), value: areaText(stats.area) },
       ...(thiessen ? [] : [{ label: t('Surface (3D)'), value: areaText(stats.surface) }]),
       { label: t('Height range'), value: `${metres(stats.min)} – ${metres(stats.max)}` },
@@ -332,7 +341,7 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
     ];
     state.message = tooMany
       ? { kind: 'warn', text: t('"Analysis-{name}" is listed under Temporary layers. {n} {faces} are too many for a layer (at most {max}): choose a larger point spacing, a height tolerance or a smaller perimeter.', { name: title, n: number(stats.faces), faces: faceWord, max: number(MAX_FACES) }) }
-      : { kind: 'ok', text: t('"Analysis-{name}" is listed under Temporary layers; the export symbol next to it saves it.', { name: title }) };
+      : { kind: built.warnings.length ? 'warn' : 'ok', text: t('"Analysis-{name}" is listed under Temporary layers; the export symbol next to it saves it.', { name: title }) + (built.warnings.length ? ` ${built.warnings.join(' ')}` : '') };
     state.name = '';
   }
 
@@ -340,12 +349,14 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
     id: ID,
     refresh: () => (state ? refresh() : undefined),
     open() {
-      state ||= { ...DEFAULTS, clouds: [], cloudId: null, pickedCloud: null, points: defaultPointFilter(), progress: null, message: null, rows: null, loading: false };
+      state ||= { ...DEFAULTS, clouds: [], cloudId: null, pickedCloud: null, points: defaultPointFilter(), vipSet: defaultVip(), progress: null, message: null, rows: null, loading: false };
+      additions.open();
       present();
       void refresh();
     },
     close() {
       cancel();
+      additions.close();
       state = null;
       present();
     },
@@ -354,13 +365,15 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
     },
     field(id, value) {
       if (!state) return;
-      if (setPointFilter(state.points, id, value)) state.message = null;
+      if (additions.set(id, value)) state.message = null;
+      else if (setPointFilter(state.points, id, value)) state.message = null;
+      else if (setVipField(state.vipSet, id, value)) state.message = null;
       else if (id === 'cloud') {
         state.cloudId = value;
         state.pickedCloud = value;
       } else if (id === 'area') takeClip(ctx.annotations, ID, value, (next) => state && (state.areaId = next), present);
       else if (NUMBERS.includes(id)) state[id] = String(value).slice(0, 20);
-      else if (id === 'faces') state.faces = Boolean(value);
+      else if (id === 'faces' || id === 'vip') state[id] = Boolean(value);
       else if (id === 'transparency') state.transparency = Math.max(0, Math.min(95, Number(value) || 0));
       else if (id === 'name') state.name = String(value).slice(0, 120);
       else if (['method', 'classes', 'spacing', 'rule'].includes(id)) state[id] = value;

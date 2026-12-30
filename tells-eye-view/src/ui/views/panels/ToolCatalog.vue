@@ -56,7 +56,7 @@ const PANELS = {
   'map-layout': { component: MapLayoutDialog, persistent: true },
   // Nach RustGIS (gisTools/): ein Formular-Panel für alle, je mit seiner Id.
   ...Object.fromEntries(
-    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'pc-tin', 'vpc', 'flood-sim', 'rockslide-sim'].map((id) => [
+    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'pc-tin', 'raster-tin', 'edit-tin', 'vpc', 'flood-sim', 'rockslide-sim'].map((id) => [
       id,
       { component: { name: `ToolForm-${id}`, render: () => h(ToolFormPanel, { toolId: id, embedded: true }) }, persistent: true },
     ]),

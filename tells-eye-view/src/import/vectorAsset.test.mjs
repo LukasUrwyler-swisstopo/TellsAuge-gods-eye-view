@@ -70,3 +70,20 @@ test('Asset-Wahl: Raster vor Vektor; ohne beides die Downloadseite', () => {
   assert.equal(layerAsset({ assets: { data: shp } }).kind, 'shapefile');
   const page = { type: 'text/html', href: 'https://x/download.html', roles: ['data'] };
 });
+
+test('Shapefile mit Z: Höhen je Stützpunkt, auch bei Löchern und Punkten', async () => {
+  const high = (ring, z) => ring.map((p, i) => [...p, z + (i % (ring.length - 1))]);
+  const zip = await zipOf([
+    shape('polygon', { type: 'Polygon', coordinates: [high(box(7.4, 46.9, 0.02), 500), high(box(7.405, 46.905, 0.005).reverse(), 700)] }),
+    shape('line', { type: 'LineString', coordinates: [[7, 46, 1500.25], [7.1, 46.1, 1600.5]] }),
+    shape('point', { type: 'Point', coordinates: [7.44, 46.95, 558.2] }),
+  ]);
+  const layers = await shapefileZipToGeoJson(zip);
+  const of = (type) => layers.flatMap(({ geojson }) => geojson.features).find(({ geometry }) => geometry.type === type).geometry.coordinates;
+  assert.deepEqual(of('Polygon').map((ring) => [ring.length, Math.min(...ring.map((p) => p[2])), Math.max(...ring.map((p) => p[2]))]), [[5, 500, 503], [5, 700, 703]]);
+  const corner = of('Polygon')[0].find((p) => p[2] === 502);
+  near(corner[0], 7.42);
+  near(corner[1], 46.92);
+  assert.deepEqual(of('LineString').map((p) => p[2]), [1500.25, 1600.5]);
+  assert.equal(of('Point')[2], 558.2);
+});

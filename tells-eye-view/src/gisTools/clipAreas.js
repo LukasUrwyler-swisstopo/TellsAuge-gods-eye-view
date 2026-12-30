@@ -19,6 +19,14 @@ export const DRAW_CLIP = '@clip';
 /** Darstellung: Umriss ohne Füllung, damit die Ergebnisse darin zu sehen sind. */
 const PERIMETER_STYLE = Object.freeze({ fillPattern: 'none', strokeColor: PERIMETER_COLOR, strokeWidth: 3 });
 
+/** Linien und Punkte für ein Werkzeug (Edit TIN): in derselben Farbe. */
+const SHAPE_STYLE = Object.freeze({ strokeColor: PERIMETER_COLOR, strokeWidth: 3, pointColor: PERIMETER_COLOR });
+/** Nächste freie Nummer der Zeichnungen, die "<Wort> n" heissen. */
+function nextNumber(marks, word) {
+  const used = (marks || []).map(({ name }) => (name?.startsWith(`${word} `) ? Number(name.slice(word.length + 1)) : 0)).filter(Number.isInteger);
+  return Math.max(0, ...used) + 1;
+}
+
 /** "Polygon n" mit der nächsten freien Nummer; auch unbenannte Polygone zählen. */
 export function nextPolygonName(marks) {
   const polygons = (marks || []).filter((mark) => mark?.manual === true && mark.type === 'area');
@@ -31,7 +39,7 @@ export function nextPolygonName(marks) {
  * Die Polygone der Karte (`base`: `list()`, `onChange()`) mit dem Zeichnen und
  * Umranden der Perimeter, mit demselben Vertrag wie das Whiteboard (`board`),
  * in das die gezeichneten Perimeter kommen.
- * @param {{base: object, board: {list: Function, putManual: Function}, newId: () => string, askName?: (suggestion: string) => Promise<string>, sketchArea: Function, showPerimeter?: Function, onSketch?: (active: boolean) => void, toast?: Function}} options
+ * @param {{base: object, board: {list: Function, putManual: Function}, newId: () => string, askName?: (suggestion: string) => Promise<string>, sketchArea: Function, showPerimeter?: Function, onSketch?: (active: boolean, mode?: string) => void, toast?: Function}} options
  */
 export function createClipAreas({ base, board, newId, askName = async (suggestion) => suggestion, sketchArea, showPerimeter = () => {}, onSketch = () => {}, toast = () => {} }) {
   let sketch = null;
@@ -42,6 +50,26 @@ export function createClipAreas({ base, board, newId, askName = async (suggestio
   function end() {
     sketch = null;
     onSketch(false);
+  }
+  /** Zeichnen lassen; `take(points)` erhält die Stützpunkte [Länge, Breite]. */
+  function sketchFor(owner, mode, take, onEnd) {
+    if (sketch) return;
+    // Die Auswahl hält sonst die Tastatur: Enter und Esc gehören dem Zeichnen.
+    globalThis.document?.activeElement?.blur?.();
+    const session = sketchArea({
+      mode,
+      onDone: (points) => {
+        end();
+        take(points);
+      },
+      onCancel: () => {
+        end();
+        onEnd();
+      },
+    });
+    if (!session) return;
+    sketch = { owner, session };
+    onSketch(true, mode);
   }
   const api = {
     ...base,
@@ -64,25 +92,34 @@ export function createClipAreas({ base, board, newId, askName = async (suggestio
     drawing: (owner) => sketch?.owner === owner,
     /** Einen Clip-Perimeter zeichnen; `onDone(id)` nach dem Abschluss, `onEnd` immer. */
     draw(owner, { onDone, onEnd = () => {} }) {
-      if (sketch) return;
-      // Die Auswahl hält sonst die Tastatur: Enter und Esc gehören dem Zeichnen.
-      globalThis.document?.activeElement?.blur?.();
-      const session = sketchArea({
-        onDone: (points) => {
-          end();
-          const area = createPerimeter(points);
-          if (area) return void api.store(area.ring, onDone).then(onEnd);
-          toast(t('The perimeter needs at least three different vertices.'));
-          onEnd();
-        },
-        onCancel: () => {
-          end();
-          onEnd();
-        },
-      });
-      if (!session) return;
-      sketch = { owner, session };
-      onSketch(true);
+      const take = (points) => {
+        const area = createPerimeter(points);
+        if (area) return void api.store(area.ring, onDone).then(onEnd);
+        toast(t('The perimeter needs at least three different vertices.'));
+        onEnd();
+      };
+      sketchFor(owner, 'polygon', take, onEnd);
+    },
+    /** Eine Linie oder Punkte zeichnen; sie werden Zeichnungen wie ein Perimeter. `onDone(ids)`. */
+    drawShape(owner, mode, { onDone, onEnd = () => {} }) {
+      const take = async (points) => {
+        const put = (geometry, name) => {
+          const id = newId();
+          board.putManual({ id, geometry, name, style: { ...SHAPE_STYLE } });
+          return id;
+        };
+        let ids;
+        if (mode === 'line') {
+          const name = await askName(`${t('Line')} ${nextNumber(board.list(), t('Line'))}`, 'line');
+          ids = [put({ type: 'LineString', coordinates: points }, name)];
+        } else {
+          const first = nextNumber(board.list(), t('Point'));
+          ids = points.map((coordinates, i) => put({ type: 'Point', coordinates }, `${t('Point')} ${first + i}`));
+        }
+        onDone(ids);
+        onEnd();
+      };
+      sketchFor(owner, mode, (points) => void take(points), onEnd);
     },
     /** Den Umriss des gewählten Polygons zeigen (null: keiner gewählt). */
     show(owner, id) {

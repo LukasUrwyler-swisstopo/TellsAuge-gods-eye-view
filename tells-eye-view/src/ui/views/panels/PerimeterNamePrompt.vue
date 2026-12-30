@@ -26,17 +26,17 @@ const keep = () => display.act('namePerimeter', '');
     <section v-if="view" id="perimeter-name-prompt" class="draw-export" role="dialog" aria-labelledby="perimeter-name-title" @keydown.stop @keydown.esc="keep">
       <header class="draw-export-head">
         <span class="material-symbols-outlined" aria-hidden="true">edit</span>
-        <strong id="perimeter-name-title">{{ t('Name the perimeter') }}</strong>
+        <strong id="perimeter-name-title">{{ view.kind === 'line' ? t('Name the line') : t('Name the perimeter') }}</strong>
         <button type="button" class="draw-export-close" :aria-label="t('Close')" :title="t('Close')" @click="keep">
           <span class="material-symbols-outlined" aria-hidden="true">close</span>
         </button>
       </header>
       <form class="draw-export-body" @submit.prevent="display.act('namePerimeter', name)">
         <label class="draw-export-field">
-          <span>{{ t('Perimeter name') }}</span>
+          <span>{{ view.kind === 'line' ? t('Name') : t('Perimeter name') }}</span>
           <input ref="input" v-model="name" type="text" maxlength="80" :placeholder="view.suggestion" spellcheck="false" autocomplete="off" />
         </label>
-        <p class="draw-export-note">{{ t('The perimeter is listed under Temporary layers › Drawings. There you can rename, edit and export it.') }}</p>
+        <p class="draw-export-note">{{ view.kind === 'line' ? t('The line is listed under Temporary layers › Drawings. There you can rename, edit and export it.') : t('The perimeter is listed under Temporary layers › Drawings. There you can rename, edit and export it.') }}</p>
         <footer class="draw-export-foot">
           <button type="submit" class="is-primary">{{ t('OK') }}</button>
         </footer>

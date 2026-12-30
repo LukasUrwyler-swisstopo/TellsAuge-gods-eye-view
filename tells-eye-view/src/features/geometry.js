@@ -4,7 +4,8 @@ import { inSwissPerimeter, wgs84ToLv95 } from '../data/lv95.js';
 /**
  * @file Geometrie-Werkzeuge für das Editieren und Selektieren (ohne Cesium und
  * OpenLayers). Alle Geometrien sind GeoJSON (RFC 7946) in WGS 84 [Länge,
- * Breite]; Polygonringe sind geschlossen.
+ * Breite, Höhe?]; Polygonringe sind geschlossen. Eine Höhe (m) bleibt beim Verschieben
+ * und Drehen am Stützpunkt; Überlagerungen rechnen in 2D.
  *
  * Gerechnet wird in einer lokalen, metrischen Ebene um die Geometrie
  * (`localPlane`, abstandstreu genug für Kartenausschnitte bis einige 100 km);
@@ -48,7 +49,7 @@ export function mapCoords(geometry, fn) {
 }
 
 export function cloneGeometry(geometry) {
-  return mapCoords(geometry, (point) => [point[0], point[1]]);
+  return mapCoords(geometry, (point) => point.slice(0, 3));
 }
 
 /** Punkte, Linien und Polygone (Ringlisten) einer Geometrie. */
@@ -249,16 +250,26 @@ function editPath(geometry, path, edit) {
 
 /** Einen Stützpunkt versetzen (der Schlusspunkt des Rings folgt). */
 export function moveVertex(geometry, path, coord) {
-  if (geometry.type === 'Point') return { type: 'Point', coordinates: [...coord] };
+  const moved = (old) => [coord[0], coord[1], ...old.slice(2)];
+  if (geometry.type === 'Point') return { type: 'Point', coordinates: moved(geometry.coordinates) };
   return editPath(geometry, path, (list, i) => {
-    list[i] = [...coord];
-    if (isRingType(geometry) && i === 0) list[list.length - 1] = [...coord];
+    list[i] = moved(list[i]);
+    if (isRingType(geometry) && i === 0) list[list.length - 1] = [...list[0]];
   });
 }
 
 /** Einen Stützpunkt einfügen (`path` wie in `midpointsOf`). */
 export function insertVertex(geometry, path, coord) {
-  return editPath(geometry, path, (list, i) => list.splice(i, 0, [...coord]));
+  return editPath(geometry, path, (list, i) => {
+    // In 3D die Höhe auf der Verbindung der beiden Nachbarn, nach der Distanz.
+    const [a, b] = [list[i - 1], list[i]];
+    const height = [];
+    if (Number.isFinite(a?.[2]) && Number.isFinite(b?.[2])) {
+      const [toA, toB] = [a, b].map((p) => Math.hypot((p[0] - coord[0]) * Math.cos(coord[1] * RAD), p[1] - coord[1]));
+      height.push(toA + toB > 0 ? a[2] + (toA / (toA + toB)) * (b[2] - a[2]) : a[2]);
+    }
+    list.splice(i, 0, [coord[0], coord[1], ...height]);
+  });
 }
 
 /** Einen Stützpunkt entfernen; null, wenn die Geometrie sonst zu klein würde. */
@@ -296,7 +307,7 @@ export function removeVertex(geometry, path) {
 }
 
 export function translate(geometry, dLon, dLat) {
-  return mapCoords(geometry, ([lon, lat]) => [lon + dLon, lat + dLat]);
+  return mapCoords(geometry, ([lon, lat, ...height]) => [lon + dLon, lat + dLat, ...height]);
 }
 
 /** Drehen (Grad, im Uhrzeigersinn) und skalieren um die Mitte des Rechtecks. */
@@ -307,7 +318,7 @@ export function rotateScale(geometry, degrees, factor = 1, centre = null) {
   const c = Math.cos(-degrees * RAD) * factor;
   return mapCoords(geometry, (point) => {
     const [x, y] = plane.forward(point);
-    return plane.inverse([x * c - y * s, x * s + y * c]);
+    return [...plane.inverse([x * c - y * s, x * s + y * c]), ...point.slice(2)];
   });
 }
 

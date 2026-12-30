@@ -21,12 +21,13 @@ export function initPerimeterName({ publish, connect }) {
   }
   const disconnect = connect({ namePerimeter: answer });
   return {
-    ask(suggestion) {
+    /** @param {'line'} [kind] was benannt wird; sonst ein Perimeter */
+    ask(suggestion, kind) {
       // Schon der nächste Perimeter gezeichnet: der vorige behält den Vorschlag.
       answer('');
       return new Promise((resolve) => {
         open = { suggestion, resolve };
-        publish({ suggestion });
+        publish({ suggestion, ...(kind ? { kind } : {}) });
       });
     },
     destroy() {
