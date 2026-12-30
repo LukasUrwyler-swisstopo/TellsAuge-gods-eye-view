@@ -511,6 +511,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
       report: state.reportOpen ? state.report : null,
       actions: [
         { id: 'close', label: t('Close') },
+        ...(courseShown() ? [{ id: 'unshow', label: t('Remove animation'), icon: 'visibility_off', title: t('Takes the animation out of the map view. The results stay in the contents pane; "Play the course" shows it again.') }] : []),
         ...(state.report ? [{ id: 'report', label: t('Show report'), icon: 'query_stats' }] : []),
         ...(job ? [{ id: 'cancel', label: t('Stop'), disabled: job.stopping }] : []),
         { id: 'compute', label: t('Start simulation'), primary: true, disabled: Boolean(job) || !source || Boolean(missing) },
@@ -892,6 +893,7 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
     if (module?.getResultById(sim.layers.max)?.visible) module.updateResult(sim.layers.max, { visible: false });
     if (open) present();
   }
+  const courseShown = () => Boolean(state.sim?.layers.course && layer()?.getResultById(state.sim.layers.course)?.visible);
   function stopPlayer() {
     clearTimeout(player);
     player = null;
@@ -1009,7 +1011,12 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
         present();
       } else if (id === 'close') this.close();
       else if (id === 'show-station' && state) showStation(open ? payload : null);
-      else if (id === 'play') play();
+      else if (id === 'unshow' && state?.sim) {
+        stopPlayer();
+        state.frame = 0;
+        if (courseShown()) layer().updateResult(state.sim.layers.course, { visible: false });
+        present();
+      } else if (id === 'play') play();
       else if ((id === 'report' || id === 'reportClose') && state) {
         state.reportOpen = id === 'report';
         present();

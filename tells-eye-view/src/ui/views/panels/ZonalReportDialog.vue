@@ -50,6 +50,7 @@ const act = (id) => display.act('gisToolAction', props.tool, id);
             </tbody>
           </table>
           <figure class="zonal-report-figure">
+            <h4 class="zonal-report-title">{{ report.captions.chart }}</h4>
             <!-- eslint-disable-next-line vue/no-v-html -- eigenes SVG, Texte maskiert (zonalReport.js) -->
             <div class="zonal-report-chart" v-html="report.svg"></div>
             <figcaption>{{ report.captions.histogram }}</figcaption>
@@ -67,6 +68,7 @@ const act = (id) => display.act('gisToolAction', props.tool, id);
         <div v-if="maps.length" class="zonal-report-location" :class="{ 'is-many': maps.length > 1 }">
           <!-- Lage des Polygons: Landeskarte (WMS swisstopo), Marken in LV95. -->
           <figure v-for="{ map, diff, caption } in maps" :key="caption" class="zonal-report-map">
+            <h4 class="zonal-report-title">{{ caption }}</h4>
             <div class="zonal-report-map-frame" :class="{ 'has-diff': map.diff }" :style="{ '--map-aspect': map.width / map.height }">
               <img :src="map.src" alt="" />
               <svg :viewBox="`0 0 ${map.width} ${map.height}`" aria-hidden="true">
@@ -93,7 +95,7 @@ const act = (id) => display.act('gisToolAction', props.tool, id);
               <small v-for="(label, i) in diff.legend.breaks" :key="label" :style="{ left: `${((i + 1) / diff.legend.cells.length) * 100}%` }" translate="no">{{ label }}</small>
             </div>
             <p v-if="diff" class="zonal-report-meta">{{ diff.note }}</p>
-            <figcaption>{{ caption }}. {{ map.caption }} · {{ t('Centre of the area') }} {{ map.centre }} · CH1903+ / LV95</figcaption>
+            <figcaption>{{ map.caption }} · {{ t('Centre of the area') }} {{ map.centre }} · CH1903+ / LV95</figcaption>
           </figure>
         </div>
         </div>

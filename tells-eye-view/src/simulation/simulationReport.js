@@ -107,7 +107,8 @@ export function chartSvg(options, { width = 430, height = 230 } = {}) {
 /** Abb. 1 im PDF, gleiche Achsen und Farben wie im Pop-up. */
 function pdfChart({ flow, need, paragraph }, report) {
   const plot = 150;
-  need(plot + 80);
+  need(plot + 100);
+  paragraph(report.captions.chart, { size: 10, bold: true, gap: 0 });
   const { page, W } = flow;
   const { series, unit, axis } = report.chart;
   const chart = chartOf(report.chart);

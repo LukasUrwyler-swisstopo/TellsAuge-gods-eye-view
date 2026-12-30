@@ -225,6 +225,14 @@ test('Werkzeug: Höhenmodell, Polygon, Quelle, Rechnung, Ergebnisse, Zeitregler'
   assert.notEqual(visible[0], top);
   assert.equal(fieldOf(view(), 'frame').output, '0:02');
 
+  // Animation aus der Karte nehmen; die Ergebnisse bleiben, der Regler zeigt sie wieder.
+  tool.action('unshow');
+  assert.equal([...results.values()].filter((entry) => entry.visible).length, 0);
+  assert.ok(results.size >= 5);
+  assert.ok(!view().actions.some((action) => action.id === 'unshow'));
+  tool.field('frame', 2);
+  assert.ok(view().actions.some((action) => action.id === 'unshow'));
+
   // Schliessen und wieder öffnen: die Angaben bleiben.
   tool.close();
   assert.equal(ctx.marks.points.length, 0);

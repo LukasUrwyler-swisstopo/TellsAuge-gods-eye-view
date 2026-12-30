@@ -101,6 +101,17 @@ test('Bergsturz: Abbruchgebiet, Rechnung, Ergebnisse, Animation und Bericht', as
   tool.action('reportPdf');
   assert.equal(ctx.exported.kind, 'files');
 
+  // "Animation entfernen" nimmt sie aus der Karte, Abspielen zeigt sie wieder.
+  const removable = () => view().actions.some((action) => action.id === 'unshow');
+  assert.ok(removable());
+  tool.action('unshow');
+  assert.ok(!scene.shown && !removable());
+  tool.field('time', 5);
+  assert.ok(scene.shown && removable());
+  // Karten und Diagramm tragen Titel.
+  assert.equal(report.captions.chart, 'Fig. 1 Velocity of the mass over time');
+  assert.ok(report.maps.every((entry) => /^Fig\. \d/.test(entry.caption)));
+
   // Schliessen lässt die grösste Mächtigkeit stehen und beendet die Szene.
   tool.close();
   assert.equal(scene.shown, false);

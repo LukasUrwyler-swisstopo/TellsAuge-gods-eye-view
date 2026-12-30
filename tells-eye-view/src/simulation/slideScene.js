@@ -1,5 +1,6 @@
 import * as Cesium from 'cesium';
 import { holdContinuousRender, releaseContinuousRender } from '../renderGovernor.js';
+import { dustNoise } from './dustNoise.js';
 import { AFTER, DUST_PARTS, DUST_STEP, TRACK_STEP, boulderTracks, coarseField, coarseFrame, dustCloud, frameAt, meshWindow, nearestIndex, randomOf, traceOrigins } from './slideMotion.js';
 
 /**
@@ -9,7 +10,9 @@ import { AFTER, DUST_PARTS, DUST_STEP, TRACK_STEP, boulderTracks, coarseField, c
  * der Cesium-Szene; Mächtigkeit und Geschwindigkeit liegen in Texturen, je
  * Zeitbild werden nur diese ersetzt. Die Wolken werden von hinten nach vorne
  * sortiert und nach den festen Teilen gezeichnet (die reihenfolgenunabhängige
- * Transparenz von Cesium mittelte sie zu einer flachen Fläche).
+ * Transparenz von Cesium mittelte sie zu einer flachen Fläche). Ihr Muster ist
+ * räumlich (dustNoise.js) und geht über benachbarte Wolken hinweg: Dünner
+ * Staub zerfällt darum in Schwaden, nicht in einzelne Bälle.
  *
  * Farben: die Bildpunkte von SWISSIMAGE im Abbruchgebiet (releasePhoto.js).
  * Jeder Teil der Masse behält die Farbe des Orts, von dem er stammt. Ohne
@@ -26,9 +29,13 @@ const HOLD = 'rock-avalanche';
 const NODES = 24;
 /** Licht aus Nordwesten (Ost, Nord, oben), wie eine Reliefschattierung. */
 const SUN = new Cesium.Cartesian3(-0.48, 0.42, 0.77);
-/** Staub: Bildpunkte je Seite einer Quellwolke; vier verschiedene liegen in einer Textur. */
-const PUFF = 192;
-/** Werte je Wolke im Puffer: Ort und Radius, Bewegung und Streckung, Aussehen. */
+/** Bildpunkte je Seite des Wirbelmusters. */
+const NOISE_SIDE = 64;
+/** Knoten je Seite der Karte, in der die Oberkante der Wolke für ihren Schatten steht. */
+const SHADE = 144;
+/** So stark scheinen Masse und Blöcke durch den Staub (0 = gar nicht). */
+const THROUGH = { mass: 0.3, rocks: 0.5 };
+/** Werte je Wolke im Puffer: Ort und Radius, Richtung und Tempo, Aussehen. */
 const CLOUD = 12;
 /** Speicher für die Felder der Zeitbilder auf dem Netz (Byte). */
 const FIELD_BYTES = 420e6;
@@ -142,6 +149,7 @@ uniform sampler2D u_photo;
 uniform vec4 u_photoPlace; // Ort im Netz → Bild: Anfang, Massstab
 uniform vec3 u_mean;
 uniform float u_hasPhoto;
+uniform float u_cover;
 ${NOISE}
 vec2 onPhoto(vec2 p) { return (p - u_photoPlace.xy) * u_photoPlace.zw; }
 // Struktur des Luftbilds im Massstab 1:1, an den Rändern gespiegelt: Helligkeit
@@ -184,7 +192,9 @@ void main() {
   }
   // Schnelle Teile sind staubiger.
   if (mass) color = mix(color, dusty, 0.35 * smoothstep(12.0, 45.0, length(v_velocity)));
-  out_FragColor = vec4(color * light, 1.0);
+  // Zweiter Durchgang über dem Staub: nur Lücken lassen die Masse durch.
+  float gap = u_cover < 1.0 ? (mass ? smoothstep(0.4, 0.75, gevNoise(pa / 60.0)) : 0.0) : 1.0;
+  out_FragColor = vec4(color * light, u_cover * gap);
 }`;
 
 const ROCK_VERTEX = `
@@ -193,6 +203,7 @@ in vec4 place;
 in vec4 turn;
 in vec4 tint; // Farbe des Luftbilds am Startplatz, Alpha 0 = keine
 out vec4 v_tint;
+out vec2 v_where;
 out vec3 v_local;
 out float v_seed;
 ${COMMON}
@@ -201,6 +212,7 @@ void main() {
   p += 2.0 * cross(turn.xyz, cross(turn.xyz, p) + turn.w * p);
   v_local = p;
   v_tint = tint;
+  v_where = place.xy;
   v_seed = fract(place.w * 7.31);
   vec4 eye = czm_modelView * vec4(place.xyz + p, 1.0);
   gl_Position = czm_projection * gevForward(eye, gevLift(eye) + place.w);
@@ -210,7 +222,9 @@ const ROCK_FRAGMENT = `
 in vec3 v_local;
 in float v_seed;
 in vec4 v_tint;
+in vec2 v_where;
 uniform float u_ice;
+uniform float u_cover;
 ${NOISE}
 void main() {
   vec3 normal = normalize(cross(dFdx(v_local), dFdy(v_local)));
@@ -219,18 +233,22 @@ void main() {
   if (dot(normal, view) < 0.0) normal = -normal;
   float light = 0.38 + 0.8 * max(0.0, dot(normal, GEV_SUN));
   vec3 color = mix(gevRock(0.35 + 0.5 * v_seed, v_seed < u_ice * 0.8 ? 0.85 : 0.0), v_tint.rgb * (0.85 + 0.35 * v_seed), v_tint.a);
-  out_FragColor = vec4(color * light, 1.0);
+  // Zweiter Durchgang über dem Staub: Trupps von Blöcken tauchen auf und wieder ab.
+  float gap = u_cover < 1.0 ? smoothstep(0.42, 0.78, gevNoise(v_where / 110.0)) : 1.0;
+  out_FragColor = vec4(color * light, u_cover * gap);
 }`;
 
 const DUST_VERTEX = `
 in vec2 corner;
 in vec4 place;   // Ort, Radius
-in vec4 motion;  // Bewegungsrichtung, Streckung
+in vec4 motion;  // Bewegungsrichtung, Tempo (m/s)
 in vec4 look;    // Deckkraft, Zufall, Höhe in der Wolke, Alter (s)
+uniform float u_stretch;
 out vec2 v_corner;
-out vec4 v_look;
-out vec4 v_axes;
-out float v_pull;
+out vec3 v_offset; // von der Mitte der Wolke, im Bild (m)
+flat out vec4 v_look;
+flat out vec4 v_place;
+flat out vec4 v_motion;
 ${COMMON}
 void main() {
   vec4 eye = czm_modelView * vec4(place.xyz, 1.0);
@@ -240,54 +258,98 @@ void main() {
   vec2 side = vec2(-along.y, along.x);
   float radius = place.w;
   v_corner = corner;
-  v_axes = vec4(along, side);
   v_look = look;
+  v_place = place;
+  v_motion = motion;
   // Nah an der Kamera ausblenden, sonst füllt eine Wolke das ganze Bild.
   v_look.x *= smoothstep(0.6, 2.5, length(eye.xyz) / radius);
-  // Schnelles wird in der Bewegungsrichtung gestreckt: Fahnen statt Bälle.
-  v_pull = motion.w * across;
-  eye.xy += along * corner.x * radius * (1.0 + v_pull) + side * corner.y * radius * (1.0 - 0.12 * min(2.5, v_pull));
+  // Schnelles wird nur leicht gestreckt: Quellwolken, keine Lanzen.
+  float pull = u_stretch * across * smoothstep(20.0, 80.0, motion.w);
+  v_offset = vec3(along * corner.x * radius * (1.0 + pull) + side * corner.y * radius, 0.0);
+  eye.xy += v_offset.xy;
   gl_Position = czm_projection * gevForward(eye, gevLift(eye) + 0.8 * radius);
 }`;
 
 const DUST_FRAGMENT = `
 in vec2 v_corner;
-in vec4 v_look;
-in vec4 v_axes;
-in float v_pull;
-uniform sampler2D u_puff;
+in vec3 v_offset;
+flat in vec4 v_look;
+flat in vec4 v_place;
+flat in vec4 v_motion;
+uniform highp sampler3D u_noise;
+uniform float u_scale; // Kante des Musterwürfels (m)
+uniform float u_top;   // so hoch (m) reicht die Wolke etwa
+uniform float u_time;
 uniform vec3 u_dust;
-uniform vec3 u_sun;
-${NOISE}
-vec2 swirl(vec2 p) { return vec2(gevNoise(p), gevNoise(p + 31.7)) - 0.5; }
+uniform vec3 u_light;  // Sonne im örtlichen System
+uniform sampler2D u_roof; // Oberkante der Wolke (m)
+uniform vec4 u_roofPlace; // Ort → Bild: Anfang, Massstab
+float roof(vec2 p) { return textureLod(u_roof, (p - u_roofPlace.xy) * u_roofPlace.zw, 0.0).r; }
 void main() {
-  if (dot(v_corner, v_corner) > 1.0 || v_look.x < 0.004) discard;
+  float r2 = dot(v_corner, v_corner);
+  if (r2 > 1.0 || v_look.x < 0.003) discard;
   float seed = v_look.y;
-  float turn = 6.283 * fract(seed * 7.13);
-  mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
-  // Die Wolke wälzt sich: Verwirbelung in zwei Grössen, die mit der Zeit wandert.
-  vec2 at = v_corner * 2.3 + seed * 91.0;
-  vec2 curl = 0.16 * swirl(at + vec2(0.07, -0.05) * v_look.w) + 0.075 * swirl(at * 2.9 - vec2(0.11, 0.08) * v_look.w);
-  vec2 uv = clamp(v_corner + curl, -1.0, 1.0);
-  // Links vier Quellwolken (gedreht), rechts zwei Fahnen in Bewegungsrichtung.
-  vec2 cell = vec2(floor(fract(seed * 3.7) * 2.0), floor(fract(seed * 11.3) * 2.0));
-  vec4 puff = texture(u_puff, (cell + 0.5 + 0.49 * (spin * uv)) / vec2(3.0, 2.0));
-  vec4 plume = texture(u_puff, (vec2(2.0, cell.y) + 0.5 + 0.49 * uv) / vec2(3.0, 2.0));
-  float fibre = smoothstep(0.45, 1.7, v_pull);
-  vec2 flatPart = mix((puff.rg * 2.0 - 1.0) * spin, plume.rg * 2.0 - 1.0, fibre);
-  float cover = mix(puff.a, plume.a, fibre);
-  // Feines Rauschen: der Rand franst aus.
-  float fine = gevNoise(at * 5.0 + curl * 9.0);
-  cover *= smoothstep(0.0, 0.5, cover + 0.75 * (fine - 0.42));
-  if (cover < 0.01) discard;
-  vec3 normal = vec3(v_axes.xy * flatPart.x + v_axes.zw * flatPart.y, sqrt(max(0.0, 1.0 - dot(flatPart, flatPart))));
-  float sun = max(0.0, dot(normal, u_sun));
-  // Unten und in den Falten kommt wenig Licht hin.
-  float open = mix(0.70, 1.04, mix(puff.b, plume.b, fibre)) * mix(0.60, 0.98, v_look.z) * (0.93 + 0.14 * fine);
-  vec3 color = u_dust * (0.92 + 0.16 * fract(seed * 9.7)) * (0.66 + 0.42 * sun) * open;
-  // Im Schatten bräunlich, im Licht fast weiss.
-  color = mix(color * vec3(1.05, 0.98, 0.89), color, clamp(open * (0.5 + sun), 0.0, 1.0));
-  out_FragColor = vec4(clamp(color, 0.0, 1.0), v_look.x * cover);
+  float age = v_look.w;
+  float radius = v_place.w;
+  mat3 toLocal = transpose(mat3(czm_modelView));
+  float bulge = sqrt(1.0 - r2);
+  // Ort auf der Vorderseite der Wolke, im Gelände (m).
+  vec3 off = toLocal * (v_offset + vec3(0.0, 0.0, 0.7 * radius * bulge));
+  vec3 here = v_place.xyz + off;
+  float fast = smoothstep(18.0, 65.0, v_motion.w);
+  float calm = smoothstep(8.0, 30.0, age) * (1.0 - fast);
+
+  // Eigenes Muster: rollt mit der Wolke vornüber und ist bei Tempo in der
+  // Bewegungsrichtung gestreckt (feine Fasern im Innern statt am Umriss).
+  vec3 way = v_motion.xyz;
+  vec3 axis = normalize(vec3(-way.y, way.x, 1e-3));
+  float roll = 5.0 * (1.0 - exp(-age / 14.0));
+  vec3 own = off - way * dot(off, way) * 0.62 * fast;
+  own = own * cos(roll) + cross(axis, own) * sin(roll) + axis * dot(axis, own) * (1.0 - cos(roll));
+  own = own / u_scale + fract(seed * vec3(7.13, 13.7, 31.9));
+  // Gemeinsames Muster im Raum: zieht langsam auf und davon.
+  vec3 all = here / u_scale + vec3(0.006, 0.004, -0.011) * u_time;
+  vec3 curl = texture(u_noise, 0.37 * all).gba - 0.5;
+  own += 0.10 * curl;
+  all += 0.22 * curl;
+  vec4 a = texture(u_noise, own);
+  vec4 b = texture(u_noise, all);
+  float head = mix(a.r, b.r, 0.25 + 0.5 * calm);
+  float haze = mix(a.g, b.g, 0.35 + 0.5 * calm);
+  float big = texture(u_noise, 0.31 * all + 0.4).b;
+
+  // Oben und mit dem Alter löst sich der Staub auf.
+  float high = clamp(v_look.z + off.z / u_top, 0.0, 1.4);
+  float loose = clamp(0.45 * smoothstep(0.2, 1.0, high) + 0.65 * smoothstep(6.0, 45.0, age), 0.0, 1.0);
+  float n = smoothstep(0.30, 0.82, mix(head, haze, 0.25 + 0.5 * loose) + 0.35 * (big - 0.45));
+  // Auch der Umriss ist verwirbelt: keine Kreise.
+  vec2 bent = v_corner + 1.05 * (curl.xy + 0.8 * (a.gb - 0.5));
+  float body = clamp(1.0 - dot(bent, bent), 0.0, 1.0) * smoothstep(1.0, 0.15, r2);
+  float density = body - mix(1.1, 1.25, loose) * (1.0 - n);
+  density = smoothstep(0.0, mix(0.6, 0.85, loose), density) * smoothstep(0.0, 0.4, body);
+  float thin = mix(1.0, 0.22, smoothstep(0.35, 1.15, high));
+  float cover = 1.0 - exp(-v_look.x * density * thin);
+  if (cover < 0.004) discard;
+
+  // Licht: Wölbung der Wolke und Falten des Musters gegen die Sonne.
+  vec3 normal = normalize(off + vec3(0.0, 0.0, 0.25 * radius));
+  float fold = mix(texture(u_noise, own + 0.045 * u_light).r, texture(u_noise, all + 0.045 * u_light).r, 0.25 + 0.5 * calm);
+  float sun = clamp(0.5 + 0.3 * dot(normal, u_light) + 2.2 * (head - fold), 0.0, 1.0);
+  // Eigenschatten: wie viel Staub liegt auf dem Weg zur Sonne und darüber?
+  float bump = u_top * (0.12 + 0.45 * (head - 0.6));
+  float shade = 0.0;
+  for (float d = 0.22; d < 1.3; d *= 1.75) {
+    vec3 p = here + u_light * d * u_top;
+    shade += clamp((roof(p.xy) - p.z - bump) / u_top, 0.0, 0.6) * d;
+  }
+  float deep = clamp((roof(here.xy) - here.z - bump) / u_top, 0.0, 1.0);
+  float lit = exp(-2.6 * shade);
+  float open = exp(-1.0 * deep);
+  float light = mix(0.40, 0.57, open) + 0.46 * sun * lit;
+  // Im Schatten bräunlich, im Licht und wo es dünn wird fast weiss.
+  vec3 color = u_dust * light * mix(vec3(1.05, 0.97, 0.86), vec3(1.0), clamp(lit * (0.35 + 0.65 * sun), 0.0, 1.0));
+  color = mix(color, vec3(dot(color, vec3(0.333))) * 1.08, 0.25 * loose);
+  out_FragColor = vec4(clamp(color, 0.0, 1.0), cover);
 }`;
 
 /** Ein kantiger Block: Zwanzigflächner, einmal unterteilt, Ecken verschoben. */
@@ -312,136 +374,6 @@ function rockShape() {
     return p.map((v, i) => (v / length) * radius * [1.15, 0.9, 0.8][i]);
   });
   return { positions: new Float32Array(corners.flat()), indices: new Uint16Array(fine.flat()) };
-}
-
-const byte = (value) => Math.round(255 * Math.min(1, Math.max(0, value)));
-
-/** Eine Fahne: viele Fasern in Bewegungsrichtung (nach rechts), vorne spitz. */
-function plumePixels(out, side, cell) {
-  const random = randomOf(41 + cell);
-  const cover = new Float32Array(side * side);
-  const slope = new Float32Array(side * side);
-  for (let f = 0; f < 90; f += 1) {
-    const middle = (random() + random() - 1) * 0.86;
-    const room = Math.sqrt(1 - middle * middle);
-    const head = room * (0.25 + 0.7 * random());
-    const tail = -room * (0.35 + 0.6 * random());
-    const wide = 0.025 + 0.075 * random() ** 2;
-    const strong = 0.35 + 0.5 * random();
-    const [wave, phase] = [0.05 * (random() - 0.5), 6.3 * random()];
-    for (let col = 0; col < side; col += 1) {
-      const x = ((col + 0.5) / side) * 2 - 1;
-      if (x <= tail || x >= head) continue;
-      const share = (x - tail) / (head - tail);
-      // Hinten breit und dünn, vorne schmal und dicht.
-      const width = wide * (1.5 - share) * Math.min(1, 5 * (1 - share));
-      const line = middle + wave * Math.sin(5 * x + phase);
-      const own = strong * Math.min(1, 3 * share);
-      for (let row = Math.max(0, Math.floor(((line - 2.5 * width + 1) / 2) * side)); row < Math.min(side, ((line + 2.5 * width + 1) / 2) * side); row += 1) {
-        const d = (((row + 0.5) / side) * 2 - 1 - line) / width;
-        const a = own * Math.exp(-d * d);
-        const i = row * side + col;
-        if (a > 0.3 * cover[i]) slope[i] += (Math.max(-1, Math.min(1, d)) - slope[i]) * (a / (a + cover[i] + 1e-6));
-        cover[i] = 1 - (1 - cover[i]) * (1 - a);
-      }
-    }
-  }
-  for (let i = 0; i < cover.length; i += 1) {
-    const [row, col] = [Math.floor(i / side), i % side];
-    const [x, y] = [((col + 0.5) / side) * 2 - 1, ((row + 0.5) / side) * 2 - 1];
-    out.set([byte(0.5 + 0.22 * x), byte(0.5 + 0.5 * (0.5 * slope[i] + 0.45 * y)), byte(0.35 + 0.65 * cover[i]), byte(cover[i])], ((row + cell * side) * side * 3 + col + 2 * side) * 4);
-  }
-}
-
-/**
- * Muster der Staubwolke, drei Spalten × zwei Zeilen: links vier Quellwolken
- * (Blumenkohl: Kugeln auf Kugeln in drei Grössen), rechts zwei Fahnen. Je
- * Bildpunkt die Richtung der Oberfläche (rg), wie offen sie liegt (b) und die
- * Deckung (a).
- */
-export function puffPixels(side = PUFF) {
-  const out = new Uint8Array(side * 3 * side * 2 * 4);
-  plumePixels(out, side, 0);
-  plumePixels(out, side, 1);
-  for (let cell = 0; cell < 4; cell += 1) {
-    const random = randomOf(17 + cell);
-    const balls = [[0, 0, 0, 0.6]];
-    const sprout = (parents, count, least, most) => {
-      const from = balls.slice(...parents);
-      for (let i = 0; i < count; i += 1) {
-        const [x, y, z, r] = from[Math.floor(random() * from.length)];
-        const angle = 2 * Math.PI * random();
-        const high = random();
-        const flat = Math.sqrt(1 - high * high);
-        const size = least + (most - least) * random() ** 1.5;
-        const ball = [x + r * 0.92 * flat * Math.cos(angle), y + r * 0.92 * flat * Math.sin(angle), z + r * 0.92 * high, size];
-        if (Math.hypot(ball[0], ball[1]) + size < 0.97) balls.push(ball);
-      }
-      return balls.length;
-    };
-    const big = sprout([0, 1], 46, 0.16, 0.34);
-    sprout([1, big], 420, 0.045, 0.13);
-    // Rauschen verzerrt die Kugeln, sonst sähe man ihnen die Kreise an.
-    const grid = Float32Array.from({ length: 2 * 14 * 14 }, () => random() - 0.5);
-    const noise = (x, y, layer) => {
-      const [fx, fy] = [((x + 1) / 2) * 12, ((y + 1) / 2) * 12];
-      const [i, j] = [Math.floor(fx), Math.floor(fy)];
-      const [u, v] = [fx - i, fy - j].map((t) => t * t * (3 - 2 * t));
-      const at = (c, r) => grid[layer * 196 + r * 14 + c];
-      return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
-    };
-    const n = side * side;
-    const height = new Float32Array(n);
-    const normal = new Float32Array(n * 2);
-    for (let row = 0; row < side; row += 1)
-      for (let col = 0; col < side; col += 1) {
-        const [a, b] = [((col + 0.5) / side) * 2 - 1, ((row + 0.5) / side) * 2 - 1];
-        const x = a + 0.13 * noise(a, b, 0);
-        const y = b + 0.13 * noise(a, b, 1);
-        let best = 0;
-        for (const [cx, cy, cz, r] of balls) {
-          const [dx, dy] = [x - cx, y - cy];
-          const left = r * r - dx * dx - dy * dy;
-          if (left <= 0) continue;
-          const z = cz + Math.sqrt(left);
-          if (z <= best) continue;
-          best = z;
-          // Zum Teil die Richtung der ganzen Wolke: sonst zerfällt sie in Bälle.
-          normal[(row * side + col) * 2] = 0.48 * (dx / r) + 0.5 * x;
-          normal[(row * side + col) * 2 + 1] = 0.48 * (dy / r) + 0.5 * y;
-        }
-        height[row * side + col] = best;
-      }
-    const blur = (source, radius) => {
-      let from = source;
-      for (const [step, limit] of [[1, side], [side, side]]) {
-        const to = new Float32Array(n);
-        for (let i = 0; i < n; i += 1) {
-          const place = step === 1 ? i % side : Math.floor(i / side);
-          let [sum, count] = [0, 0];
-          for (let d = -radius; d <= radius; d += 1)
-            if (place + d >= 0 && place + d < limit) {
-              sum += from[i + d * step];
-              count += 1;
-            }
-          to[i] = sum / count;
-        }
-        from = to;
-      }
-      return from;
-    };
-    const near = blur(height, Math.round(side / 24));
-    const soft = [0, 1].map((axis) => blur(Float32Array.from({ length: n }, (_, i) => normal[i * 2 + axis]), 1));
-    for (let i = 0; i < n; i += 1) {
-      const row = Math.floor(i / side) + (cell >> 1) * side;
-      const col = (i % side) + (cell & 1) * side;
-      const [nx, ny] = [soft[0][i], soft[1][i]];
-      const length = Math.max(1, Math.hypot(nx, ny) / 0.98);
-      const cover = Math.min(1, Math.max(0, near[i] / 0.34));
-      out.set([byte(0.5 + (0.5 * nx) / length), byte(0.5 + (0.5 * ny) / length), byte(0.66 + 1.7 * (height[i] - near[i])), byte(cover * cover * (3 - 2 * cover))], (row * side * 3 + col) * 4);
-    }
-  }
-  return out;
 }
 
 /**
@@ -480,7 +412,7 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
   const from = traceOrigins({ fields, frames, cut, window, spacing }) ?? [0, 0, 1, 1];
   // Grösse von Blöcken und Staub nach dem Volumen: 1 bei 1 Mio. m³.
   const scale = Math.min(2.4, Math.max(0.3, (volume / 1e6) ** (1 / 3)));
-  const boulders = boulderTracks({ frames, scar, width, res, biggest: 11 * Math.min(1.8, scale) });
+  const boulders = boulderTracks({ frames, scar, width, res, ground, window, biggest: 11 * Math.min(1.8, scale) });
   const dust = dustCloud({ fields, frames, ground, window, res, scale });
   /** So dick (m) ist die Wolke etwa: darüber liegt das Licht, darunter der Schatten. */
   const cloudTop = 190 * Math.sqrt(scale);
@@ -549,7 +481,6 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
   let dusty = true;
   let destroyed = false;
   let stale = true;
-  const sun = new Cesium.Cartesian3(0, 0, 1);
   const placeData = new Float32Array(boulders.count * 4);
   const turnData = new Float32Array(boulders.count * 4);
   const tintData = new Float32Array(boulders.count * 4);
@@ -563,6 +494,43 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
       // Schatten im Luftbild ergäben schwarze Blöcke: etwas zur mittleren Farbe.
       tintData.set([...photo.mean.map((value, axis) => 0.6 * (photo.data[o + axis] / 255) + 0.4 * value), 1], b * 4);
     }
+
+  // Karte der Wolkenoberkante im örtlichen System, etwas grösser als das Netz.
+  const [roofW, roofH] = [spanX * 1.2, spanY * 1.2];
+  const roofPlace = new Cesium.Cartesian4(-roofW / 2, -roofH / 2, 1 / roofW, 1 / roofH);
+  const roofFloor = new Float32Array(SHADE * SHADE);
+  for (let j = 0; j < SHADE; j += 1)
+    for (let i = 0; i < SHADE; i += 1) {
+      const col = Math.min(cols - 1, Math.max(0, Math.floor((((i + 0.5) / SHADE - 0.5) * 1.2 + 0.5) * cols)));
+      const row = Math.min(rows - 1, Math.max(0, Math.floor((0.5 - ((j + 0.5) / SHADE - 0.5) * 1.2) * rows)));
+      roofFloor[j * SHADE + i] = ground[row * cols + col] - middle;
+    }
+  const roofRaw = new Float32Array(SHADE * SHADE);
+  const roofData = new Float32Array(SHADE * SHADE * 4);
+  /** Oberkante aus den Wolken dieser Zeit: je Knoten die höchste, danach geglättet. */
+  function raiseRoof(alive) {
+    roofRaw.set(roofFloor);
+    const [dx, dy] = [roofW / SHADE, roofH / SHADE];
+    for (const puff of alive) {
+      // Der Schleier ist zu dünn für einen Schatten.
+      if (puff[9] < 0.12 || puff[13] === 2) continue;
+      const [x, y] = [(puff[1] + roofW / 2) / dx - 0.5, (puff[2] + roofH / 2) / dy - 0.5];
+      const radius = 0.85 * puff[4];
+      for (let j = Math.max(0, Math.ceil(y - radius / dy)); j <= Math.min(SHADE - 1, y + radius / dy); j += 1)
+        for (let i = Math.max(0, Math.ceil(x - radius / dx)); i <= Math.min(SHADE - 1, x + radius / dx); i += 1) {
+          const left = radius * radius - ((i - x) * dx) ** 2 - ((j - y) * dy) ** 2;
+          if (left <= 0) continue;
+          const top = puff[3] + 0.8 * Math.sqrt(left) * Math.min(1, 1.6 * puff[9]);
+          if (top > roofRaw[j * SHADE + i]) roofRaw[j * SHADE + i] = top;
+        }
+    }
+    for (let j = 0; j < SHADE; j += 1)
+      for (let i = 0; i < SHADE; i += 1) {
+        const [a, b, c, d] = [Math.max(0, i - 1), Math.min(SHADE - 1, i + 1), Math.max(0, j - 1) * SHADE, Math.min(SHADE - 1, j + 1) * SHADE];
+        const o = j * SHADE;
+        roofData[(o + i) * 4] = 0.25 * roofRaw[o + i] + 0.125 * (roofRaw[o + a] + roofRaw[o + b] + roofRaw[c + i] + roofRaw[d + i]) + 0.0625 * (roofRaw[c + a] + roofRaw[c + b] + roofRaw[d + a] + roofRaw[d + b]);
+      }
+  }
 
   function placeBoulders() {
     const [f, part] = frameAt(frames, time);
@@ -582,7 +550,7 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
       const speed = (tracks[q + 2] - tracks[p + 2]) / TRACK_STEP;
       const size = boulders.size[b];
       // Springende Blöcke: Bögen, höher bei mehr Tempo.
-      const jump = boulders.hop[b] * Math.min(14, 0.006 * speed * speed) * Math.abs(Math.sin(way / (6 + 5 * size)));
+      const jump = boulders.hop[b] * Math.min(32, 0.0085 * speed * speed) * Math.abs(Math.sin(way / (14 + 5 * size)));
       local(col, row, surface(col, row, before, after, part) + 0.18 * size + jump, placeData, b * 4);
       placeData[b * 4 + 3] = size;
       // Rollen: Drehachse quer zur Bewegung, Winkel = Weg durch Radius.
@@ -598,7 +566,7 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
   }
 
   function build(context) {
-    const { Buffer, BufferUsage, ComponentDatatype, DrawCommand, IndexDatatype, Pass, PixelDatatype, PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, Texture, TextureMagnificationFilter, TextureMinificationFilter, TextureWrap, VertexArray } = Cesium;
+    const { Buffer, BufferUsage, ComponentDatatype, DrawCommand, IndexDatatype, Pass, PixelDatatype, PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, Texture, TextureMagnificationFilter, TextureMinificationFilter, Texture3D, TextureWrap, VertexArray } = Cesium;
     const owned = [];
     const own = (thing) => {
       owned.push(thing);
@@ -659,52 +627,68 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
       const slots = [0, Math.min(1, fields.length - 1)];
       const massArray = own(new VertexArray({ context, attributes: [attribute(0, buffer(position), 3), attribute(1, buffer(node), 2)], indexBuffer: indices(new Uint32Array(triangles), IndexDatatype.UNSIGNED_INT) }));
       const solid = RenderState.fromCache({ depthTest: { enabled: true }, cull: { enabled: false } });
-      const commands = [
-        command({
+      const veil = RenderState.fromCache({ depthTest: { enabled: true, func: Cesium.DepthFunction.LESS_OR_EQUAL }, depthMask: false, cull: { enabled: false }, blending: Cesium.BlendingState.ALPHA_BLEND });
+      /** Dasselbe nochmals, durchscheinend: kommt nach dem Staub. */
+      const again = ({ renderState, uniformMap, ...options }, part) => command({ ...options, renderState: veil, uniformMap: { ...uniformMap, u_cover: () => part } });
+      const opaque = { u_cover: () => 1 };
+      const parts = [
+        {
           vertexArray: massArray,
           shaderProgram: program(MASS_VERTEX, MASS_FRAGMENT, ['position', 'node']),
           renderState: solid,
           pass: Pass.OPAQUE,
-          uniformMap: { u_bed: () => bedTexture, u_before: () => pair[0], u_after: () => pair[1], u_share: () => share, u_span: () => between, u_spacing: () => spacing, u_time: () => time, u_ice: () => ice, u_from: () => fromCells, u_photo: () => photoTexture, u_photoPlace: () => photoPlace, u_mean: () => mean, u_hasPhoto: () => (photo ? 1 : 0) },
-        }),
+          uniformMap: { u_bed: () => bedTexture, u_before: () => pair[0], u_after: () => pair[1], u_share: () => share, u_span: () => between, u_spacing: () => spacing, u_time: () => time, u_ice: () => ice, u_from: () => fromCells, u_photo: () => photoTexture, u_photoPlace: () => photoPlace, u_mean: () => mean, u_hasPhoto: () => (photo ? 1 : 0), ...opaque },
+        },
       ];
       let rocks = null;
       let clouds = null;
       if (boulders.count) {
         const shape = rockShape();
         rocks = { place: buffer(placeData, BufferUsage.DYNAMIC_DRAW), turn: buffer(turnData, BufferUsage.DYNAMIC_DRAW) };
-        commands.push(
-          command({
+        parts.push(
+          {
             vertexArray: own(new VertexArray({ context, attributes: [attribute(0, buffer(shape.positions), 3), attribute(1, rocks.place, 4, 1), attribute(2, rocks.turn, 4, 1), attribute(3, buffer(tintData), 4, 1)], indexBuffer: indices(shape.indices, IndexDatatype.UNSIGNED_SHORT) })),
             shaderProgram: program(ROCK_VERTEX, ROCK_FRAGMENT, ['corner', 'place', 'turn', 'tint']),
             renderState: solid,
             pass: Pass.OPAQUE,
             instanceCount: boulders.count,
-            uniformMap: { u_ice: () => ice },
-          }),
+            uniformMap: { u_ice: () => ice, ...opaque },
+          },
         );
       }
       if (dust.count) {
         const data = new Float32Array(dust.count * CLOUD);
         const instances = buffer(data, BufferUsage.DYNAMIC_DRAW);
         const part = (index) => ({ index, vertexBuffer: instances, componentsPerAttribute: 4, componentDatatype: ComponentDatatype.FLOAT, offsetInBytes: (index - 1) * 16, strideInBytes: CLOUD * 4, instanceDivisor: 1 });
-        const puffTexture = own(new Texture({ context, width: PUFF * 3, height: PUFF * 2, pixelFormat: PixelFormat.RGBA, pixelDatatype: PixelDatatype.UNSIGNED_BYTE, flipY: false, source: { width: PUFF * 3, height: PUFF * 2, arrayBufferView: puffPixels() } }));
-        puffTexture.generateMipmap();
-        puffTexture.sampler = new Sampler({ wrapS: TextureWrap.CLAMP_TO_EDGE, wrapT: TextureWrap.CLAMP_TO_EDGE, minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR });
+        const noise = own(
+          new Texture3D({
+            context,
+            pixelFormat: PixelFormat.RGBA,
+            pixelDatatype: PixelDatatype.UNSIGNED_BYTE,
+            flipY: false,
+            sampler: new Sampler({ wrapR: TextureWrap.REPEAT, wrapS: TextureWrap.REPEAT, wrapT: TextureWrap.REPEAT, minificationFilter: TextureMinificationFilter.LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR }),
+            source: { width: NOISE_SIDE, height: NOISE_SIDE, depth: NOISE_SIDE, arrayBufferView: dustNoise(NOISE_SIDE) },
+          }),
+        );
+        const filter = context.textureFloatLinear ? 'LINEAR' : 'NEAREST';
+        const roof = own(new Texture({ context, width: SHADE, height: SHADE, pixelFormat: PixelFormat.RGBA, pixelDatatype: PixelDatatype.FLOAT, flipY: false, sampler: new Sampler({ wrapS: TextureWrap.CLAMP_TO_EDGE, wrapT: TextureWrap.CLAMP_TO_EDGE, minificationFilter: TextureMinificationFilter[filter], magnificationFilter: TextureMagnificationFilter[filter] }), source: { width: SHADE, height: SHADE, arrayBufferView: roofData } }));
+        const patternSize = 190 * Math.sqrt(scale);
         clouds = {
           data,
           instances,
+          roof,
           command: command({
             vertexArray: own(new VertexArray({ context, attributes: [attribute(0, buffer(new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1])), 2), part(1), part(2), part(3)], indexBuffer: indices(new Uint16Array([0, 1, 2, 0, 2, 3]), IndexDatatype.UNSIGNED_SHORT) })),
             shaderProgram: program(DUST_VERTEX, DUST_FRAGMENT, ['corner', 'place', 'motion', 'look']),
             renderState: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: false, cull: { enabled: false }, blending: Cesium.BlendingState.ALPHA_BLEND }),
             pass: Pass.OPAQUE,
             instanceCount: dust.count,
-            uniformMap: { u_puff: () => puffTexture, u_dust: () => dustColor, u_sun: () => sun },
+            uniformMap: { u_noise: () => noise, u_scale: () => patternSize, u_top: () => cloudTop, u_time: () => time, u_dust: () => dustColor, u_light: () => SUN, u_roof: () => roof, u_roofPlace: () => roofPlace, u_stretch: () => 0.45 },
           }),
+          through: parts.map((options, i) => again(options, i ? THROUGH.rocks : THROUGH.mass)),
         };
       }
-      return { owned, commands, pair, slots, rocks, clouds };
+      return { owned, commands: parts.map(command), pair, slots, rocks, clouds };
     } catch (error) {
       for (const thing of owned) if (!thing.isDestroyed?.()) thing.destroy();
       throw error;
@@ -756,20 +740,20 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
       local(x, y, z, spot, 0);
       const share = age / dust.life[i];
       const speed = Math.hypot(moved(0), moved(1)) * spacing;
-      const jet = dust.jet[i];
-      const alpha = (jet ? 0.8 : 0.82) * smooth(0, jet ? 0.12 : 0.03, share) * (1 - smooth(jet ? 0.35 : 0.45, 1, share));
+      // Optische Dicke: nimmt ab, wo sich derselbe Staub auf mehr Raum verteilt.
+      const depth = [1.25, 1.0, 0.34][dust.kind[i]] * smooth(0, 0.7, age) * (1 - smooth(0.3, 1, share)) * Math.min(1, ((dust.kind[i] === 2 ? 110 : 55) * scale) / radius) ** 0.8 * (dust.kind[i] === 2 ? 1 : 0.1 + 1.1 * smooth(0.2, 0.75, dust.thick[i]));
       const c = Math.min(cols - 1, Math.max(0, Math.floor(x)));
       const above = z - ground[Math.min(rows - 1, Math.max(0, Math.floor(y))) * cols + c];
-      alive.push([(spot[0] - eye.x) * look.x + (spot[1] - eye.y) * look.y + (spot[2] - eye.z) * look.z, spot[0], spot[1], spot[2], radius, moved(0) * spacing, -moved(1) * spacing, moved(2), jet ? Math.min(4, speed / 16) : Math.min(0.35 + 1.2 * dust.seed[i], speed / 32) * (1 - 0.85 * smooth(0.2, 0.6, above / cloudTop)) * (1 - 0.8 * smooth(8, 22, age)), alpha, dust.seed[i], Math.min(1, above / cloudTop), age]);
+      alive.push([(spot[0] - eye.x) * look.x + (spot[1] - eye.y) * look.y + (spot[2] - eye.z) * look.z, spot[0], spot[1], spot[2], radius, moved(0) * spacing, -moved(1) * spacing, moved(2), speed, depth, dust.seed[i], Math.min(1, above / cloudTop), dust.kind[i] === 2 ? age + 25 : age, dust.kind[i]]);
     }
+    raiseRoof(alive);
+    gpu.clouds.roof.copyFrom({ source: { width: SHADE, height: SHADE, arrayBufferView: roofData } });
     alive.sort((a, b) => b[0] - a[0]);
     alive.forEach((puff, i) => {
       const length = Math.hypot(puff[5], puff[6], puff[7]) || 1;
       for (let part = 1; part < 13; part += 1) data[i * CLOUD + part - 1] = part >= 5 && part <= 7 ? puff[part] / length : puff[part];
     });
     if (alive.length) instances.copyFromArrayView(data.subarray(0, alive.length * CLOUD));
-    // Sonne im System der Kamera.
-    Cesium.Cartesian3.normalize(Cesium.Matrix4.multiplyByPointAsVector(camera.viewMatrix, Cesium.Matrix4.multiplyByPointAsVector(modelMatrix, SUN, new Cesium.Cartesian3()), new Cesium.Cartesian3()), sun);
     return alive.length;
   }
 
@@ -794,7 +778,7 @@ export function createSlideScene({ scene, box, inverse, toEllipsoid, bed, scar, 
       const count = gpu.clouds && dusty ? sortClouds(frameState.camera) : 0;
       if (count) {
         gpu.clouds.command.instanceCount = count;
-        frameState.commandList.push(gpu.clouds.command);
+        frameState.commandList.push(gpu.clouds.command, ...gpu.clouds.through);
       }
     },
     isDestroyed: () => destroyed,

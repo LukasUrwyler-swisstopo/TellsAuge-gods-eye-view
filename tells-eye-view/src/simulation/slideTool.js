@@ -253,6 +253,7 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
       actions: [
         { id: 'close', label: t('Close') },
         ...(state.sim?.done ? [{ id: 'view3d', label: t('3D animation'), icon: 'view_in_ar' }] : []),
+        ...(state.sim?.done && (state.sim.scene?.shown || courseShown()) ? [{ id: 'unshow', label: t('Remove animation'), icon: 'visibility_off', title: t('Takes the animation out of the map view. The results stay in the contents pane; "Play the course" shows it again.') }] : []),
         ...(state.report ? [{ id: 'report', label: t('Show report'), icon: 'query_stats' }] : []),
         ...(job ? [{ id: 'cancel', label: t('Stop'), disabled: job.stopping }] : []),
         { id: 'compute', label: t('Start simulation'), primary: true, disabled: Boolean(job) || !source || Boolean(missing) },
@@ -532,6 +533,7 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
         sim.scene.show(true);
         present();
       }
+      watchResults();
     } else {
       sim.scene?.show(false);
       let index = 0;
@@ -572,6 +574,7 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
     present();
   }
   /** Auf dem Globus schräg auf den Hang schauen und von vorne abspielen. */
+  let launch = null;
   function startAnimation() {
     const { sim } = state;
     if (!sim?.done) return;
@@ -580,7 +583,30 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
     setTime(0);
     if (sim.scene && !sim.scene.failed) sim.scene.flyTo(ctx.viewer.camera, sim.from, sim.to);
     // Erst nach dem Anflug: sonst ist der Abbruch vorbei, bevor man ihn sieht.
-    setTimeout(() => open && state.sim === sim && !player && state.time === 0 && play(), 2300);
+    clearTimeout(launch);
+    launch = setTimeout(() => open && state.sim === sim && !player && state.time === 0 && play(), 2300);
+  }
+  const courseShown = () => Boolean(state.sim?.layers.course && layer()?.getResultById(state.sim.layers.course)?.visible);
+  /** Animation (Globus) und Verlauf (2D) aus der Karte nehmen; Abspielen zeigt sie wieder. */
+  function removeAnimation() {
+    clearTimeout(launch);
+    stopPlayer();
+    const { sim } = state;
+    sim?.scene?.show(false);
+    if (courseShown()) layer().updateResult(sim.layers.course, { visible: false });
+    state.time = 0;
+  }
+  let unwatch = null;
+  /** Werden die Ergebnisse im Contents Pane gelöscht, geht die Animation mit. */
+  function watchResults() {
+    const module = layer();
+    if (unwatch || !module?.subscribe) return;
+    unwatch = module.subscribe(() => {
+      const ids = Object.values(state?.sim?.layers ?? {}).filter(Boolean);
+      if (!state?.sim?.scene?.shown || !ids.length || ids.some((id) => module.getResultById(id))) return;
+      removeAnimation();
+      present();
+    });
   }
   /** Das Werkzeug geht zu: statt der Animation die grösste Mächtigkeit. */
   function endAnimation() {
@@ -682,7 +708,10 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
         present();
       } else if (id === 'close') this.close();
       else if (id === 'play') play();
-      else if (id === 'view3d') {
+      else if (id === 'unshow' && state?.sim) {
+        removeAnimation();
+        present();
+      } else if (id === 'view3d') {
         // Der Bericht läge über dem Globus.
         state.reportOpen = false;
         startAnimation();
@@ -697,6 +726,8 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
     },
     destroy() {
       if (state) stopPlayer();
+      clearTimeout(launch);
+      unwatch?.();
       dropScene();
       job?.controller.abort();
       job?.worker?.terminate();

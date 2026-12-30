@@ -1124,7 +1124,7 @@ export function createSpecialFlightRasterLayer(
           pages: status.pagesDone,
         });
       else if (!flights.length) info = t('No flights with this product');
-      else if (nrgBlocked()) info = NRG_BLOCKED_TEXT();
+      else if (nrgBlocked()) info = t('3-band DOP (up to 2025): RGB only');
       // Ohne Deckkraft-Regler (Vorgabe für die swisstopo-Ebenen), ausser beim
       // DSM-DIFF (Transparenz wie die temporären DSM-DIFF); die Deckkraft
       // bleibt über setParams einstellbar.

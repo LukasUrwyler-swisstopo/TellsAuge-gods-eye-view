@@ -16,7 +16,7 @@ import { collectionDetails, savedContext, stacAbout, stacContext, stacLinks, sta
 import { createBandTileCache, createStyledProvider, defaultStyle, needsZoom, resolveStyle } from './styledRaster.js';
 import { requestExport } from '../export/exportDialog.js';
 import { dataDateFrom, dataDateOrigin, formatDataDate } from '../data/dataDate.js';
-import { unionBoxes, zoomToExtent, rememberAssetExtent } from '../ui/zoomToLayer.js';
+import { unionBoxes, zoomFlatMapToBox, zoomToExtent, rememberAssetExtent } from '../ui/zoomToLayer.js';
 import { createSpecialFlightPointCloudLayer, readCopcHeader } from '../layers/swissSpecialFlights/pointCloudLayer.js';
 import { flightMarks } from '../layers/swissSpecialFlights/flightMarks.js';
 
@@ -857,6 +857,7 @@ export function createImportedLayers({
       [west, south, east, north] = [west + dx, south + dy, east - dx, north - dy];
     }
     rememberAssetExtent(entry.flight.bbox);
+    if (zoomFlatMapToBox([west, south, east, north])) return true;
     const padX = Math.max(0.002, (east - west) * 0.15);
     const padY = Math.max(0.002, (north - south) * 0.15);
     viewer.camera.flyTo({

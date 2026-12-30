@@ -129,7 +129,8 @@ test('3D-Animation: Blöcke folgen der Masse, Staub nur wo sie schnell ist', asy
   const { steps, tracks, count } = boulderTracks({ frames, scar, width: 20, res: 10, count: 50 });
   for (let b = 0; b < count; b += 1) {
     const [first, last] = [tracks[b * steps * 3], tracks[(b * steps + steps - 1) * 3]];
-    assert.ok(last - first > 1 && last - first < 7, `${last - first} Zellen`);
+    // Die Masse kommt 6 Zellen weit; Springende rollen aus ihr heraus und weiter.
+    assert.ok(last - first > 1 && last - first < 12, `${last - first} Zellen`);
   }
   const window = meshWindow(frames, scar, 20, 10);
   assert.equal(window.k, 1);
@@ -192,17 +193,24 @@ test('Fels und Eis (an Blatten geeicht) ist schneller und kommt weiter als Fels'
   assert.ok(speed(ice) > 110 && speed(ice) / speed(rock) > 1.9, `${speed(ice)} ${speed(rock)}`);
 });
 
-test('Muster der Staubwolke: vier Quellwolken und zwei Fahnen, am Rand leer', async () => {
-  const { puffPixels } = await import('./slideScene.js');
-  const side = 48;
-  const pixels = puffPixels(side);
-  assert.equal(pixels.length, side * 3 * side * 2 * 4);
-  const alpha = (cell, line, col, row) => pixels[((line * side + row) * side * 3 + cell * side + col) * 4 + 3];
-  for (let line = 0; line < 2; line += 1)
-    for (let cell = 0; cell < 3; cell += 1) {
-      assert.equal(alpha(cell, line, 0, 0), 0);
-      assert.ok(alpha(cell, line, side / 2, side / 2) > 150, `${cell} ${line}`);
-    }
+test('Wirbelmuster der Staubwolke: wiederholt sich nahtlos und nutzt den ganzen Bereich', async () => {
+  const { dustNoise } = await import('./dustNoise.js');
+  const side = 32;
+  const data = dustNoise(side);
+  assert.equal(data.length, side ** 3 * 4);
+  const at = (x, y, z, channel) => data[((z * side + y) * side + x) * 4 + channel];
+  for (let channel = 0; channel < 4; channel += 1) {
+    let [inside, seam, low, high] = [0, 0, 255, 0];
+    for (let z = 0; z < side; z += 1)
+      for (let y = 0; y < side; y += 1) {
+        inside += Math.abs(at(15, y, z, channel) - at(16, y, z, channel));
+        seam += Math.abs(at(side - 1, y, z, channel) - at(0, y, z, channel));
+        for (let x = 0; x < side; x += 1) [low, high] = [Math.min(low, at(x, y, z, channel)), Math.max(high, at(x, y, z, channel))];
+      }
+    // Über die Kante hinweg nicht grösser als irgendwo im Innern.
+    assert.ok(seam < 1.6 * inside, `Kanal ${channel}: ${seam} ${inside}`);
+    assert.deepEqual([low, high], [0, 255]);
+  }
 });
 
 test('3D-Animation: die Masse trägt den Ort ihres Ursprungs mit', async () => {

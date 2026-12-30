@@ -1,5 +1,5 @@
 import * as Cesium from 'cesium';
-import { rememberAssetExtent } from '../ui/zoomToLayer.js';
+import { rememberAssetExtent, zoomFlatMapToBox } from '../ui/zoomToLayer.js';
 import { formatNumber, onLocaleChange, t } from '../i18n/index.js';
 import { SPECIAL_FLIGHT_GROUPS, layerForAsset } from '../layers/swissSpecialFlights/model.js';
 import { inSwissPerimeter, wgs84ToLv95 } from '../data/lv95.js';
@@ -831,10 +831,12 @@ export function initStacMonitor({
         rememberAssetExtent([west, south, east, north]);
         const padX = Math.max(0.002, (east - west) * 0.1);
         const padY = Math.max(0.002, (north - south) * 0.1);
-        viewer.camera.flyTo({
-          destination: Cesium.Rectangle.fromDegrees(west - padX, south - padY, east + padX, north + padY),
-          duration: 1.5,
-        });
+        // In der 2D-Projektion fährt die Karte hin (die Globus-Kamera ruht dort).
+        if (!zoomFlatMapToBox([west, south, east, north]))
+          viewer.camera.flyTo({
+            destination: Cesium.Rectangle.fromDegrees(west - padX, south - padY, east + padX, north + padY),
+            duration: 1.5,
+          });
       }
       const date = Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : '';
       const text = module

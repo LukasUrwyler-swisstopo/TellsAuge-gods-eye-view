@@ -2,6 +2,7 @@
 import UiButton from '../kit/UiButton.vue';
 
 // Keyed chips shared by rail cards; the owner decides what a click does.
+// `data-chip-toggle` marks on/off chips: the Contents pane draws them as checkboxes.
 defineProps({
   chips: { type: Array, default: () => [] },
   onSelect: { type: Function, default: () => {} },
@@ -16,6 +17,7 @@ const chipClass = (chip) =>
     v-for="chip in chips"
     :key="chip.id"
     :data-chip-id="chip.id"
+    :data-chip-toggle="'active' in chip ? '' : undefined"
     :class="chipClass(chip)"
     :pressed="Boolean(chip.active)"
     pressed-class="active"

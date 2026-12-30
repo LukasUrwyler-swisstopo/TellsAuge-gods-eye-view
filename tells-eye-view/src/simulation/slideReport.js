@@ -107,8 +107,8 @@ export function buildSlideReport(info) {
   const pictures = info.swiss
     ? [
         { diff: map(out.thickness, THICKNESS_COLORS, THICKNESS_EDGES, 'm', t('Greatest thickness of the moving mass in m')), text: t('Greatest thickness of the moving mass') },
-        { diff: map(out.speed, SPEED_COLORS, SPEED_EDGES, 'm/s', t('Greatest velocity along the slope in m/s')), text: t('Greatest velocity') },
-        { diff: map(out.deposit, THICKNESS_COLORS, THICKNESS_EDGES, 'm', t('Thickness of the deposit in m')), text: t('Deposit at the end') },
+        { diff: map(out.speed, SPEED_COLORS, SPEED_EDGES, 'm/s', t('Greatest velocity along the slope in m/s')), text: t('Greatest velocity of the mass') },
+        { diff: map(out.deposit, THICKNESS_COLORS, THICKNESS_EDGES, 'm', t('Thickness of the deposit in m')), text: t('Thickness of the deposit at the end') },
       ]
     : [];
   const drawn = pictures.filter((entry) => entry.diff);
@@ -198,7 +198,8 @@ export function buildSlideReport(info) {
     captions: {
       base: tab(1, t('Data basis and assumptions')),
       figures: tab(2, t('Key figures')),
-      histogram: fig(1, t('Greatest velocity (99 % of the mass are slower) and mean velocity over time.')),
+      chart: fig(1, t('Velocity of the mass over time')),
+      histogram: t('Greatest velocity (99 % of the mass are slower) and mean velocity over time.'),
       classes: tab(3, t('Deposit by thickness')),
     },
     polygon: info.swiss ? info.release : null,

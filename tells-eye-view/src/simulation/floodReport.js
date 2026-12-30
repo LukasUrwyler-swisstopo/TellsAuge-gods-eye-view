@@ -77,7 +77,7 @@ export function buildFloodReport(info) {
   const maps = info.polygon
     ? [
         { diff: depthMap || null, caption: fig(2, depthMap ? t('Greatest water depth') : t('Location of the polygon')) },
-        ...(intensityMap ? [{ diff: intensityMap, caption: fig(3, t('Intensity')) }] : []),
+        ...(intensityMap ? [{ diff: intensityMap, caption: fig(3, t('Intensity of the flooding')) }] : []),
       ].map((entry) => ({ ...entry, map: zonalMap(info.polygon, { diff: entry.diff, name: info.areaName }) }))
     : [];
   const chart = {
@@ -141,7 +141,8 @@ export function buildFloodReport(info) {
     captions: {
       base: tab(1, t('Data basis and assumptions')),
       figures: tab(2, t('Key figures')),
-      histogram: fig(1, t('Water supplied (source and rain) and outflow over the edge of the perimeter over time.')),
+      chart: fig(1, t('Inflow and outflow over time')),
+      histogram: t('Water supplied (source and rain) and outflow over the edge of the perimeter over time.'),
       classes: tab(3, t('Flooded area by greatest depth')),
     },
     polygon: info.polygon,

@@ -261,8 +261,9 @@ export function buildZonalReport(stats, info) {
     captions: {
       base: `${t('Tab. {n}', { n: 1 })} ${t('Data basis')}`,
       figures: `${t('Tab. {n}', { n: 2 })} ${t('Key figures')}`,
+      chart: `${t('Fig. {n}', { n: 1 })} ${info.difference ? t('Distribution of the height change') : t('Distribution of the heights')}`,
       histogram: [
-        `${t('Fig. {n}', { n: 1 })} ${info.difference ? t('Frequency distribution of the height change in the polygon, in classes of {width} m.', { width: wide }) : t('Frequency distribution of the heights in the polygon, in classes of {width} m.', { width: wide })}`,
+        `${info.difference ? t('Frequency distribution of the height change in the polygon, in classes of {width} m.', { width: wide }) : t('Frequency distribution of the heights in the polygon, in classes of {width} m.', { width: wide })}`,
         ...(scheme && scheme.colors.includes(null) ? [t('Colours as in the map; grey: below ±{limit} m, not coloured in the map.', { limit: formatNumber(limit) })] : []),
         ...(histogram.outside > 0 ? [t('{share} of the area lies outside the axis.', { share: percent(histogram.outside, 2) })] : []),
       ].join(' '),
@@ -561,7 +562,8 @@ export async function zonalReportPdf(report, { renderMap = renderZonalMap, fetch
 /** Abb. 1 im PDF, gleiche Achsen und Farben wie im Pop-up. */
 function pdfHistogram(flow, need, paragraph, report) {
   const plot = 150;
-  need(plot + 80);
+  need(plot + 100);
+  paragraph(report.captions.chart, { size: 10, bold: true, gap: 0 });
   const { page, W } = flow;
   const { from, to } = report.histogram;
   const axes = histogramAxes(report.histogram);
@@ -607,7 +609,8 @@ export async function addMapToPdf(pdf, flow, need, paragraph, report, { renderMa
   const left = MARGIN + labelW;
   const mw = flow.W - labelW;
   const mh = mw / (report.diff ? 0.95 : 1.6);
-  need(mh + 90);
+  need(mh + 100);
+  paragraph(report.captions.map, { size: 10, bold: true, gap: 0 });
   const { page } = flow;
   const mapTop = flow.y + 8;
   flow.y = mapTop + mh + (report.diff ? 64 : 28);
@@ -648,5 +651,4 @@ export async function addMapToPdf(pdf, flow, need, paragraph, report, { renderMa
     page.text(t('The map could not be loaded ({error}).', { error: error?.message || error }), left, mapTop + 12, { size: 9, color: dim });
     flow.y = mapTop + 20;
   }
-  paragraph(report.captions.map, { size: 8.5, gap: 6 });
 }

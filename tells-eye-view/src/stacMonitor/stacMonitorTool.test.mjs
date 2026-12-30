@@ -364,6 +364,20 @@ test('Zoom to Asset: Ebene an, dann Dark Canvas für das gezeigte Asset; ohne ei
     actions.stacZoomToAsset();
     await waitFor(() => flights === 2);
     assert.equal(shown.length, 1);
+    // In der 2D-Projektion fährt die Karte hin, nicht die Globus-Kamera.
+    const { setExtentZoom, setFlatMapState } = await import('../ui/zoomToLayer.js');
+    const boxes = [];
+    const off = setExtentZoom((box) => boxes.push(box));
+    setFlatMapState(() => true);
+    try {
+      actions.stacZoomToAsset();
+      await waitFor(() => boxes.length === 1);
+      assert.deepEqual(boxes[0], [8.0, 46.4, 8.1, 46.5]);
+      assert.equal(flights, 2);
+    } finally {
+      setFlatMapState(() => false);
+      off();
+    }
   } finally {
     tool.destroy();
   }

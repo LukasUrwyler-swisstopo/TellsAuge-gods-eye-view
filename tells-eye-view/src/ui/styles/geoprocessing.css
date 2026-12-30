@@ -1890,7 +1890,7 @@ option.is-strong {
   position: static;
 }
 .zonal-report-location .zonal-report-map + .zonal-report-map {
-  margin-top: 16px;
+  margin-top: 22px;
 }
 /* Der Bericht ist länger als das Fenster: Die Knöpfe bleiben sichtbar. */
 .zonal-report.has-map .tool-pane-actions--end {
@@ -2035,6 +2035,13 @@ option.is-strong {
   margin: 4px 0 6px;
   font-size: 12px;
   font-weight: 600;
+}
+.zonal-report-title {
+  margin: 0 0 6px;
+  color: var(--agp-strong, #fff);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 .zonal-report-chart {
   padding: 6px;
