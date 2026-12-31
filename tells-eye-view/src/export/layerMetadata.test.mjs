@@ -6,6 +6,7 @@ import { initExportDialog } from './exportDialog.js';
 import { boxOfGeometries, layerMetadata, mergeAbout, periodOf, qmdText, resolveAbout } from './layerMetadata.js';
 import { stacAbout } from '../import/stacInfo.js';
 import { sourceAbout } from '../gisTools/rasterSources.js';
+import { openCog } from '../data/cogReader.js';
 
 /** Jeder exportierte Layer trägt Ausdehnung, Herkunft, Lizenz und Zeitstand. */
 
@@ -117,6 +118,20 @@ test('a raster function (streamed GeoTIFF) is described as well', async () => {
   const files = await exported({ ...raster, baseName: 'funktion', raster: { ...raster.raster, grid: undefined, function: fn } }, { format: 'cog' });
   assert.deepEqual(files.map((file) => file.name), ['funktion.tif', 'funktion.qmd']);
   assert.match(text(files[1]), /maxx="2600010"/);
+});
+
+test('a photo grid (data cube slice) is exported as three 8-bit bands', async () => {
+  const rgba = new Uint8ClampedArray(200 * 4);
+  for (let i = 0; i < 200; i += 1) rgba.set([10, 120, 240, i < 20 ? 0 : 255], i * 4);
+  const [file] = await exported({ ...raster, baseName: 'bild', raster: { ...raster.raster, heights: false, grid: { ...grid, values: new Float32Array(200), rgba }, style: { mode: 'rgb', bands: [0, 1, 2], min: [0, 0, 0], max: [255, 255, 255] } } }, { format: 'cog' });
+  const bytes = Buffer.from(file.bytes);
+  const cog = await openCog('https://example.org/bild.tif', { fetchImpl: async (_, { headers = {} } = {}) => {
+    const [, from, to] = /bytes=(\d+)-(\d*)/.exec(headers.Range ?? headers.range ?? '') ?? [null, 0, ''];
+    const part = bytes.subarray(Number(from), to ? Number(to) + 1 : undefined);
+    return new Response(part, { status: 206, headers: { 'content-range': `bytes ${from}-${Number(from) + part.length - 1}/${bytes.length}` } });
+  } });
+  assert.equal(cog.bits, 8);
+  assert.equal(cog.samples ?? cog.bands, 3);
 });
 
 test('vector formats: .qmd beside the file, inside the ZIP per shapefile', async () => {

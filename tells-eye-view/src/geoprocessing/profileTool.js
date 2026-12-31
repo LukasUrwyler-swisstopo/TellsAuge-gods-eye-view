@@ -5,7 +5,7 @@ import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIn
 import { fetchAssetInfo } from '../layers/swissSpecialFlights/itemInfo.js';
 import { useWorkspaceStore } from '../ui/stores/workspace.js';
 import { applicationPinia } from '../ui/vueRuntime.js';
-import { createFileSaver } from '../export/fileSaver.js';
+import { requestExport } from '../export/exportDialog.js';
 import { pointerOwner } from '../data/inputOwnership.js';
 import { pointerOwnerName } from '../data/pointerOwnerNames.js';
 import { formatDataDate } from '../data/dataDate.js';
@@ -80,7 +80,7 @@ export function initProfileTool({
   toast = () => {},
   index = sharedSpecialFlightIndex(),
   fetchImpl = (...args) => globalThis.fetch(...args),
-  saver = createFileSaver({ id: 'gev-profile' }),
+  exportFiles = requestExport,
   workspace = useWorkspaceStore(applicationPinia()),
 }) {
   const imports = () => dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module ?? null;
@@ -129,9 +129,6 @@ export function initProfileTool({
       sourceNote: profile.sourceNote,
       // Linie in der Karte sichtbar (Bereich "Werkzeuge": Auge).
       lineVisible: Boolean(profile.removeLine),
-      exportStatus: profile.exportStatus || '',
-      exportKind: profile.exportKind || 'info',
-      busy: Boolean(profile.busy),
     };
   }
 
@@ -266,7 +263,15 @@ export function initProfileTool({
     const lineText = state.message;
     setMessage(t('Looking for the DSM-Rasters along the line …'));
     present();
-    const { full, partial } = epsg === 2056 ? await assetsAlongLine(index.entries(), points, ['dsmRaster'], { fetchImpl }) : { full: [], partial: [] };
+    let missing = false;
+    const { full, partial } =
+      epsg === 2056
+        ? await assetsAlongLine(index.entries(), points, ['dsmRaster'], { fetchImpl }).catch((error) => {
+            console.warn('[Profile] list of the special flights failed:', error);
+            missing = true;
+            return { full: [], partial: [] };
+          })
+        : { full: [], partial: [] };
     if (!state || state.points !== points) return;
     const own = layerChoices(points);
     state.choices = [...full, ...partial].sort(
@@ -274,7 +279,8 @@ export function initProfileTool({
     );
     const flights = state.choices;
     state.choices = [...own, ...flights];
-    setMessage(lineText);
+    if (missing) setMessage(t('The special flights along the line could not be read. Terrain and own rasters are available; edit the line to try again.'), 'warn');
+    else setMessage(lineText);
     // Vorauswahl: die eigenen Höhenraster (höchstens drei) und die drei jüngsten
     // Befliegungen; nach dem Bearbeiten die bisherige Wahl,
     // soweit diese DSM die Linie noch schneiden.
@@ -283,10 +289,14 @@ export function initProfileTool({
     for (const choice of state.choices) {
       if (choice.source || infos.has(choice.flightId)) continue;
       infos.set(choice.flightId, null);
-      void fetchAssetInfo(choice.flightId, choice.href, { fetchImpl }).then((info) => {
-        infos.set(choice.flightId, info);
-        present();
-      });
+      void fetchAssetInfo(choice.flightId, choice.href, { fetchImpl }).then(
+        (info) => {
+          infos.set(choice.flightId, info);
+          present();
+        },
+        // Ohne Beschreibung: die Liste nennt die Befliegung mit ihrer Nummer.
+        () => infos.delete(choice.flightId),
+      );
     }
     present();
   }
@@ -325,6 +335,7 @@ export function initProfileTool({
 
   async function compute() {
     if (!state || state.stage !== 'ready') return;
+    const job = state;
     const { points, epsg } = state;
     const useTerrain = state.terrain && state.swiss;
     const name = state.name.trim() || `${t('Profile')} ${counter + 1}`;
@@ -332,8 +343,11 @@ export function initProfileTool({
     state.progress = 0;
     setMessage(t('Calculating the profile …'));
     present();
-    controller = new AbortController();
-    const { signal } = controller;
+    const own = new AbortController();
+    controller = own;
+    const { signal } = own;
+    /** Quellen, die sich nicht lesen liessen: das Profil entsteht ohne sie und nennt sie. */
+    const failed = [];
     try {
       const length = lineLength(points);
       const count = sampleCount(length);
@@ -365,20 +379,22 @@ export function initProfileTool({
           });
         } catch (error) {
           if (error?.name === 'AbortError') throw error;
-          setMessage(t('The swisstopo profile service did not answer; the profile shows the DSM-Rasters only.'), 'warn');
+          console.warn('[Profile] terrain service:', error);
+          failed.push(t('Terrain swissALTI3D'));
         }
       }
       samples ||= densify(points, count);
       // Jüngste zuerst: Farben und Strichart folgen dieser Reihenfolge.
-      const chosen = state.choices
-        .filter((choice) => state.selected.has(choice.id))
+      const chosen = job.choices
+        .filter((choice) => job.selected.has(choice.id))
         .sort((a, b) => (b.time ?? -Infinity) - (a.time ?? -Infinity) || 0);
       const crs = crsSync(epsg);
       for (const [i, choice] of chosen.entries()) {
         const onProgress = (share) => {
-          state.progress = (i + share) / chosen.length;
+          job.progress = (i + share) / chosen.length;
           present();
         };
+        try {
         if (choice.source) {
           const places = samples.map(({ east, north }) => {
             const [lon, lat] = crs.inverse(east, north);
@@ -403,12 +419,18 @@ export function initProfileTool({
           time: choice.time,
           date: choice.date,
         });
+        } catch (error) {
+          if (error?.name === 'AbortError' || signal.aborted) throw error;
+          console.warn('[Profile] source failed:', choice.id, error);
+          failed.push(choice.name || `DSM ${choice.date}`);
+        }
       }
+      if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
       for (const entry of series) entry.stats = seriesStatistics(samples, entry.values);
       if (!series.some((entry) => entry.stats))
-        throw new Error(t('No heights along this line.'));
+        throw new Error(failed.length ? t('None of the sources could be read: {names}.', { names: failed.join(', ') }) : t('No heights along this line.'));
       const newest = chosen.find((choice) => Number.isFinite(choice.time));
-      const own = chosen.filter((choice) => choice.source);
+      const mine = chosen.filter((choice) => choice.source);
       const id = `profile-${Date.now().toString(36)}`;
       const flights = chosen.filter((choice) => !choice.source).map((choice) => `${choice.flightId} (${flightDate(choice.time)})`);
       const profile = {
@@ -433,8 +455,8 @@ export function initProfileTool({
           flights.length
             ? t('Surfaces: DSM-Raster of the swisstopo special flights {flights}.', { flights: flights.join(', ') })
             : '',
-          own.length
-            ? t('Own elevation rasters: {names}; heights in the reference of the file (not converted to LN02).', { names: own.map((choice) => choice.name).join(', ') })
+          mine.length
+            ? t('Own elevation rasters: {names}; heights in the reference of the file (not converted to LN02).', { names: mine.map((choice) => choice.name).join(', ') })
             : '',
           newest
             ? t('Difference: height of the source minus the height of the newest DSM ({date}), at the samples both cover; positive = the source lies higher than on {date}.', { date: newest.date })
@@ -461,19 +483,20 @@ export function initProfileTool({
       state.fresh = false;
       state.name = `${t('Profile')} ${counter + 1}`;
       hideDraft();
-      setMessage(t('Profile "{name}" created. Edit the line, draw a new one or remove the lines from the map.', { name }), 'ok');
+      if (failed.length) setMessage(t('Profile "{name}" created without: {names} (not readable). Calculate again to try once more.', { name, names: failed.join(', ') }), 'warn');
+      else setMessage(t('Profile "{name}" created: it opens in its own tab above the map.', { name }), 'ok');
     } catch (error) {
-      if (!state) return;
+      if (state !== job) return;
       state.stage = 'ready';
       showDraft();
       setMessage(
         error?.name === 'AbortError'
-          ? t('Cancelled.')
+          ? ''
           : t('Profile failed: {detail}', { detail: error?.message || String(error) }),
         error?.name === 'AbortError' ? 'info' : 'error',
       );
     } finally {
-      controller = null;
+      if (controller === own) controller = null;
       present();
     }
   }
@@ -571,63 +594,34 @@ export function initProfileTool({
     present();
   }
 
-  const savedText = (outcome, name) =>
-    outcome.status === 'saved'
-      ? t('Saved {count} files in "{folder}".', { count: 1, folder: outcome.folder })
-      : outcome.status === 'downloaded'
-        ? t('Downloaded {name}.', { name })
-        : '';
-
+  /** Wie jeder Export über das Pop-up "Export-Eigenschaften" (Name, Ordner). */
   function exportCsv(id) {
     const profile = profiles.get(id);
-    if (!profile || profile.busy) return;
-    const files = [{ name: `${safeName(profile.name)}.csv`, bytes: new TextEncoder().encode(profileCsv(profile)), type: 'text/csv' }];
-    void saver
-      .writeFiles(files, { overwrite: true })
-      .then((outcome) => {
-        profile.exportStatus = savedText(outcome, files[0].name);
-        profile.exportKind = 'ok';
-      })
-      .catch((error) => {
-        profile.exportStatus = t('Export failed: {detail}', { detail: error?.message || String(error) });
-        profile.exportKind = 'error';
-      })
-      .finally(present);
+    if (!profile) return;
+    exportFiles({
+      kind: 'files',
+      title: `${t('Elevation profile')} · ${profile.name} · CSV`,
+      baseName: safeName(profile.name),
+      bbox: null,
+      files: async (name) => [{ name: `${name}.csv`, bytes: new TextEncoder().encode(profileCsv(profile)), type: 'text/csv' }],
+    });
   }
 
-  /**
-   * PDF (A4 quer) direkt erzeugen und speichern; `map`: Übersichtskarte mit
-   * der Profillinie links neben der Tabelle.
-   */
-  async function exportPdf(id, { map = true } = {}) {
+  /** PDF (A4 quer), direkt erzeugt; `map`: Übersichtskarte mit der Profillinie neben der Tabelle. */
+  function exportPdf(id, { map = true } = {}) {
     const profile = profiles.get(id);
-    if (!profile || profile.busy) return;
-    // Den Ordnerdialog noch im Klick öffnen; das PDF braucht danach Zeit.
-    const folder = saver.canPickFolder ? saver.ensureFolder() : Promise.resolve(null);
-    profile.busy = true;
-    profile.exportStatus = t('Creating the PDF …');
-    profile.exportKind = 'info';
-    present();
-    try {
-      const dir = await folder;
-      if (saver.canPickFolder && !dir) {
-        profile.exportStatus = '';
-        return;
-      }
-      const { bytes, mapError } = await createProfilePdf(profile, { includeMap: map, fetchImpl });
-      const name = `${safeName(profile.name)}.pdf`;
-      const outcome = await saver.writeFiles([{ name, bytes, type: 'application/pdf' }], { overwrite: true });
-      profile.exportStatus = savedText(outcome, name);
-      profile.exportKind = mapError ? 'warn' : 'ok';
-      if (mapError) profile.exportStatus += ` ${t('Map not available ({detail}).', { detail: mapError })}`;
-    } catch (error) {
-      const cancelled = error?.name === 'AbortError';
-      profile.exportStatus = cancelled ? '' : t('Export failed: {detail}', { detail: error?.message || String(error) });
-      profile.exportKind = 'error';
-    } finally {
-      profile.busy = false;
-      present();
-    }
+    if (!profile) return;
+    exportFiles({
+      kind: 'files',
+      title: `${t('Elevation profile')} · ${profile.name} · PDF`,
+      baseName: safeName(profile.name),
+      bbox: null,
+      files: async (name) => {
+        const { bytes, mapError } = await createProfilePdf(profile, { includeMap: map, fetchImpl });
+        if (mapError) toast(t('Map not available ({detail}).', { detail: mapError }));
+        return [{ name: `${name}.pdf`, bytes, type: 'application/pdf' }];
+      },
+    });
   }
 
   function flyTo(id) {
@@ -663,7 +657,7 @@ export function initProfileTool({
     computeProfile: () => void compute(),
     cancelProfile: () => controller?.abort(),
     exportProfileCsv: exportCsv,
-    exportProfilePdf: (id, options) => void exportPdf(id, options),
+    exportProfilePdf: exportPdf,
     flyToProfile: flyTo,
   });
   const offLocale = onLocaleChange(() => {
@@ -678,7 +672,7 @@ export function initProfileTool({
     getProfiles: () => [...profiles.values()],
     /** Alle Profile als Werte (Projektdatei). */
     snapshot: () =>
-      [...profiles.values()].map(({ removeLine, view: _view, busy: _busy, exportStatus: _status, exportKind: _kind, points, ...profile }) => ({
+      [...profiles.values()].map(({ removeLine, view: _view, points, ...profile }) => ({
         ...profile,
         lineVisible: Boolean(removeLine),
         points: points.map(({ position, ...point }) => ({ ...point, position: { x: position.x, y: position.y, z: position.z } })),

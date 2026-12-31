@@ -16,6 +16,9 @@ import { mergeAbout, resolveAbout } from '../export/layerMetadata.js';
 import { COLOR_RAMPS, rampRgb } from '../data/colorRamps.js';
 import { MAX_SELECT_FACES, paintTinTile, tinAt, tinExtent, tinFaces, tinFeatures, tinLook } from './tinLayer.js';
 import { applyTinControl, mergeTinStyle } from './tinStyle.js';
+import { SCENE_KINDS } from './sceneKinds.js';
+import { modelBox } from './splatLayer.js';
+import { swipeShaderSide } from '../geoprocessing/swipeSides.js';
 
 /** System eines Ergebnisses (LV95, sonst z.B. UTM ausserhalb der Schweiz). */
 const crsOfEntry = (entry) => crsSync(entry.grid?.epsg || entry.epsg || 2056) || crsSync(2056);
@@ -37,6 +40,9 @@ function gridWgs84(grid) {
  * mit Schummerung (Höhen) bzw. ohne (Dichte); Linien: Höhenlinien, Zähllinien
  * kräftiger und beschriftet. Nur für die Sitzung; Export als COG bzw. GeoJSON
  * (LV95, EPSG:2056) über "Exportieren".
+ *
+ * 3D-Splatting und 3D-Kantenmodell stehen als Körper in der Szene (sceneKinds.js);
+ * ihr Bildlayer dient nur der 2D-Karte und bleibt auf dem Globus versteckt.
  * @module gisTools/analysisLayer
  */
 
@@ -155,7 +161,8 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
 
   /** Kachelquelle eines Rasters: Farbverlauf (mit Schummerung bei Höhen). */
   function gridProvider(entry) {
-    const { originX, originY, width, height, res, values } = entry.grid;
+    // `rgba`: ein Farbbild statt eines Verlaufs (Data Cube).
+    const { originX, originY, width, height, res, values, rgba: photo } = entry.grid;
     const [west, south, east, north] = gridWgs84(entry.grid);
     const crs = crsOfEntry(entry);
     const [min, max] = entry.range;
@@ -193,6 +200,11 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
             const cell = row * width + col;
             const v = values[cell];
             if (v !== v) continue;
+            if (photo) {
+              rgba.set(photo.subarray(cell * 4, cell * 4 + 4), (py * TILE_SIZE + px) * 4);
+              painted = true;
+              continue;
+            }
             // Verläufe aus data/colorRamps.js (Symbolisierung); "terrain" wie bisher.
             const [cr, cg, cb] = COLOR_RAMPS[entry.ramp] && entry.ramp !== 'terrain' ? rampRgb(entry.ramp, (v - min) / span, entry.invert) : rampColor(entry.ramp, entry.invert ? 1 - (v - min) / span : (v - min) / span);
             const light = shade ? 0.45 + 0.55 * shade[cell] : 1;
@@ -397,11 +409,51 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       },
     };
   }
-  const PROVIDERS = { lines: lineProvider, function: functionProvider, tin: tinProvider, grid: gridProvider };
-  const imageryOf = (entry) => new Cesium.ImageryLayer(PROVIDERS[entry.kind](entry));
+  /** Draufsicht eines 3D-Ergebnisses für die 2D-Karte (gisTools/sceneKinds.js). */
+  function flatProvider(entry) {
+    const crs = crsOfEntry(entry);
+    return {
+      ...tinProvider(entry),
+      async requestImage(x, y, level) {
+        const canvas = document.createElement('canvas');
+        canvas.width = TILE_SIZE;
+        canvas.height = TILE_SIZE;
+        try {
+          SCENE_KINDS[entry.kind].paintTile(entry, crs.forward, canvas, x, y, level, TILE_SIZE);
+        } catch (error) {
+          console.warn('[Analysis] 3D tile failed:', error);
+        }
+        return canvas;
+      },
+    };
+  }
+  const PROVIDERS = { lines: lineProvider, function: functionProvider, tin: tinProvider, grid: gridProvider, ...Object.fromEntries(Object.keys(SCENE_KINDS).map((kind) => [kind, flatProvider])) };
+  const imageryOf = (entry) => {
+    const layer = new Cesium.ImageryLayer(PROVIDERS[entry.kind](entry));
+    if (SCENE_KINDS[entry.kind]) {
+      layer.show = false;
+      layer.gevFlatOnly = true;
+    }
+    return layer;
+  };
+
+  /** 3D-Ergebnisse in der Szene: Id → Szene (`remove()`). */
+  const bodies = new Map();
+  function syncBodies() {
+    for (const [id, body] of [...bodies])
+      if (!enabled || !byId(id)?.visible) {
+        body.remove();
+        bodies.delete(id);
+      }
+    if (!enabled || !viewer.scene?.primitives) return;
+    for (const entry of results)
+      if (SCENE_KINDS[entry.kind] && entry.visible && !bodies.has(entry.id))
+        bodies.set(entry.id, SCENE_KINDS[entry.kind].scene({ scene: viewer.scene, entry, credit: entry.credit, split: () => swipeShaderSide(ANALYSIS_LAYER_ID) }));
+  }
 
   function sync() {
     if (!viewer) return;
+    syncBodies();
     const any = enabled && results.some((entry) => entry.visible);
     hostInfo = any
       ? host({ viewer, tileset: mapStack?.getImageryHostTileset?.() }) || { collection: null, kind: 'none' }
@@ -433,7 +485,8 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
   /**
    * Ein Ergebnis hinzufügen.
    * @param {object} next `{kind: 'grid', grid, ramp, unit}`, `{kind: 'lines', lines, color}` oder
-   *   `{kind: 'tin', tin, symbology}` (Netz aus gisTools/tinMesh.js),
+   *   `{kind: 'tin', tin, symbology}` (Netz aus gisTools/tinMesh.js) oder
+   *   `{kind: 'splat' | 'wire' | 'brep', model, place, symbology}` (gisTools/sceneKinds.js),
    *   dazu `name`, `info` (Text der Unterzeile), `source` (Herkunft).
    * @returns {string} Id
    */
@@ -444,13 +497,19 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       id,
       kind: next.kind in PROVIDERS ? next.kind : 'grid',
       tin: next.tin || null,
-      symbology: next.kind === 'tin' ? mergeTinStyle(next.symbology) : null,
+      symbology: next.kind === 'tin' ? mergeTinStyle(next.symbology) : (SCENE_KINDS[next.kind]?.style(null, next.symbology) ?? null),
+      // 3D-Ergebnisse: Daten, Lage auf dem Globus und Urheber der Farben.
+      model: next.model || null,
+      place: next.place || null,
+      credit: next.credit || '',
       // Stand des Netzes: zählt mit jeder Bearbeitung (features/featureHub.js).
       version: 1,
       // Höhenraster aus einem TIN derselben Gruppe: folgt dessen Bearbeitung.
       fromTin: Boolean(next.fromTin),
       // Netz (gisTools/tinTool.js): geschlossene Ringe mit Höhe je Ecke, als Polygone exportiert.
       mesh: next.kind === 'lines' && Boolean(next.mesh),
+      // Bewegungspfeile (dataCube/cubeTool.js): je Linie `shaft`, `level` = Geschwindigkeit, `azimuth`.
+      arrows: next.kind === 'lines' && Boolean(next.arrows),
       // Dynamische Raster-Funktion (gisTools/rasterFunction.js): je Kachel gerechnet.
       fn: next.fn || null,
       // Rechenrezept der Funktion (Projektdatei): Eingang, Angaben, Ausdehnung.
@@ -473,8 +532,8 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       epsg: next.epsg || next.grid?.epsg || 2056,
       color: next.color || '#ffb14a',
       // Linien (Höhenlinien): Breite der normalen Linie; Zähllinien doppelt so breit.
-      lineWidth: 1,
-      labels: !next.mesh,
+      lineWidth: next.arrows ? 1.5 : 1,
+      labels: !next.mesh && !next.arrows,
       labelSize: 11,
       grid: next.grid || null,
       lines: next.lines || null,
@@ -483,7 +542,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       opacity: 1,
       created: Date.now(),
     };
-    if (entry.kind === 'function') entry.range = Array.isArray(next.range) ? [...next.range] : [0, 1];
+    if (entry.kind === 'function' || SCENE_KINDS[entry.kind]) entry.range = Array.isArray(next.range) ? [...next.range] : [0, 1];
     // Fester Bereich (z.B. Hillshade 0…255, Index −1…1), sonst Min/Max der Werte.
     if (entry.kind === 'grid') entry.range = (Array.isArray(next.range) && next.range[1] > next.range[0] ? [...next.range] : null) || valueRange(entry.grid.values) || [0, 1];
     results = [...results, entry];
@@ -497,18 +556,37 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
    * alten Kacheln bleiben, bis die neuen stehen: kein Blinken. Kommt bis dahin
    * schon das nächste Bild, wartet es (nur das letzte): nie mehr als zwei Ebenen.
    */
-  function replaceValues(id, values) {
+  function replaceValues(id, values, { rgba = null, info, dataDate } = {}) {
     const entry = byId(id);
     if (entry?.kind !== 'grid' || values.length !== entry.grid.values.length) return false;
-    entry.grid = { ...entry.grid, values };
+    entry.grid = { ...entry.grid, values, ...(rgba ? { rgba } : {}) };
     entry.shade = null;
+    if (dataDate) entry.dataDate = dataDate;
     renew(id);
+    if (info !== undefined && info !== entry.info) {
+      entry.info = info;
+      changed();
+    }
     return true;
   }
   /** Neu zeichnen, ohne dass das alte Bild vorher verschwindet. */
   function renew(id) {
     if (swapping.has(id)) swapping.set(id, true);
     else swap(id);
+  }
+  /** Die Draufsicht der 2D-Karte neu zeichnen, sobald ein Regler kurz ruht. */
+  const flatTimers = new Map();
+  function renewFlat(id) {
+    clearTimeout(flatTimers.get(id));
+    flatTimers.set(
+      id,
+      setTimeout(() => {
+        flatTimers.delete(id);
+        if (!viewer || !owned.has(id)) return;
+        detach(id);
+        sync();
+      }, 250),
+    );
   }
   function swap(id) {
     const old = owned.get(id);
@@ -637,6 +715,15 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
         if (owned.has(id)) renew(id);
       }
     }
+    if (SCENE_KINDS[entry.kind]) {
+      if (patch.symbology) {
+        const style = Array.isArray(patch.symbology) ? { [patch.symbology[0]]: patch.symbology[1] } : patch.symbology;
+        entry.symbology = SCENE_KINDS[entry.kind].style(entry.symbology, style);
+      }
+      // Der Globus liest den Stil je Bild; neu entsteht nur die Draufsicht (einmal, wenn der Regler ruht).
+      if (restyle || patch.symbology) renewFlat(id);
+      restyle = false;
+    }
     if (entry.kind === 'lines') {
       if (/^#[0-9a-f]{6}$/i.test(patch.color || '')) {
         entry.color = patch.color;
@@ -658,12 +745,18 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     return true;
   }
 
+  /** Grundriss eines 3D-Ergebnisses in seinem System. */
+  const planBox = ({ model }) => {
+    const [x0, y0, , x1, y1] = modelBox(model);
+    return [x0, y0, x1, y1];
+  };
   /** Ausdehnung in Grad [W, S, O, N]. */
   function bboxOf(entry) {
     if (entry.kind === 'grid') return gridWgs84(entry.grid);
     if (entry.kind === 'function') return entry.fn.bbox;
     const crs = crsOfEntry(entry);
     if (entry.kind === 'tin') return transformBox(tinExtent(entry) ?? [0, 0, 1, 1], crs, crsSync(4326));
+    if (SCENE_KINDS[entry.kind]) return (entry.box ??= transformBox(planBox(entry), crs, crsSync(4326)));
     if (entry.box) return entry.box;
     const box = [Infinity, Infinity, -Infinity, -Infinity];
     for (const { coords } of entry.lines)
@@ -692,6 +785,19 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       entry.origin ? [await resolveAbout(entry.origin)] : [],
     );
 
+  /** Linien eines Ergebnisses als Features in WGS 84: Höhenlinien, oder Bewegungspfeile als Schaft in Fliessrichtung. */
+  function lineFeatures(entry, contour) {
+    const { inverse } = crsOfEntry(entry);
+    return entry.lines
+      .filter((line) => line.coords.length > 1)
+      .map((line, i) => {
+        const base = { id: `l${i + 1}`, name: entry.arrows ? unitText(entry, line.level) : `${formatNumber(line.level)} m` };
+        if (!entry.arrows) return { ...base, ...contour(line, inverse) };
+        const properties = { geschwindigkeit_m_a: Math.round(line.level * 100) / 100, richtung_grad: Math.round(line.azimuth * 10) / 10 };
+        return { ...base, kind: 'line', color: 'primary', properties, geometry: { type: 'LineString', coordinates: line.shaft.map(([e, n]) => inverse(e, n).slice(0, 2)) } };
+      });
+  }
+
   /** Dreiecke bzw. Zellen eines Netzes als Polygone in WGS 84 mit der Höhe als Z. */
   function meshFeatures(entry) {
     const { inverse } = crsOfEntry(entry);
@@ -709,6 +815,8 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
   /** Die Beschreibung für das Pop-up "Export-Eigenschaften". */
   function exportDescriptor(entry) {
     const bbox = bboxOf(entry);
+    if (SCENE_KINDS[entry.kind])
+      return { about: () => aboutOf(entry), title: entry.name, baseName: safeName(entry), bbox, sourceEpsg: entry.epsg, ...SCENE_KINDS[entry.kind].exportOf(entry, crsOfEntry(entry), () => aboutOf(entry)) };
     if (entry.kind === 'function')
       return {
         kind: 'raster',
@@ -732,7 +840,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           grid: entry.grid,
           heights: entry.ramp === 'terrain',
           unit: entry.unit || '',
-          style: { mode: 'single', bands: [0], ramp: entry.ramp, min: [entry.range[0]], max: [entry.range[1]] },
+          style: entry.grid.rgba ? { mode: 'rgb', bands: [0, 1, 2], min: [0, 0, 0], max: [255, 255, 255] } : { mode: 'single', bands: [0], ramp: entry.ramp, min: [entry.range[0]], max: [entry.range[1]] },
         },
       };
     return {
@@ -747,13 +855,11 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
         // Höhenlinien in WGS 84 mit der Höhe als Z (DXF/Shapefile/GeoJSON).
         features: () =>
           // Dieselben Kennungen wie `lineResults` (Selektion).
-          entry.mesh || entry.kind === 'tin' ? meshFeatures(entry) : entry.lines.filter((line) => line.coords.length > 1).map((line, i) => ({
-            id: `l${i + 1}`,
-            name: `${formatNumber(line.level)} m`,
+          entry.mesh || entry.kind === 'tin' ? meshFeatures(entry) : lineFeatures(entry, (line, inverse) => ({
             kind: 'line',
             color: 'primary',
             properties: { elevation: line.level, index: line.index ? 1 : 0, layer: line.index ? 'index_contours' : 'contours' },
-            geometry: { type: 'LineString', coordinates: line.coords.map(([e, n]) => [...crsOfEntry(entry).inverse(e, n).slice(0, 2), line.level]) },
+            geometry: { type: 'LineString', coordinates: line.coords.map(([e, n]) => [...inverse(e, n).slice(0, 2), line.level]) },
           })),
       },
     };
@@ -783,7 +889,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           : [
               {
                 name: file,
-                bytes: new TextEncoder().encode(entry.mesh || entry.kind === 'tin' ? geoJsonText(meshFeatures(entry), 4326, 8) : JSON.stringify(contoursToGeoJson(entry.lines, entry.name, entry.epsg))),
+                bytes: new TextEncoder().encode(entry.arrows ? geoJsonText(lineFeatures(entry), 4326, 8) : entry.mesh || entry.kind === 'tin' ? geoJsonText(meshFeatures(entry), 4326, 8) : JSON.stringify(contoursToGeoJson(entry.lines, entry.name, entry.epsg))),
                 type: 'application/geo+json',
               },
             ],
@@ -796,7 +902,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
    * @returns {Promise<{value: number, crs: object, res: number, face?: object}|null>} NaN = keine Daten, null = ausserhalb
    */
   async function cellAt(entry, point) {
-    if (entry.kind === 'lines') return null;
+    if (entry.kind === 'lines' || SCENE_KINDS[entry.kind]) return null;
     const crs = entry.kind === 'function' ? entry.fn.crs : crsOfEntry(entry);
     let x = point.east;
     let y = point.north;
@@ -889,11 +995,11 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
     getResultById: (id) => byId(id),
     /** Für die Werkzeuge: Ergebnisse mit Raster (Zonenstatistik), ohne Rohdaten zu kopieren. */
     getResults: () =>
-      results.map((entry) => ({ id: entry.id, name: entry.name, kind: entry.kind, grid: entry.grid, ramp: entry.ramp, dataDate: entry.dataDate, origin: entry.origin, visible: entry.visible, unit: entry.unit, info: entry.info })),
+      results.map((entry) => ({ id: entry.id, name: entry.name, kind: entry.kind, grid: entry.grid, ramp: entry.ramp, dataDate: entry.dataDate, origin: entry.origin, visible: entry.visible, unit: entry.unit, info: entry.info, measure: entry.measure })),
     /** Ein eigener Bildlayer eines Raster-Ergebnisses (Swipe); der Aufrufer hängt ihn ein und ab. */
     imageryFor(id) {
       const entry = byId(id);
-      if (!entry || entry.kind === 'lines') return null;
+      if (!entry || entry.kind === 'lines' || SCENE_KINDS[entry.kind]) return null;
       return imageryOf(entry);
     },
     /** Linien-Ergebnisse (Höhenlinien) für Selektion und Editieren (features/featureHub.js). */
@@ -907,12 +1013,8 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           version: entry.version,
           color: entry.color,
           features: () =>
-            entry.mesh || entry.kind === 'tin' ? meshFeatures(entry).map(({ id, name, geometry, properties: { elevation, slope, tag } }) => ({ id, name, geometry, properties: { hoehe: elevation, neigung: slope, ...(tag === undefined ? {} : { tag }) } })) : entry.lines
-              .filter((line) => line.coords.length > 1)
-              .map((line, i) => ({
-                id: `l${i + 1}`,
-                name: `${formatNumber(line.level)} m`,
-                geometry: { type: 'LineString', coordinates: line.coords.map(([e, n]) => crsOfEntry(entry).inverse(e, n).slice(0, 2)) },
+            entry.mesh || entry.kind === 'tin' ? meshFeatures(entry).map(({ id, name, geometry, properties: { elevation, slope, tag } }) => ({ id, name, geometry, properties: { hoehe: elevation, neigung: slope, ...(tag === undefined ? {} : { tag }) } })) : lineFeatures(entry, (line, inverse) => ({
+                geometry: { type: 'LineString', coordinates: line.coords.map(([e, n]) => inverse(e, n).slice(0, 2)) },
                 properties: { hoehe: line.level, zaehllinie: Boolean(line.index) },
               })),
         })),
@@ -924,16 +1026,16 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
             .reverse()
             .filter((entry) => entry.visible)
             .map((entry) => {
-              const { id, name, kind, mesh, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit, symbology } = entry;
-              return { id, name, kind, mesh, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit, ...(kind === 'tin' ? { symbology, look: tinLook(entry) } : {}) };
+              const { id, name, kind, mesh, arrows, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit, symbology } = entry;
+              return { id, name, kind, mesh, arrows, ramp, invert, range, opacity, color, lineWidth, labels, labelSize, unit, photo: Boolean(entry.grid?.rgba), ...(kind === 'tin' ? { symbology, look: tinLook(entry) } : {}), ...(SCENE_KINDS[kind] ? { symbology, icon: SCENE_KINDS[kind].icon, hasPhoto: Boolean(entry.model.rgb) } : {}) };
             }),
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {};
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    // Raster-Funktionen gehen über das Pop-up "Export-Eigenschaften" (blockweise).
-    getExports: () => results.filter((entry) => entry.kind !== 'function').map(exportOf),
+    // Raster-Funktionen (blockweise) und 3D-Ergebnisse gehen über das Pop-up "Export-Eigenschaften".
+    getExports: () => results.filter((entry) => entry.kind !== 'function' && !SCENE_KINDS[entry.kind]).map(exportOf),
     /** Zoom auf Layer: alle Ergebnisse. */
     getExtent() {
       return unionBoxes(
@@ -958,13 +1060,13 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       const { grid, fn } = entry;
       return {
         source: [
-          { label: t('Data type'), value: entry.kind === 'tin' ? t('Calculated TIN of this session ({n} triangles)', { n: formatNumber(tinFaces(entry)) }) : entry.kind === 'lines' ? t('Calculated lines of this session') : t('Calculated raster of this session') },
+          { label: t('Data type'), value: SCENE_KINDS[entry.kind] ? t(SCENE_KINDS[entry.kind].dataType, { n: formatNumber(SCENE_KINDS[entry.kind].size(entry)) }) : entry.kind === 'tin' ? t('Calculated TIN of this session ({n} triangles)', { n: formatNumber(tinFaces(entry)) }) : entry.kind === 'lines' ? t('Calculated lines of this session') : t('Calculated raster of this session') },
           { label: t('Input'), value: entry.source },
           { label: t('Information'), value: entry.info },
           { label: t('Method'), value: entry.method },
         ].filter(({ value }) => value),
         bbox: bboxOf(entry),
-        box: grid ? [grid.originX, grid.originY - grid.height * grid.res, grid.originX + grid.width * grid.res, grid.originY] : (fn?.box ?? (entry.kind === 'tin' ? tinExtent(entry) : null)),
+        box: grid ? [grid.originX, grid.originY - grid.height * grid.res, grid.originX + grid.width * grid.res, grid.originY] : (fn?.box ?? (entry.kind === 'tin' ? tinExtent(entry) : SCENE_KINDS[entry.kind] ? planBox(entry) : null)),
         epsg: fn?.crs.epsg ?? grid?.epsg ?? entry.epsg,
         grid: entry.kind === 'grid' ? grid : null,
         res: fn?.nativeRes ?? null,
@@ -1014,7 +1116,7 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
         lastUpdate: null,
         source: t('{count} results', { count: results.length }),
         sourceVerbatim: true,
-        error: enabled && results.some((entry) => entry.visible) && hostInfo.kind === 'none' ? NO_IMAGERY_HOST : null,
+        error: enabled && results.some((entry) => entry.visible && !SCENE_KINDS[entry.kind]) && hostInfo.kind === 'none' ? NO_IMAGERY_HOST : null,
       };
     },
     /** Data-Info: Werte der Raster-Ergebnisse an der Stelle. */
@@ -1079,10 +1181,13 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
       });
       return list;
     },
-    diagnostics: () => ({ enabled, results: results.length, owned: owned.size }),
+    diagnostics: () => ({ enabled, results: results.length, owned: owned.size, bodies: [...bodies].map(([id, body]) => ({ id, failed: body.failed, drawn: body.drawn })) }),
     destroy() {
       enabled = false;
       for (const id of [...owned.keys()]) detach(id);
+      for (const timer of flatTimers.values()) clearTimeout(timer);
+      for (const body of bodies.values()) body.remove();
+      bodies.clear();
       unsubscribeMap?.();
       results = [];
       listeners.clear();

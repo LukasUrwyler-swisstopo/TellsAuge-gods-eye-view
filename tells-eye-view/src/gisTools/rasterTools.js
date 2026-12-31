@@ -6,24 +6,25 @@ import { createRasterSampler } from '../geoprocessing/dsmDiff.js';
 import { chooseCogLevel } from '../layers/swissSpecialFlights/model.js';
 import { pickSurface } from '../geoprocessing/sketch.js';
 import { claimPointer, releasePointer } from '../data/inputOwnership.js';
-import { contourLines, valueRange } from './contours.js';
+import { contourLines, createContourJoiner, valueRange } from './contours.js';
 import { createZonalAccumulator, mannKendall, senSlope } from './zonal.js';
 import { alignGrid } from '../export/exportDialog.js';
 import { dateFromName } from '../data/dataDate.js';
 import { seriesChartSvg, decimalYear } from './seriesChart.js';
 import { areaText, drawnAreas, forEachBlock, layerRasters, loadSourceGrid, nativeResOf, pickResolution, refreshToolSources, resolutionChoices, sourceAbout, toolArea } from './rasterSources.js';
 
-/** Höchstens so viele Stützpunkte aller Höhenlinien (Speicher, Darstellung). */
-const MAX_CONTOUR_VERTICES = 4_000_000;
 import { clipField, takeClip, zoneOptions } from './clipAreas.js';
 import { crsSync, inSwissArea } from '../data/crsRegistry.js';
 import { sampleHeights } from './sourceSampler.js';
-import { advanced, defaultEnvironment, environmentArea, environmentFields, environmentText, numberOrNull, setEnvironment } from './environment.js';
+import { advanced, defaultEnvironment, environmentArea, environmentFields, environmentText, numberOrNull, setEnvironment, stepMessage, fullArea, transparencyField } from './environment.js';
 import { simplifyLine } from './simplify.js';
 import { buildZonalReport, sampleDistribution, zonalHistogramSvg, zonalReportPdf } from './zonalReport.js';
 import { ZONAL_DIFF_OPACITY, createDiffCollector, diffImage, gridExtent } from './diffRaster.js';
 import { adaptedScheme } from '../geoprocessing/diffClasses.js';
 import { MAX_DIFF_PIXELS } from '../geoprocessing/dsmDiff.js';
+
+/** Höchstens so viele Stützpunkte aller Höhenlinien (Speicher, Darstellung). */
+const MAX_CONTOUR_VERTICES = 4_000_000;
 
 /** DSM-DIFF in der Karte des Berichts: höchstens so viele Bildpunkte je Seite. */
 const MAX_MAP_SIDE = 1600;
@@ -73,11 +74,45 @@ export function createRunner(present) {
         present();
       }
     },
-    cancel() {
+    /** Gilt dieser Lauf noch, oder hat ihn ein neuer abgelöst? */
+    current: (signal) => !controller || controller.signal === signal,
+    /** Abbrechen; mit `job` (Zustand des Werkzeugs) verschwinden Fortschritt und Meldung sofort. */
+    cancel(job = null) {
       controller?.abort();
       controller = null;
+      if (!job) return;
+      job.progress = null;
+      job.message = null;
+      present();
     },
   };
+}
+
+/**
+ * Ein Lauf am Zustand `job` des Werkzeugs, bei allen gleich: alte Kennzahlen weg, Fortschritt,
+ * Fehler als Meldung, nach "Abbrechen" keine Meldung. Wird das Werkzeug inzwischen geschlossen oder
+ * neu geöffnet, schreibt der alte Lauf nur noch in seinen eigenen Zustand.
+ * @param {ReturnType<typeof createRunner>} runner
+ * @param {object} job
+ * @param {(signal: AbortSignal) => Promise<void>} task
+ * @param {string} [reading] Meldung während des Lesens
+ */
+export function runJob(runner, present, job, task, reading = t('Reading the height raster …')) {
+  job.message = { kind: 'info', text: reading };
+  job.rows = null;
+  job.progress = 0;
+  const running = runner.run(async (signal) => {
+    try {
+      await task(signal);
+      if (runner.current(signal) && job.message?.kind === 'info') job.message = null;
+    } catch (error) {
+      if (!runner.current(signal)) return;
+      job.message = error?.name === 'AbortError' || signal.aborted ? null : { kind: 'error', text: error?.message || String(error) };
+    }
+    if (runner.current(signal)) job.progress = null;
+  });
+  present();
+  return running;
 }
 
 // ── Höhenlinien ─────────────────────────────────────────────────────────────
@@ -105,7 +140,7 @@ export function createContoursTool(ctx) {
           options: state.sources.map((entry) => ({ value: entry.id, label: entry.label })),
           hint: state.loading ? t('Looking for rasters in the map view …') : !state.sources.length ? t('No height raster in this view. Move the map to a special flight (Switzerland › swisstopo).') : '',
         },
-        clipField(ctx.annotations, { owner: 'contours', value: state.areaId, base: [{ value: 'view', label: t('Map view') }] }),
+        clipField(ctx.annotations, { owner: 'contours', value: state.areaId, onGone: (value) => (state.areaId = value), base: [{ value: 'view', label: t('Map view') }, { value: 'full', label: t('Whole input raster') }] }),
         {
           id: 'interval',
           type: 'select',
@@ -129,16 +164,17 @@ export function createContoursTool(ctx) {
             ]
           : []),
         { id: 'name', type: 'text', label: t('Output name (temporary layer)'), value: state.name, placeholder: t('Contour lines') },
-        // Erweitert (nur im Pop-up des Werkzeugs).
+        // Erweitert (Abschnitt "Erweiterte Einstellungen").
         ...[
-          ['customInterval', t('Own contour interval (m; empty = as chosen above)'), '7.5'],
+          ['customInterval', t('Own contour interval (m)'), t('as chosen above')],
           ['base', t('Base contour (m)'), '0'],
           ['indexEvery', t('Every n-th line is an index contour (0 = none)'), '5'],
-          ['levelMin', t('Lowest contour (m; empty = all)'), '–'],
-          ['levelMax', t('Highest contour (m; empty = all)'), '–'],
+          ['levelMin', t('Lowest contour (m)'), t('all values')],
+          ['levelMax', t('Highest contour (m)'), t('all values')],
           ['minLength', t('Leave out lines shorter than (m)'), '0'],
           ['tolerance', t('Simplify lines, tolerance (m; Douglas-Peucker)'), '0'],
         ].map(([id, label, placeholder]) => advanced({ id: `more:${id}`, type: 'text', lazy: true, label, value: state.more[id], placeholder }, '')),
+        transparencyField(state),
         ...environmentFields(state.env, { use: ['extent', 'epsg', 'resampling', 'snap', 'validMin', 'validMax'], sources: state.sources }),
       ],
       busy: runner.busy,
@@ -159,119 +195,108 @@ export function createContoursTool(ctx) {
 
   /** Zellgrösse des gewählten Eingangs (für die Wahl der Zellgrösse). */
   async function updateNative() {
-    const source = state?.sources.find((entry) => entry.id === state.sourceId);
-    state.nativeRes = null;
+    const job = state;
+    const source = job?.sources.find((entry) => entry.id === job.sourceId);
+    if (!job) return;
+    job.nativeRes = null;
     if (!source) return;
-    try {
-      state.nativeRes = source.kind === 'grid' ? source.grid.res : await nativeResOf(ctx, source);
-    } catch {
-      state.nativeRes = null;
-    }
+    const res = await nativeResOf(ctx, source).catch(() => null);
+    // Inzwischen geschlossen oder ein anderes Raster gewählt.
+    if (state !== job || job.sourceId !== source.id) return;
+    job.nativeRes = res;
     present();
   }
 
   async function compute() {
-    const source = state.sources.find((entry) => entry.id === state.sourceId);
+    const job = state;
+    const source = job.sources.find((entry) => entry.id === job.sourceId);
     if (!source) return;
     const { more } = state;
     const base = numberOrNull(more.base) ?? 0;
     const indexEvery = Math.max(0, Math.round(numberOrNull(more.indexEvery) ?? 5));
     const [levelMin, levelMax] = [numberOrNull(more.levelMin) ?? -Infinity, numberOrNull(more.levelMax) ?? Infinity];
     const [minLength, tolerance] = [numberOrNull(more.minLength) ?? 0, numberOrNull(more.tolerance) ?? 0];
-    let area;
-    try {
-      area = await environmentArea(ctx, state.areaId, state.env, { sources: state.sources });
-    } catch (error) {
-      state.message = { kind: 'error', text: error.message };
-      present();
-      return;
-    }
-    if (!area?.bbox) {
-      state.message = { kind: 'warn', text: t('The map view could not be determined.') };
-      present();
-      return;
-    }
-    state.message = null;
-    state.rows = null;
-    state.progress = 0;
-    await runner.run(async (signal) => {
-      try {
-        // Importe, temporäre Layer und Spezialbefliegungen im Rechensystem (LV95 bzw. UTM).
-        // Zellgrösse: der Eingang (Vorgabe) oder gröber; nie feiner als der Eingang.
-        const native = source.kind === 'grid' ? source.grid.res : await nativeResOf(ctx, source);
-        const res = state.resolution === 'auto' ? native : Math.max(native, Number(state.resolution));
-        const wanted = numberOrNull(more.customInterval);
-        let interval = wanted > 0 ? wanted : Number(state.interval);
-        if (!(wanted > 0) && state.interval === 'auto') {
-          // Höhenbereich aus einem groben Vorlauf, dann die "schöne" Äquidistanz.
-          const preview = await loadSourceGrid(ctx, source, area, { res: pickResolution(area.bbox, native, 1_000_000), signal });
-          const coarse = valueRange(preview.values);
-          if (!coarse) throw new Error(t('The raster has no data in this area.'));
-          interval = autoInterval(coarse);
-        }
-        // Blockweise in voller Auflösung, Nachbarblöcke teilen ihre Kante.
-        const lines = [];
-        let vertices = 0;
-        let range = null;
-        await forEachBlock(
-          ctx,
-          source,
-          area,
-          res,
-          (block) => {
-            const part = valueRange(block.values);
-            if (!part) return;
-            range = range ? [Math.min(range[0], part[0]), Math.max(range[1], part[1])] : part;
-            const box = gridExtent(block);
-            const open = ([x, y]) => Math.min(x - box[0], box[2] - x, y - box[1], box[3] - y) <= res;
-            for (const line of contourLines(block, interval, { base, indexEvery })) {
-              if (line.level < levelMin || line.level > levelMax) continue;
-              // Stücke, die am Blockrand weitergehen, bleiben.
-              if (minLength > 0 && lineLength(line.coords) < minLength && !open(line.coords[0]) && !open(line.coords.at(-1))) continue;
-              if (tolerance > 0) line.coords = simplifyLine(line.coords, tolerance);
-              lines.push(line);
-              vertices += line.coords.length;
-            }
-            if (vertices > MAX_CONTOUR_VERTICES) throw new Error(t('Too many contour vertices: choose a larger interval or a smaller area.'));
-          },
-          {
-            shareEdge: true,
-            signal,
-            onProgress: (value) => {
-              state.progress = value;
-              present();
-            },
-          },
-        );
-        if (!range) throw new Error(t('The raster has no data in this area.'));
-        if (!lines.length) throw new Error(t('No contour lines: the area is too flat for this interval.'));
-        const whole = alignGrid(area.bbox, res);
-        const grid = { res, epsg: area.work.epsg, width: whole.width, height: whole.height };
-        const name = state.name.trim() || `${t('Contour lines')} ${formatNumber(interval)} m`;
-        ctx.addAnalysisResult({
-          kind: 'lines',
-          name,
-          lines,
-          epsg: grid.epsg,
-          info: `${formatNumber(lines.length)} ${t('lines')} · ${formatNumber(interval)} m · ${metres(range[0], 0)} – ${metres(range[1], 0)}`,
-          source: source.label,
-          dataDate: source.dataDate,
-          origin: sourceAbout(source),
-        });
-        state.rows = [
-          { label: t('Lines'), value: formatNumber(lines.length) },
-          { label: t('Contour interval'), value: `${formatNumber(interval)} m (${t('index every {n}', { n: indexEvery })})` },
-          ...(environmentText(state.env) ? [{ label: t('Environments'), value: environmentText(state.env) }] : []),
-          { label: t('Height range'), value: `${metres(range[0], 1)} – ${metres(range[1], 1)}` },
-          { label: t('Cell size'), value: `${formatNumber(grid.res)} m · ${formatNumber(grid.width)} × ${formatNumber(grid.height)}` },
-          { label: t('Reference system'), value: crsText(grid.epsg) },
-        ];
-        state.message = { kind: 'ok', text: t('"Analysis-{name}" is listed under Temporary layers; the export symbol next to it saves it (GeoJSON, Shapefile, DXF …).', { name }) };
-        state.name = '';
-      } catch (error) {
-        if (error?.name !== 'AbortError') state.message = { kind: 'error', text: error?.message || String(error) };
+    const { sources, areaId, env } = job;
+    const environment = environmentText(env);
+    const name0 = job.name.trim();
+    await runJob(runner, present, job, async (signal) => {
+      const area = await environmentArea(ctx, areaId, env, { sources, full: areaId === 'full' ? await fullArea(ctx, source) : null });
+      if (!area?.bbox) throw new Error(t('The map view could not be determined.'));
+      // Importe, temporäre Layer und Spezialbefliegungen im Rechensystem (LV95 bzw. UTM).
+      // Zellgrösse: der Eingang (Vorgabe) oder gröber; nie feiner als der Eingang.
+      const native = source.kind === 'grid' ? source.grid.res : await nativeResOf(ctx, source);
+      const res = job.resolution === 'auto' ? native : Math.max(native, Number(job.resolution));
+      const wanted = numberOrNull(more.customInterval);
+      let interval = wanted > 0 ? wanted : Number(job.interval);
+      if (!(wanted > 0) && job.interval === 'auto') {
+        // Höhenbereich aus einem groben Vorlauf, dann die "schöne" Äquidistanz.
+        const preview = await loadSourceGrid(ctx, source, area, { res: pickResolution(area.bbox, native, 1_000_000), signal });
+        const coarse = valueRange(preview.values);
+        if (!coarse) throw new Error(t('The raster has no data in this area.'));
+        interval = autoInterval(coarse);
       }
-      state.progress = null;
+      // Blockweise in voller Auflösung, Nachbarblöcke teilen ihre Kante; Linien über den Rand werden dort wieder eine.
+      const joiner = createContourJoiner();
+      const lines = [];
+      const keep = (found) => {
+        for (const line of found) {
+          if (minLength > 0 && lineLength(line.coords) < minLength) continue;
+          if (tolerance > 0) line.coords = simplifyLine(line.coords, tolerance);
+          lines.push(line);
+        }
+      };
+      let vertices = 0;
+      let range = null;
+      await forEachBlock(
+        ctx,
+        source,
+        area,
+        res,
+        (block, offset) => {
+          const part = valueRange(block.values);
+          if (!part) return;
+          range = range ? [Math.min(range[0], part[0]), Math.max(range[1], part[1])] : part;
+          const found = contourLines(block, interval, { base, indexEvery, offset }).filter((line) => line.level >= levelMin && line.level <= levelMax);
+          for (const line of found) vertices += line.coords.length;
+          keep(joiner.add(found));
+          if (vertices > MAX_CONTOUR_VERTICES) throw new Error(t('Too many contour vertices: choose a larger interval or a smaller area.'));
+        },
+        {
+          shareEdge: true,
+          signal,
+          onProgress: (value) => {
+            job.progress = value;
+            present();
+          },
+        },
+      );
+      keep(joiner.finish());
+      if (!range) throw new Error(t('The raster has no data in this area.'));
+      if (!lines.length) throw new Error(t('No contour lines: the area is too flat for this interval.'));
+      const whole = alignGrid(area.bbox, res);
+      const grid = { res, epsg: area.work.epsg, width: whole.width, height: whole.height };
+      const name = name0 || `${t('Contour lines')} ${formatNumber(interval)} m`;
+      ctx.addAnalysisResult({
+        kind: 'lines',
+        name,
+        lines,
+        epsg: grid.epsg,
+        opacity: 1 - job.transparency / 100,
+        info: `${formatNumber(lines.length)} ${t('lines')} · ${formatNumber(interval)} m · ${metres(range[0], 0)} – ${metres(range[1], 0)}`,
+        source: source.label,
+        dataDate: source.dataDate,
+        origin: sourceAbout(source),
+      });
+      job.rows = [
+        { label: t('Lines'), value: formatNumber(lines.length) },
+        { label: t('Contour interval'), value: `${formatNumber(interval)} m${indexEvery ? ` (${t('index every {n}', { n: indexEvery })})` : ''}` },
+        ...(environment ? [{ label: t('Environments'), value: environment }] : []),
+        { label: t('Height range'), value: `${metres(range[0], 1)} – ${metres(range[1], 1)}` },
+        { label: t('Cell size'), value: `${formatNumber(grid.res)} m · ${formatNumber(grid.width)} × ${formatNumber(grid.height)}` },
+        { label: t('Reference system'), value: crsText(grid.epsg) },
+      ];
+      job.message = { kind: 'ok', text: t('"Analysis-{name}" is listed under Temporary layers; the export symbol next to it saves it (GeoJSON, Shapefile, DXF …).', { name }) };
+      job.name = '';
     });
   }
 
@@ -279,7 +304,7 @@ export function createContoursTool(ctx) {
     id: 'contours',
     refresh: () => (state ? refreshSources() : undefined),
     open() {
-      state ||= { sources: [], sourceId: null, areaId: 'view', interval: 'auto', resolution: 'auto', name: '', more: { customInterval: '', base: '', indexEvery: '', levelMin: '', levelMax: '', minLength: '', tolerance: '' }, env: defaultEnvironment(), picked: {}, progress: null, message: null, rows: null, loading: false };
+      state ||= { sources: [], sourceId: null, areaId: 'view', interval: 'auto', resolution: 'auto', name: '', transparency: 0, more: { customInterval: '', base: '', indexEvery: '', levelMin: '', levelMax: '', minLength: '', tolerance: '' }, env: defaultEnvironment(), picked: {}, progress: null, message: null, rows: null, loading: false };
       present();
       void refreshSources();
     },
@@ -303,12 +328,13 @@ export function createContoursTool(ctx) {
       } else if (id === 'area') takeClip(ctx.annotations, 'contours', value, (next) => state && (state.areaId = next), present);
       else if (id === 'interval') state.interval = value;
       else if (id === 'resolution') state.resolution = value;
+      else if (id === 'transparency') state.transparency = Math.max(0, Math.min(95, Number(value) || 0));
       else if (id === 'name') state.name = String(value).slice(0, 120);
       present();
     },
     action(id) {
       if (id === 'compute') void compute();
-      else if (id === 'cancel') runner.cancel();
+      else if (id === 'cancel') runner.cancel(state);
       else if (id === 'close') this.close();
     },
     present,
@@ -383,12 +409,12 @@ export function createZonalTool(ctx) {
                 options: [
                   // Bezugslayer zuerst und vorgewählt (Vorgabe von Lukas, 2026-12-27).
                   { value: 'layer', label: t('Reference layer'), title: t('Height change and volume: input layer minus reference layer') },
-                  { value: 'height', label: t('Reference height'), title: t('Volume above a height (empty = lowest point)') },
+                  { value: 'height', label: t('Reference height'), title: t('Volume above a height') },
                 ],
               },
               state.referenceMode === 'layer'
                 ? { id: 'referenceId', type: 'select', pick: true, label: t('Reference layer'), value: state.referenceId, options: references.map((entry) => ({ value: entry.id, label: entry.label })), hint: references.length ? t('Result: input − reference (positive = higher than the reference).') : t('No second raster in the map view.') }
-                : { id: 'reference', type: 'text', label: t('Reference height for the volume (m LN02; empty = lowest value)'), value: state.reference, placeholder: t('lowest value') },
+                : { id: 'reference', type: 'text', label: t('Reference height for the volume (m LN02)'), value: state.reference, placeholder: t('lowest value') },
             ]
           : []),
         ...(swiss && (comparing || source?.difference) ? [{ id: 'diffMap', type: 'check', label: t('Show the DSM-DIFF in the map of the report'), value: state.diffMap }] : []),
@@ -399,18 +425,19 @@ export function createZonalTool(ctx) {
         ...(comparing || source?.difference
           ? [advanced({ id: 'lod', type: 'text', lazy: true, label: t('Level of detection (m): smaller height changes count as 0'), value: state.lod, placeholder: '0', hint: t('E.g. 0.2 m: noise of the two DSMs does not enter the volumes; mean and standard deviation are then calculated with 0, too.') }, '')]
           : []),
-        advanced({ id: 'cellSize', type: 'text', lazy: true, label: t('Cell size (m; empty = input)'), value: state.cellSize, placeholder: t('input') }, '', 'environment'),
+        advanced({ id: 'cellSize', type: 'text', lazy: true, label: t('Cell size (m)'), value: state.cellSize, placeholder: t('as the input') }, '', 'environment'),
         ...environmentFields(state.env, { use: ['epsg', 'resampling', 'snap', 'validMin', 'validMax'], sources: state.sources }),
       ],
       busy: runner.busy,
       progress: state.progress,
-      message: state.message,
+      message: stepMessage(state, !runner.busy && source && !state.areaId, t('Next: choose or draw the polygon.')),
       rows: state.rows,
       report: state.report && state.reportOpen ? { ...state.report, svg: zonalHistogramSvg(state.report, state.report.map ? { width: 430, height: 250 } : {}) } : null,
       actions: [
         { id: 'close', label: t('Close') },
         ...(state.rows ? [{ id: 'copy', label: t('Copy as CSV'), icon: 'content_copy' }] : []),
         ...(state.report ? [{ id: 'report', label: t('Show report'), icon: 'query_stats' }] : []),
+        ...(runner.busy ? [{ id: 'cancel', label: t('Cancel') }] : []),
         { id: 'compute', label: t('Calculate'), primary: true, disabled: runner.busy || !source || !state.areaId || (state.referenceMode === 'layer' && !source?.difference && !state.referenceId) },
       ],
     });
@@ -422,140 +449,129 @@ export function createZonalTool(ctx) {
   }
 
   async function compute() {
-    const source = state.sources.find((entry) => entry.id === state.sourceId);
-    let area = null;
-    try {
-      area = state.areaId ? await environmentArea(ctx, state.areaId, state.env, { sources: state.sources }) : null;
-    } catch (error) {
-      state.message = { kind: 'error', text: error.message };
-      present();
-      return;
-    }
-    if (!area?.ring || !source) return;
-    state.message = null;
-    state.rows = null;
-    state.progress = 0;
-    await runner.run(async (signal) => {
-      try {
-        // Blockweise in der vollen Auflösung des Eingangs, in jeder Grösse.
-        const native = source.kind === 'grid' ? source.grid.res : await nativeResOf(ctx, source);
-        const res = Math.max(native, numberOrNull(state.cellSize) ?? 0);
-        const lod = Math.max(0, numberOrNull(state.lod) ?? 0);
-        const detect = (values) => {
-          if (lod > 0) for (let i = 0; i < values.length; i += 1) if (Math.abs(values[i]) < lod) values[i] = 0;
-        };
-        const grid = { res, epsg: area.work.epsg };
-        const reference = state.reference.trim() === '' ? null : Number(state.reference.replace(',', '.'));
-        // Bezugslayer: je Block Input − Bezug auf demselben Gitter (wie DSM-DIFF).
-        const referenceLayer = !source.difference && state.referenceMode === 'layer' ? state.sources.find((entry) => entry.id === state.referenceId) : null;
-        const difference = source.difference || Boolean(referenceLayer);
-        const accumulator = createZonalAccumulator({ reference: Number.isFinite(reference) && !referenceLayer ? reference : null, difference });
-        // Das DSM-DIFF aus denselben Blöcken: klein für die Karte, voll für den Layer.
-        const mapped = difference && state.diffMap && area.work.epsg === 2056;
-        const mapDiff = mapped ? createDiffCollector({ ring: area.ring, res, maxCells: MAX_MAP_SIDE ** 2, maxSide: MAX_MAP_SIDE }) : null;
-        const layerDiff = mapped && referenceLayer && state.diffLayer ? createDiffCollector({ ring: area.ring, res, maxCells: MAX_DIFF_PIXELS }) : null;
-        await forEachBlock(ctx, source, area, res, async (block) => {
-          if (!referenceLayer) {
-            if (difference) detect(block.values);
-            accumulator.add(block, area.ring);
-            mapDiff?.add(block);
-            return;
-          }
-          let base = null;
-          try {
-            base = await loadSourceGrid(ctx, referenceLayer, area, { grid: { originX: block.originX, originY: block.originY, width: block.width, height: block.height, res: block.res }, signal });
-          } catch (error) {
-            if (error?.code !== 'no-data') throw error;
-            return;
-          }
-          const values = new Float32Array(block.values.length);
-          for (let i = 0; i < values.length; i += 1) values[i] = block.values[i] - base.values[i];
-          detect(values);
-          const diff = { ...block, values };
-          accumulator.add(diff, area.ring);
-          mapDiff?.add(diff);
-          layerDiff?.add(diff);
-        }, {
-          signal,
-          onProgress: (value) => {
-            state.progress = value;
-            present();
-          },
-        });
-        const stats = accumulator.result(area.ring);
-        if (!stats.count) throw new Error(t('The raster has no data in this area.'));
-        const rows = [
-          { label: t('Drawn area'), value: `${area.name} · ${areaText(stats.polygonArea)}` },
-          { label: t('Raster'), value: source.label },
-          { label: t('Cells with data'), value: `${formatNumber(stats.count)} · ${areaText(stats.area)}${stats.empty ? ` · ${t('{n} without data', { n: formatNumber(stats.empty) })}` : ''}` },
-          { label: 'Min / Max', value: difference ? `${signed(stats.min)} / ${signed(stats.max)}` : `${metres(stats.min)} / ${metres(stats.max)}` },
-          { label: t('Mean'), value: difference ? signed(stats.mean) : metres(stats.mean) },
-          { label: t('Median'), value: difference ? signed(stats.median) : metres(stats.median) },
-          { label: t('Standard deviation'), value: metres(stats.std) },
-          { label: 'NMAD', value: metres(stats.nmad) },
-          { label: t('5th to 95th percentile'), value: [stats.percentiles.p5, stats.percentiles.p95].map(difference ? signed : metres).join(' / ') },
-        ];
-        if (difference)
-          rows.push(
-            { label: t('Volume higher'), value: volumeText(stats.gain) },
-            { label: t('Volume lower'), value: volumeText(stats.loss) },
-            { label: t('Net volume'), value: volumeText(stats.net) },
-          );
-        else
-          rows.push(
-            { label: t('Reference height'), value: `${metres(stats.reference)}${Number.isFinite(reference) ? '' : ` (${t('lowest value')})`}` },
-            { label: t('Volume above the reference'), value: volumeText(stats.volume) },
-          );
-        rows.push({ label: t('Cell size'), value: `${formatNumber(grid.res)} m · ${crsText(grid.epsg)}` });
-        if (difference && lod > 0) rows.push({ label: t('Level of detection'), value: `${formatNumber(lod)} m` });
-        if (environmentText(state.env)) rows.push({ label: t('Environments'), value: environmentText(state.env) });
-        state.rows = rows;
-        const mapGrid = mapDiff?.result() ?? null;
-        // Farbstufen der Karte nach der Verteilung der Werte (nur im Bericht, nicht im Layer).
-        const scheme = difference ? adaptedScheme(mapGrid ? mapGrid.values : sampleDistribution(stats.distribution)) : null;
-        const mapImage = mapGrid ? diffImage(mapGrid, scheme) : null;
-        const layerGrid = layerDiff?.result() ?? null;
-        if (layerGrid) {
-          const name = `DSM-DIFF ${area.name}`;
-          const added = ctx.addDsmDiff?.(
-            {
-              grid: layerGrid,
-              stats: { count: stats.count, area: stats.area, mean: stats.mean, std: stats.std, min: stats.min, max: stats.max, volumeGain: stats.gain, volumeLoss: stats.loss, volumeNet: stats.net },
-              a: diffRecord(source),
-              b: diffRecord(referenceLayer),
-              origin: [sourceAbout(source), sourceAbout(referenceLayer)],
-            },
-            { name, opacity: ZONAL_DIFF_OPACITY },
-          );
-          state.message = !added
-            ? { kind: 'error', text: t('The DSM-DIFF could not be added as a layer.') }
-            : layerDiff.factor > 1
-              ? { kind: 'warn', text: t('"{name}" is listed under Temporary layers › DSM-DIFF, averaged to {res} m cells because the area is large. The statistics use the full resolution.', { name, res: formatNumber(layerGrid.res) }) }
-              : { kind: 'ok', text: t('"{name}" is listed under Temporary layers › DSM-DIFF.', { name }) };
+    const job = state;
+    const source = job.sources.find((entry) => entry.id === job.sourceId);
+    if (!source || !job.areaId) return;
+    await runJob(runner, present, job, async (signal) => {
+      const area = await environmentArea(ctx, job.areaId, job.env, { sources: job.sources });
+      if (!area?.ring) throw new Error(t('Draw a polygon in the map or show a polygon layer.'));
+      // Blockweise in der vollen Auflösung des Eingangs, in jeder Grösse.
+      const native = source.kind === 'grid' ? source.grid.res : await nativeResOf(ctx, source);
+      const res = Math.max(native, numberOrNull(job.cellSize) ?? 0);
+      const lod = Math.max(0, numberOrNull(job.lod) ?? 0);
+      const detect = (values) => {
+        if (lod > 0) for (let i = 0; i < values.length; i += 1) if (Math.abs(values[i]) < lod) values[i] = 0;
+      };
+      const grid = { res, epsg: area.work.epsg };
+      const reference = numberOrNull(job.reference);
+      if (reference === null && job.reference.trim() && job.referenceMode === 'height' && !source.difference) throw new Error(t('Reference height: enter a number in metres, e.g. 1850.'));
+      // Bezugslayer: je Block Input − Bezug auf demselben Gitter (wie DSM-DIFF).
+      const referenceLayer = !source.difference && job.referenceMode === 'layer' ? job.sources.find((entry) => entry.id === job.referenceId) : null;
+      const difference = source.difference || Boolean(referenceLayer);
+      const accumulator = createZonalAccumulator({ reference: Number.isFinite(reference) && !referenceLayer ? reference : null, difference });
+      // Das DSM-DIFF aus denselben Blöcken: klein für die Karte, voll für den Layer.
+      const mapped = difference && job.diffMap && area.work.epsg === 2056;
+      const mapDiff = mapped ? createDiffCollector({ ring: area.ring, res, maxCells: MAX_MAP_SIDE ** 2, maxSide: MAX_MAP_SIDE }) : null;
+      const layerDiff = mapped && referenceLayer && job.diffLayer ? createDiffCollector({ ring: area.ring, res, maxCells: MAX_DIFF_PIXELS }) : null;
+      await forEachBlock(ctx, source, area, res, async (block) => {
+        if (!referenceLayer) {
+          if (difference) detect(block.values);
+          accumulator.add(block, area.ring);
+          mapDiff?.add(block);
+          return;
         }
-        const dateOf = (entry) => [sourceAbout(entry)].flat()[0]?.dataDate ?? dateFromName(entry.label);
-        // Bericht als Pop-up: Zusammenfassung, Tabellen, Histogramm und Karte.
-        state.report = buildZonalReport(stats, {
-          areaName: area.name,
-          inputLabel: source.label,
-          referenceLabel: referenceLayer?.label ?? '',
-          dates: referenceLayer ? { input: dateOf(source), reference: dateOf(referenceLayer) } : null,
-          difference,
-          lod: difference ? lod : 0,
-          environment: environmentText(state.env),
-          scheme,
-          crsText: crsText(grid.epsg),
-          res: grid.res,
-          referenceGiven: Number.isFinite(reference),
-          // Karte im Bericht: die Fläche in LV95 (ausserhalb der Schweiz keine Landeskarte).
-          polygon: area.work?.epsg === 2056 ? area.ring : null,
-          diff: mapImage ? { src: mapImage, bbox: gridExtent(mapGrid), scheme } : null,
-        });
-        state.reportOpen = true;
-      } catch (error) {
-        if (error?.name !== 'AbortError') state.message = { kind: 'error', text: error?.message || String(error) };
+        let base = null;
+        try {
+          base = await loadSourceGrid(ctx, referenceLayer, area, { grid: { originX: block.originX, originY: block.originY, width: block.width, height: block.height, res: block.res }, signal });
+        } catch (error) {
+          if (error?.code !== 'no-data') throw error;
+        }
+        // Block ohne Bezugsdaten: seine Zellen zählen als leer.
+        const values = new Float32Array(block.values.length).fill(Number.NaN);
+        if (base) for (let i = 0; i < values.length; i += 1) values[i] = block.values[i] - base.values[i];
+        detect(values);
+        const diff = { ...block, values };
+        accumulator.add(diff, area.ring);
+        mapDiff?.add(diff);
+        layerDiff?.add(diff);
+      }, {
+        empty: true,
+        signal,
+        onProgress: (value) => {
+          job.progress = value;
+          present();
+        },
+      });
+      const stats = accumulator.result(area.ring);
+      if (!stats.count) throw new Error(t('The raster has no data in this area.'));
+      const rows = [
+        { label: t('Drawn area'), value: `${area.name} · ${areaText(stats.polygonArea)}` },
+        { label: t('Raster'), value: source.label },
+        { label: t('Cells with data'), value: `${formatNumber(stats.count)} · ${areaText(stats.area)}${stats.empty ? ` · ${t('{n} without data', { n: formatNumber(stats.empty) })}` : ''}` },
+        { label: 'Min / Max', value: difference ? `${signed(stats.min)} / ${signed(stats.max)}` : `${metres(stats.min)} / ${metres(stats.max)}` },
+        { label: t('Mean'), value: difference ? signed(stats.mean) : metres(stats.mean) },
+        { label: t('Median'), value: difference ? signed(stats.median) : metres(stats.median) },
+        { label: t('Standard deviation'), value: metres(stats.std) },
+        { label: 'NMAD', value: metres(stats.nmad) },
+        { label: t('5th to 95th percentile'), value: [stats.percentiles.p5, stats.percentiles.p95].map(difference ? signed : metres).join(' / ') },
+      ];
+      if (difference)
+        rows.push(
+          { label: t('Volume higher'), value: volumeText(stats.gain) },
+          { label: t('Volume lower'), value: volumeText(stats.loss) },
+          { label: t('Net volume'), value: volumeText(stats.net) },
+        );
+      else
+        rows.push(
+          { label: t('Reference height'), value: `${metres(stats.reference)}${Number.isFinite(reference) ? '' : ` (${t('lowest value')})`}` },
+          { label: t('Volume above the reference'), value: volumeText(stats.volume) },
+        );
+      rows.push({ label: t('Cell size'), value: `${formatNumber(grid.res)} m · ${crsText(grid.epsg)}` });
+      if (difference && lod > 0) rows.push({ label: t('Level of detection'), value: `${formatNumber(lod)} m` });
+      if (environmentText(job.env)) rows.push({ label: t('Environments'), value: environmentText(job.env) });
+      job.rows = rows;
+      const mapGrid = mapDiff?.result() ?? null;
+      // Farbstufen der Karte nach der Verteilung der Werte (nur im Bericht, nicht im Layer).
+      const scheme = difference ? adaptedScheme(mapGrid ? mapGrid.values : sampleDistribution(stats.distribution)) : null;
+      const mapImage = mapGrid ? diffImage(mapGrid, scheme) : null;
+      const layerGrid = layerDiff?.result() ?? null;
+      if (layerGrid) {
+        const name = `DSM-DIFF ${area.name}`;
+        const added = ctx.addDsmDiff?.(
+          {
+            grid: layerGrid,
+            stats: { count: stats.count, area: stats.area, mean: stats.mean, std: stats.std, min: stats.min, max: stats.max, volumeGain: stats.gain, volumeLoss: stats.loss, volumeNet: stats.net },
+            a: diffRecord(source),
+            b: diffRecord(referenceLayer),
+            origin: [sourceAbout(source), sourceAbout(referenceLayer)],
+          },
+          { name, opacity: ZONAL_DIFF_OPACITY },
+        );
+        job.message = !added
+          ? { kind: 'error', text: t('The DSM-DIFF could not be added as a layer.') }
+          : layerDiff.factor > 1
+            ? { kind: 'warn', text: t('"{name}" is listed under Temporary layers › DSM-DIFF, averaged to {res} m cells because the area is large. The statistics use the full resolution.', { name, res: formatNumber(layerGrid.res) }) }
+            : { kind: 'ok', text: t('"{name}" is listed under Temporary layers › DSM-DIFF.', { name }) };
       }
-      state.progress = null;
+      const dateOf = (entry) => [sourceAbout(entry)].flat()[0]?.dataDate ?? dateFromName(entry.label);
+      // Bericht als Pop-up: Zusammenfassung, Tabellen, Histogramm und Karte.
+      job.report = buildZonalReport(stats, {
+        areaName: area.name,
+        inputLabel: source.label,
+        referenceLabel: referenceLayer?.label ?? '',
+        dates: referenceLayer ? { input: dateOf(source), reference: dateOf(referenceLayer) } : null,
+        difference,
+        lod: difference ? lod : 0,
+        environment: environmentText(job.env),
+        scheme,
+        crsText: crsText(grid.epsg),
+        res: grid.res,
+        referenceGiven: Number.isFinite(reference),
+        // Karte im Bericht: die Fläche in LV95 (ausserhalb der Schweiz keine Landeskarte).
+        polygon: area.work?.epsg === 2056 ? area.ring : null,
+        diff: mapImage ? { src: mapImage, bbox: gridExtent(mapGrid), scheme } : null,
+      });
+      job.reportOpen = true;
     });
   }
 
@@ -597,6 +613,7 @@ export function createZonalTool(ctx) {
     },
     action(id) {
       if (id === 'compute') void compute();
+      else if (id === 'cancel') runner.cancel(state);
       else if (id === 'close') this.close();
       else if (id === 'report' && state?.report) {
         state.reportOpen = true;
@@ -652,18 +669,19 @@ export function createPointSeriesTool(ctx) {
       fields: [
         ...(own().length ? [{ id: 'imports', type: 'check', label: t('Also use imported and calculated elevation rasters'), value: state.imports, hint: state.imports ? t('Other cell sizes and height references (e.g. EGM96 instead of LN02) shift the heights and the trend.') : '' }] : []),
         advanced({ id: 'group', type: 'segmented', label: t('Special flights'), value: state.group, options: [{ value: 'all', label: t('All') }, { value: 'kry', label: 'GLAMOS' }, { value: 'rm', label: 'Rapid Mapping' }] }, 'all'),
-        advanced({ id: 'from', type: 'text', lazy: true, label: t('From year (empty = all)'), value: state.from, placeholder: '2015' }, ''),
-        advanced({ id: 'to', type: 'text', lazy: true, label: t('To year (empty = all)'), value: state.to, placeholder: '2026' }, ''),
+        advanced({ id: 'from', type: 'text', lazy: true, label: t('From year'), value: state.from, placeholder: t('all values') }, ''),
+        advanced({ id: 'to', type: 'text', lazy: true, label: t('To year'), value: state.to, placeholder: t('all values') }, ''),
         advanced({ id: 'alpha', type: 'select', label: t('Significance level (Mann-Kendall)'), value: state.alpha, options: ['0.1', '0.05', '0.01'].map((value) => ({ value, label: `p < ${formatNumber(Number(value))}` })) }, '0.05'),
       ],
       busy: runner.busy,
       progress: state.progress,
-      message: state.message,
+      message: stepMessage(state, !runner.busy && !state.point, t('Next: click a point on the map.')),
       rows: state.rows,
       svg: state.svg,
       actions: [
         { id: 'close', label: t('Close') },
         ...(state.series?.length ? [{ id: 'copy', label: t('Copy as CSV'), icon: 'content_copy' }] : []),
+        ...(runner.busy ? [{ id: 'cancel', label: t('Cancel') }] : []),
       ],
       list: state.series
         ? {
@@ -703,90 +721,94 @@ export function createPointSeriesTool(ctx) {
   /** Die Höhe an einem Punkt (Grad) in allen DSM-Rastern. */
   async function pickAt({ lon, lat, surface = null }) {
     if (!state) return;
+    const job = state;
+    job.point = { lon, lat, surface };
     const [east, north] = wgs84ToLv95(lon, lat);
     showMarker(lon, lat, surface);
-    state.message = { kind: 'info', text: t('Reading the DSM-Rasters at E {e} / N {n} …', { e: formatNumber(east, { maximumFractionDigits: 0 }), n: formatNumber(north, { maximumFractionDigits: 0 }) }) };
-    state.rows = null;
-    state.svg = null;
-    state.series = null;
-    state.progress = 0;
-    await runner.run(async (signal) => {
-      try {
-        const d = 1e-5;
-        const area = { wgs84: [lon - d, lat - d, lon + d, lat + d], lv95: [east - 1, north - 1, east + 1, north + 1] };
-        await ctx.index.ensure?.();
-        const [from, to] = [numberOrNull(state.from) ?? -Infinity, numberOrNull(state.to) ?? Infinity];
-        const inYears = (year) => year >= from && year <= to;
-        const assets = (await assetsCovering(ctx.index.entries(), area, ['dsmRaster'], { fetchImpl: ctx.fetchImpl })).filter((asset) => inYears(asset.year) && (state.group === 'all' || (asset.group === 'kry') === (state.group === 'kry')));
-        const series = [];
-        const undated = [];
-        const mine = state.imports ? own({ lon, lat }) : [];
-        const total = assets.length + mine.length;
-        await Promise.all(
-          mine.map(async (source) => {
+    job.svg = null;
+    job.series = null;
+    const { group, imports } = job;
+    const [from, to] = [numberOrNull(job.from) ?? -Infinity, numberOrNull(job.to) ?? Infinity];
+    await runJob(runner, present, job, async (signal) => {
+      const d = 1e-5;
+      const area = { wgs84: [lon - d, lat - d, lon + d, lat + d], lv95: [east - 1, north - 1, east + 1, north + 1] };
+      await ctx.index.ensure?.();
+      const inYears = (year) => year >= from && year <= to;
+      const assets = (await assetsCovering(ctx.index.entries(), area, ['dsmRaster'], { fetchImpl: ctx.fetchImpl })).filter((asset) => inYears(asset.year) && (group === 'all' || (asset.group === 'kry') === (group === 'kry')));
+      const series = [];
+      const undated = [];
+      /** Raster, die sich nicht lesen liessen: sie fehlen im Trend und werden genannt. */
+      const failed = [];
+      const mine = imports ? own({ lon, lat }) : [];
+      const total = assets.length + mine.length;
+      let done = 0;
+      const each = (label, read) => async (entry) => {
+        try {
+          await read(entry);
+        } catch (error) {
+          if (error?.name === 'AbortError' || signal.aborted) throw error;
+          console.warn('[GIS] point series:', label(entry), error);
+          failed.push(label(entry));
+        }
+        done += 1;
+        job.progress = done / Math.max(1, total);
+        present();
+      };
+      await Promise.all([
+        ...mine.map(
+          each((source) => source.label, async (source) => {
             const [height] = await sampleHeights(ctx, source, [{ lon, lat }], { signal });
             if (!Number.isFinite(height)) return;
             const start = source.dataDate?.start;
             if (start && !inYears(Number(start.slice(0, 4)))) return;
             (start ? series : undated).push({ date: start ? start.slice(0, 10) : t('undated'), height, label: source.label });
           }),
-        );
-        if (!state) return;
-        let done = mine.length;
-        await Promise.all(
-          assets.map(async (asset) => {
-            try {
-              const cog = await ctx.getCog(asset.href);
-              const level = chooseCogLevel(cog.levels.map((entry) => ({ pixelSize: entry.pixelSize })), cog.pixelSize);
-              const sampler = createRasterSampler(cog, level, { fetchImpl: ctx.fetchImpl, signal, edge: 'nan' });
-              await sampler.prefetchAt([{ east, north }]);
-              const height = sampler.sample(east, north);
-              if (Number.isFinite(height)) series.push({ date: asset.date, height, label: assetYearLabel(asset) });
-            } catch (error) {
-              if (error?.name === 'AbortError') throw error;
-            } finally {
-              done += 1;
-              state.progress = done / Math.max(1, total);
-              present();
-            }
+        ),
+        ...assets.map(
+          each(assetYearLabel, async (asset) => {
+            const cog = await ctx.getCog(asset.href);
+            const level = chooseCogLevel(cog.levels.map((entry) => ({ pixelSize: entry.pixelSize })), cog.pixelSize);
+            const sampler = createRasterSampler(cog, level, { fetchImpl: ctx.fetchImpl, signal, edge: 'nan' });
+            await sampler.prefetchAt([{ east, north }]);
+            const height = sampler.sample(east, north);
+            if (Number.isFinite(height)) series.push({ date: asset.date, height, label: assetYearLabel(asset) });
           }),
-        );
-        series.sort((a, b) => a.date.localeCompare(b.date));
-        // Raster ohne Datum stehen in der Liste, aber nicht im Trend.
-        state.series = [...series, ...undated];
-        if (!series.length) {
-          state.message = undated.length ? { kind: 'info', text: t('The rasters at this point name no date: no trend.') } : { kind: 'warn', text: t('No DSM-Raster has data at this point.') };
-          return;
-        }
-        const swiss = inSwissArea([lon, lat, lon, lat]);
-        const pairs = series.map((entry) => [decimalYear(entry.date), entry.height]);
-        const slope = series.length >= 2 ? senSlope(pairs) : null;
-        const test = mannKendall(series.map((entry) => entry.height));
-        state.svg = seriesChartSvg(series, { slope });
-        const first = series[0];
-        const last = series.at(-1);
-        state.rows = [
-          { label: t('Point'), value: swiss ? `E ${formatNumber(east, { maximumFractionDigits: 1 })} · N ${formatNumber(north, { maximumFractionDigits: 1 })}` : `${lat.toFixed(5)}° / ${lon.toFixed(5)}°` },
-          { label: t('Flights'), value: `${formatNumber(series.length)} · ${first.date} – ${last.date}` },
-          { label: t('Height range'), value: `${metres(Math.min(...pairs.map((p) => p[1])))} – ${metres(Math.max(...pairs.map((p) => p[1])))}` },
-          { label: t('Change first → last'), value: signed(last.height - first.height) },
-          ...(slope !== null ? [{ label: t('Trend (Sen slope)'), value: `${signed(slope)}/${t('year')}` }] : []),
-          ...(test
-            ? [
-                {
-                  label: t('Significance (Mann-Kendall)'),
-                  value: `p = ${formatNumber(test.p, { maximumFractionDigits: 3 })} · ${test.p < Number(state.alpha) ? t('significant') : t('not significant')}`,
-                },
-              ]
-            : []),
-          { label: t('Heights'), value: mine.length ? t('as in the input rasters') : 'LN02 (EPSG:5728)' },
-        ];
-        state.message = null;
-      } catch (error) {
-        if (error?.name !== 'AbortError') state.message = { kind: 'error', text: error?.message || String(error) };
-      }
-      state.progress = null;
-    });
+        ),
+      ]);
+      series.sort((a, b) => a.date.localeCompare(b.date));
+      // Raster ohne Datum stehen in der Liste, aber nicht im Trend.
+      job.dated = series;
+      job.series = [...series, ...undated];
+      job.mixedHeights = mine.length > 0;
+      evaluate(job);
+      if (failed.length) job.message = { kind: 'warn', text: t('{n} of {total} rasters could not be read and are missing here: {names}.', { n: failed.length, total, names: failed.slice(0, 3).join(', ') + (failed.length > 3 ? ' …' : '') }) };
+      else if (!series.length) job.message = undated.length ? { kind: 'info', text: t('The rasters at this point name no date: no trend.') } : { kind: 'warn', text: t('No DSM-Raster has data at this point.') };
+      else job.message = null;
+    }, t('Reading the DSM-Rasters at E {e} / N {n} …', { e: formatNumber(east, { maximumFractionDigits: 0 }), n: formatNumber(north, { maximumFractionDigits: 0 }) }));
+  }
+
+  /** Trend, Test und Diagramm aus der gelesenen Reihe (auch nach einer anderen Signifikanzstufe). */
+  function evaluate(job) {
+    const { dated: series, point } = job;
+    if (!series?.length || !point) return;
+    const { lon, lat } = point;
+    const [east, north] = wgs84ToLv95(lon, lat);
+    const pairs = series.map((entry) => [decimalYear(entry.date), entry.height]);
+    const slope = series.length >= 2 ? senSlope(pairs) : null;
+    const test = mannKendall(series.map((entry) => entry.height));
+    job.svg = seriesChartSvg(series, { slope });
+    const [first, last] = [series[0], series.at(-1)];
+    job.rows = [
+      { label: t('Point'), value: inSwissArea([lon, lat, lon, lat]) ? `E ${formatNumber(east, { maximumFractionDigits: 1 })} · N ${formatNumber(north, { maximumFractionDigits: 1 })}` : `${lat.toFixed(5)}° / ${lon.toFixed(5)}°` },
+      { label: t('Flights'), value: `${formatNumber(series.length)} · ${first.date} – ${last.date}` },
+      { label: t('Height range'), value: `${metres(Math.min(...pairs.map((p) => p[1])))} – ${metres(Math.max(...pairs.map((p) => p[1])))}` },
+      { label: t('Change first → last'), value: signed(last.height - first.height) },
+      ...(slope !== null ? [{ label: t('Trend (Sen slope)'), value: `${signed(slope)}/${t('year')}`, hint: t('Median of the slopes between all pairs of surveys: hardly affected by single outliers.') }] : []),
+      ...(test
+        ? [{ label: t('Significance (Mann-Kendall)'), value: `p = ${formatNumber(test.p, { maximumFractionDigits: 3 })} · ${test.p < Number(job.alpha) ? t('significant') : t('not significant')}`, hint: t('Probability that such a trend arises by chance.') }]
+        : []),
+      { label: t('Heights'), value: job.mixedHeights ? t('as in the input rasters') : 'LN02 (EPSG:5728)' },
+    ];
   }
 
   function bindGlobe() {
@@ -811,7 +833,7 @@ export function createPointSeriesTool(ctx) {
   return {
     id: 'point-series',
     open() {
-      state ||= { imports: true, group: 'all', from: '', to: '', alpha: '0.05', progress: null, message: null, rows: null, svg: null, series: null };
+      state ||= { imports: true, group: 'all', from: '', to: '', alpha: '0.05', point: null, dated: null, mixedHeights: false, progress: null, message: null, rows: null, svg: null, series: null };
       bindGlobe();
       present();
     },
@@ -830,11 +852,15 @@ export function createPointSeriesTool(ctx) {
       if (id === 'imports') state.imports = Boolean(value);
       else if (['group', 'from', 'to', 'alpha'].includes(id)) state[id] = String(value).slice(0, 10);
       else return;
+      // Am gezeigten Punkt gilt gleich die neue Wahl.
+      if (id === 'alpha') evaluate(state);
+      else if (state.point) return void pickAt(state.point);
       present();
     },
     refresh: () => present(),
     action(id) {
       if (id === 'close') this.close();
+      else if (id === 'cancel') runner.cancel(state);
       else if (id === 'copy' && state?.series?.length) {
         const csv = ['datum;hoehe_m;quelle', ...state.series.map((entry) => `${entry.date};${entry.height.toFixed(3)};"${entry.label}"`)].join('\n');
         void globalThis.navigator?.clipboard?.writeText?.(csv).then(

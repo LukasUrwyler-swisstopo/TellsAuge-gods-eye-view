@@ -11,6 +11,8 @@ const props = defineProps({
   // "<Werkzeug>:<Feld>", z.B. "zonal-stats:source".
   target: { type: String, required: true },
   label: { type: String, default: '' },
+  /** Erklärung beim Überfahren des Namens. */
+  hint: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
 });
 const display = useDisplayStore();
@@ -20,7 +22,7 @@ const state = computed(() => (assetPick.value?.target === props.target ? assetPi
 
 <template>
   <div class="draw-export-field asset-pick" :class="{ 'is-active': state }">
-    <span v-if="label">{{ label }}</span>
+    <span v-if="label" :title="hint || undefined">{{ label }}</span>
     <div class="asset-pick-row">
       <button
         type="button"

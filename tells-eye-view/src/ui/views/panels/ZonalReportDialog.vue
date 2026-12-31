@@ -6,8 +6,8 @@ import { useDisplayStore } from '../../stores/display.js';
 
 // Bericht eines Werkzeugs als Pop-up: Zonenstatistik (gisTools/zonalReport.js)
 // und Hochwassersimulation (simulation/floodReport.js). Links Zusammenfassung,
-// Methode, Tabellen und Diagramm, rechts gross die Karten, die beim Scrollen
-// stehen bleiben; PDF über das Pop-up "Export-Eigenschaften".
+// Methode, Tabellen und Diagramm (auch mehrere: `charts`, `tables`, Data Cube),
+// rechts gross die Karten, die beim Scrollen stehen bleiben; PDF über das Pop-up "Export-Eigenschaften".
 const props = defineProps({ tool: { type: String, default: 'zonal-stats' }, icon: { type: String, default: 'query_stats' } });
 const display = useDisplayStore();
 const { gisTools } = storeToRefs(display);
@@ -49,7 +49,22 @@ const act = (id) => display.act('gisToolAction', props.tool, id);
               <tr v-for="row in group.rows" :key="row.label" :class="{ 'is-strong': row.strong }"><th scope="row">{{ row.label }}</th><td>{{ row.value }}</td></tr>
             </tbody>
           </table>
-          <figure class="zonal-report-figure">
+          <figure v-for="entry in report.charts || []" :key="entry.caption" class="zonal-report-figure">
+            <h4 class="zonal-report-title">{{ entry.caption }}</h4>
+            <!-- eslint-disable-next-line vue/no-v-html -- eigenes SVG, Texte maskiert (dataCube/cubeCharts.js) -->
+            <div class="zonal-report-chart" v-html="entry.svg"></div>
+            <figcaption>{{ entry.note }}</figcaption>
+          </figure>
+          <table v-for="entry in report.tables || []" :key="entry.caption" class="zonal-report-table">
+            <caption>{{ entry.caption }}</caption>
+            <thead>
+              <tr><th v-for="title in entry.head" :key="title" scope="col">{{ title }}</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="cells in entry.rows" :key="cells[0]"><th scope="row">{{ cells[0] }}</th><td v-for="(cell, i) in cells.slice(1)" :key="i" translate="no">{{ cell }}</td></tr>
+            </tbody>
+          </table>
+          <figure v-if="report.svg" class="zonal-report-figure">
             <h4 class="zonal-report-title">{{ report.captions.chart }}</h4>
             <!-- eslint-disable-next-line vue/no-v-html -- eigenes SVG, Texte maskiert (zonalReport.js) -->
             <div class="zonal-report-chart" v-html="report.svg"></div>
@@ -90,7 +105,7 @@ const act = (id) => display.act('gisToolAction', props.tool, id);
                 </g>
               </svg>
             </div>
-            <div v-if="diff" class="zonal-report-legend" role="img" :aria-label="diff.note">
+            <div v-if="diff?.legend.cells.length" class="zonal-report-legend" role="img" :aria-label="diff.note">
               <span v-for="cell in diff.legend.cells" :key="cell.label" :style="{ background: cell.color }" :title="cell.label"></span>
               <small v-for="(label, i) in diff.legend.breaks" :key="label" :style="{ left: `${((i + 1) / diff.legend.cells.length) * 100}%` }" translate="no">{{ label }}</small>
             </div>

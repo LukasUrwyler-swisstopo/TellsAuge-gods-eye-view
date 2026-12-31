@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import { crsSync, transformBox, workCrsFor } from '../data/crsRegistry.js';
 import { cogBox } from '../data/cogBands.js';
 import { gridAnchor, sameRes } from '../data/rasterGrid.js';
@@ -74,8 +75,8 @@ export async function computeMixedDiff(ctx, { a, b, work, bbox, res, signal, onP
     .map(({ source, cog }) => (source.kind === 'grid' ? { grid: source.grid, res: source.grid.res, epsg: source.grid.epsg || 2056 } : source.kind === 'import' ? { grid: source.source.cog, res: source.source.cog.pixelSize, epsg: source.source.crs.epsg } : { grid: cog, res: cog.pixelSize, epsg: 2056 }))
     .find((entry) => entry.epsg === work.epsg && sameRes(entry.res, res));
   const { originX, originY, width, height } = alignedGrid(bbox, res, own ? gridAnchor(own.grid, own.res, res) : undefined);
-  if (!width || !height) throw new Error('The two DSMs do not overlap here');
-  if (width * height > MAX_DIFF_PIXELS) throw new Error('The area is too large for this cell size');
+  if (!width || !height) throw new Error(t('The two DSMs do not overlap here'));
+  if (width * height > MAX_DIFF_PIXELS) throw new Error(t('The area is too large. Zoom in or choose a larger cell size.'));
   const grid = { originX, originY, width, height, res };
   const shares = [0, 0];
   const load = ({ source }, i) =>

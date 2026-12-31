@@ -3119,7 +3119,7 @@
       color: var(--agp-text-dim);
     }
     .draw-export select,
-    .draw-export input[type='text'] {
+    .draw-export input:is([type='text'], [type='number']) {
       border-color: var(--agp-line);
       border-radius: 2px;
       background: var(--agp-field);

@@ -196,7 +196,8 @@ export async function readCopcHeader(url, fetchImpl = (...args) => globalThis.fe
  * tiefsten, die noch passt (gröberer Punktabstand), sonst gibt es den Fehler.
  * @param {string} url
  * @param {number[]} bbox [Emin, Nmin, Emax, Nmax] im Bezugssystem der Datei.
- * @param {{spacing?: number, maxPoints?: number, thin?: boolean, onPoints: Function, onProgress?: Function, signal?: AbortSignal, fetchImpl?: Function}} options
+ * @param {{spacing?: number, maxPoints?: number, thin?: boolean, color?: boolean, onPoints: Function, onProgress?: Function, signal?: AbortSignal, fetchImpl?: Function}} options
+ *   `color`: `onPoints` erhält als sechstes RGB (8 Bit, drei Werte je Punkt), oder null ohne Farbe.
  *   `touches(x0, y0, x1, y1)` überspringt Knoten im Rechteck, die nicht gebraucht werden.
  * @returns {Promise<{points: number, nodes: number, depth: number, thinned: boolean, spacing: number}>}
  *   `points` = gelesene Punkte im Rechteck, `spacing` = Punktabstand der tiefsten gelesenen Stufe (m).
@@ -205,7 +206,7 @@ export async function readCopcHeader(url, fetchImpl = (...args) => globalThis.fe
 export async function readCopcBox(
   url,
   bbox,
-  { spacing = 0, maxPoints = 30_000_000, thin = false, touches = null, onPoints, onProgress = () => {}, signal, fetchImpl = (...args) => globalThis.fetch(...args) },
+  { spacing = 0, maxPoints = 30_000_000, thin = false, color = false, touches = null, onPoints, onProgress = () => {}, signal, fetchImpl = (...args) => globalThis.fetch(...args) },
 ) {
   const { Copc, lazPerf } = await loadToolkit();
   const getter = rangeGetter(url, fetchImpl);
@@ -280,6 +281,8 @@ export async function readCopcBox(
       const ys = new Float64Array(count);
       const zs = new Float64Array(count);
       const cls = new Uint8Array(count);
+      const readColor = color && copc.header.pointDataRecordFormat >= 7 && view.dimensions.Red ? ['Red', 'Green', 'Blue'].map((name) => view.getter(name)) : null;
+      const wide = readColor ? new Uint16Array(count * 3) : null;
       let kept = 0;
       for (let p = 0; p < count; p += 1) {
         const px = getX(p);
@@ -289,9 +292,10 @@ export async function readCopcBox(
         ys[kept] = py;
         zs[kept] = getZ(p);
         cls[kept] = getClass ? getClass(p) : 0;
+        if (readColor) for (let c = 0; c < 3; c += 1) wide[kept * 3 + c] = readColor[c](p);
         kept += 1;
       }
-      if (kept) onPoints(xs, ys, zs, cls, kept);
+      if (kept) onPoints(xs, ys, zs, cls, kept, wide && colorBytes(wide, kept));
       inBox += kept;
       read += 1;
       onProgress(read, keys.length);
@@ -305,6 +309,20 @@ export async function readCopcBox(
     thinned: total > maxPoints,
     spacing: copc.info.spacing / 2 ** deepest,
   };
+}
+
+/**
+ * LAS-Farben (meist 0 … 65535, manche Programme schreiben 0 … 255) auf 8 Bit;
+ * null, wenn das Farbfeld leer ist (überall 0).
+ */
+function colorBytes(wide, count) {
+  let most = 0;
+  for (let i = 0; i < count * 3; i += 1) if (wide[i] > most) most = wide[i];
+  if (!most) return null;
+  const out = new Uint8Array(count * 3);
+  const shift = most > 255 ? 8 : 0;
+  for (let i = 0; i < out.length; i += 1) out[i] = wide[i] >> shift;
+  return out;
 }
 
 /**

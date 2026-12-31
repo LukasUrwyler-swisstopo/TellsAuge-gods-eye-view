@@ -329,7 +329,8 @@ export async function nativeAnchor(ctx, source, work, res) {
  * `BLOCK_CELLS` × `BLOCK_CELLS` Zellen, mit `overlap` Zellen Rand) das Raster
  * der Quelle an `onBlock(grid)` – für beliebig grosse Gebiete.
  */
-export async function forEachBlock(ctx, source, area, res, onBlock, { overlap = 0, shareEdge = false, signal, onProgress = () => {} } = {}) {
+export async function forEachBlock(ctx, source, area, res, onBlock, { overlap = 0, shareEdge = false, empty = false, signal, onProgress = () => {} } = {}) {
+  // `empty`: auch Blöcke ohne Daten melden (alle Zellen NaN), damit sie als leer zählen.
   // `shareEdge`: Nachbarblöcke teilen die letzte Zeile/Spalte (Höhenlinien ohne Lücke und ohne Doppel).
   const tail = shareEdge ? 1 : overlap;
   const whole = alignGrid(area.bbox, res, area.anchor ?? (await sourceAnchor(ctx, source, area.work, res)));
@@ -349,8 +350,9 @@ export async function forEachBlock(ctx, source, area, res, onBlock, { overlap = 
         grid = await loadSourceGrid(ctx, source, area, { grid: block, signal });
       } catch (error) {
         if (error?.code !== 'no-data') throw error;
+        if (empty) grid = { ...block, epsg: area.work.epsg, values: new Float32Array(block.width * block.height).fill(Number.NaN) };
       }
-      if (grid) await onBlock(grid);
+      if (grid) await onBlock(grid, { col: c0, row: r0 });
       done += 1;
       onProgress(done / (cols * rows));
     }

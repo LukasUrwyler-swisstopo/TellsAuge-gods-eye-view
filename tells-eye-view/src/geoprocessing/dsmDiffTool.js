@@ -5,8 +5,6 @@ import { openCog } from '../data/cogReader.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { fetchAssetInfo } from '../layers/swissSpecialFlights/itemInfo.js';
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
-import { createFileSaver } from '../export/fileSaver.js';
-import { worldFile } from '../export/geotiff.js';
 import { assetYearLabel, assetsCovering, viewExtent } from './assets.js';
 import {
   DIFF_RESOLUTIONS,
@@ -27,7 +25,7 @@ import { drawnAreas, maskGrid } from '../gisTools/rasterSources.js';
 import { ringBbox } from '../gisTools/zonal.js';
 import { areaKey } from './viewFocus.js';
 import { crsSync } from '../data/crsRegistry.js';
-import { DEFAULT_DIFF_OPACITY, DSM_DIFF_LAYER_ID, dsmDiffTiff, formatVolume } from './dsmDiffLayer.js';
+import { DEFAULT_DIFF_OPACITY, DSM_DIFF_LAYER_ID, formatVolume } from './dsmDiffLayer.js';
 
 /**
  * @file Werkzeug "DSM-Differenz" (Ribbon ▸ Geoverarbeitung).
@@ -40,7 +38,7 @@ import { DEFAULT_DIFF_OPACITY, DSM_DIFF_LAYER_ID, dsmDiffTiff, formatVolume } fr
  * DSM-1 minus DSM-2 rechnen (geoprocessing/dsmDiff.js). Jedes Ergebnis wird
  * ein temporärer Layer unter "DSM-DIFF" (mehrere nebeneinander), aufgelistet
  * im Pane und im Contents Pane, je mit Auge, Transparenz und Papierkorb.
- * Export als COG oder als TIFF mit World-File (.tfw), beide LV95 (EPSG:2056).
+ * Export wie bei jedem Layer über das Pop-up "Export-Eigenschaften" (export/exportDialog.js).
  * @module geoprocessing/dsmDiffTool
  */
 
@@ -58,7 +56,6 @@ export function initDsmDiffTool({
   connect,
   index = sharedSpecialFlightIndex(),
   fetchImpl: baseFetch = (...args) => globalThis.fetch(...args),
-  saver = createFileSaver({ id: 'gev-dsm-diff' }),
 }) {
   const imports = () => dataManager.layers.get(IMPORTED_LAYERS_ID)?.module ?? null;
   // Lesen wie die Importe: lokale Dateien und signierte Adressen.
@@ -275,8 +272,7 @@ export function initDsmDiffTool({
       publish(list.length ? { open: false, results: list } : null);
       return;
     }
-    const clipping = clipField(annotations, { owner: 'dsm-diff', id: 'maskId', value: state.maskId, label: t('Clipping polygon (optional)'), base: [{ value: '', label: t('No clipping') }] });
-    if (!clipping.options.some((option) => option.value === state.maskId)) state.maskId = '';
+    const clipping = clipField(annotations, { owner: 'dsm-diff', id: 'maskId', value: state.maskId, onGone: () => (state.maskId = ''), label: t('Clipping polygon (optional)'), base: [{ value: '', label: t('No clipping') }] });
     const info = area();
     const resolutions = resolutionChoices(info);
     const chosen = resolutions.find((choice) => choice.id === state.resolution) ?? resolutions[0];
@@ -318,12 +314,6 @@ export function initDsmDiffTool({
       transparency: state.transparency,
       results: resultViews(),
       resultId: state.resultId,
-      exportFormat: state.exportFormat,
-      exportName: state.exportName,
-      exportStatus: state.exportStatus,
-      exportStatusKind: state.exportStatusKind,
-      canPickFolder: saver.canPickFolder,
-      folder: saver.folderName(),
       canCompute:
         Boolean(state.aId && state.bId && state.aId !== state.bId) &&
         state.stage !== 'busy' &&
@@ -332,9 +322,10 @@ export function initDsmDiffTool({
     });
   }
 
-  const setMessage = (message, kind = 'info') => {
-    state.message = message;
-    state.messageKind = kind;
+  const setMessage = (message, kind = 'info', target = state) => {
+    if (!target) return;
+    target.message = message;
+    target.messageKind = kind;
   };
 
   /**
@@ -427,11 +418,6 @@ export function initDsmDiffTool({
       message: '',
       messageKind: 'info',
       summary: null,
-      exportFormat: 'cog',
-      exportName: '',
-      exportStatus: '',
-      exportStatusKind: 'info',
-      overwrite: false,
       // Name des Ergebnisses (leer: Vorschlag aus den Daten) und Transparenz in %.
       outputName: '',
       transparency: DEFAULT_TRANSPARENCY,
@@ -485,8 +471,6 @@ export function initDsmDiffTool({
     if (typeof patch.maskId === 'string') takeClip(annotations, 'dsm-diff', patch.maskId, (next) => state && (state.maskId = next), present);
     // Von Hand gewählt: bleibt, wenn die Karte weiterzieht.
     if (patch.aId || patch.bId) state.picked = true;
-    if (patch.exportFormat === 'cog' || patch.exportFormat === 'tiff') state.exportFormat = patch.exportFormat;
-    if (typeof patch.exportName === 'string') state.exportName = patch.exportName.slice(0, 120);
     if (typeof patch.outputName === 'string') state.outputName = patch.outputName.slice(0, 120);
     if (patch.transparency !== undefined && Number.isFinite(Number(patch.transparency)))
       state.transparency = Math.min(95, Math.max(0, Math.round(Number(patch.transparency))));
@@ -495,8 +479,6 @@ export function initDsmDiffTool({
       setMessage('');
     }
     if ('aId' in patch || 'bId' in patch) loadHeads();
-    state.overwrite = false;
-    state.exportStatus = '';
     present();
   }
 
@@ -513,7 +495,7 @@ export function initDsmDiffTool({
     result.stats = diffStatistics(values, result.res);
   }
 
-  /** Felder nur im Pop-up des Werkzeugs (ToolWindow.vue). */
+  /** Felder im Abschnitt "Erweiterte Einstellungen". */
   function advancedFields() {
     return [
       advanced({ id: 'lod', type: 'text', lazy: true, label: t('Level of detection (m): smaller height changes count as 0'), value: state.lod, placeholder: '0', hint: t('E.g. 0.2 m: noise of the two DSMs does not enter the volumes; mean and standard deviation are then calculated with 0, too.') }, ''),
@@ -523,19 +505,23 @@ export function initDsmDiffTool({
   }
 
   async function compute() {
-    if (!state || state.stage === 'busy') return;
-    const a = assetById(state.aId);
-    const b = assetById(state.bId);
+    const job = state;
+    if (!job || job.stage === 'busy') return;
+    const a = assetById(job.aId);
+    const b = assetById(job.bId);
     if (!a || !b || a.id === b.id) return;
     // Der aktuelle Ausschnitt (nicht der beim Öffnen des Dialogs).
-    state.extent = viewNow() ?? state.extent;
-    state.stage = 'busy';
-    state.progress = 0;
-    setMessage(t('Reading the file headers …'));
+    job.extent = viewNow() ?? job.extent;
+    job.stage = 'busy';
+    job.progress = 0;
+    setMessage(t('Reading the file headers …'), 'info', job);
     present();
-    controller = new AbortController();
+    const own = new AbortController();
+    controller = own;
     try {
       const [headA, headB, infoA, infoB] = await Promise.all([a.source ? null : getCog(a.href), b.source ? null : getCog(b.href), infoOf(a), infoOf(b)]);
+      // Inzwischen abgebrochen, geschlossen oder neu geöffnet.
+      if (own.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       if (headA) heads.set(a.href, headA);
       if (headB) heads.set(b.href, headB);
       // Mit einem Import oder Ergebnis: eigene Lage und Zellgrösse je Raster.
@@ -545,26 +531,27 @@ export function initDsmDiffTool({
       let bbox;
       let native;
       let work = null;
-      if (mixed) ({ bbox, native, work } = diffArea(inputOf(a), inputOf(b), inView() ? state.extent?.wgs84 ?? null : null));
+      if (mixed) ({ bbox, native, work } = diffArea(inputOf(a), inputOf(b), inView() ? job.extent?.wgs84 ?? null : null));
       else {
         bbox = intersectBbox(cogExtent(cogA), cogExtent(cogB));
-        if (bbox && inView() && state.extent) bbox = intersectBbox(bbox, state.extent.lv95);
+        if (bbox && inView() && job.extent) bbox = intersectBbox(bbox, job.extent.lv95);
         native = Math.max(cogA.pixelSize, cogB.pixelSize);
       }
       bbox = cutToMask(bbox, work ?? crsSync(2056));
       if (!bbox) throw new Error(t('The two DSMs do not overlap here'));
       const res =
-        state.resolution === 'auto'
+        job.resolution === 'auto'
           ? finestOf(bbox, native)
-          : Number(state.resolution);
+          : Number(job.resolution);
       if (!res) throw new Error(t('The area is too large. Zoom in or choose a larger cell size.'));
       const grid = alignedGrid(bbox, res);
       if (grid.width * grid.height > MAX_DIFF_PIXELS) {
         // Die Kamera hat sich bewegt: den Dialog mit der Begründung zeigen.
-        state.stage = 'options';
+        job.stage = 'options';
         setMessage(
           limitHint(resolutionChoices({ bbox, native, known: true }).find((choice) => choice.id === String(res)), { bbox, native }),
           'warn',
+          job,
         );
         return;
       }
@@ -573,14 +560,16 @@ export function initDsmDiffTool({
       const run = {
         bbox,
         res,
-        signal: controller.signal,
+        signal: own.signal,
         onProgress: (share, phase) => {
-          if (!state) return;
-          state.progress = share;
+          if (state !== job) return;
+          job.progress = share;
           setMessage(
             phase === 'load'
               ? t('Loading the DSM tiles … {percent} %', { percent: Math.round(share * 100) })
               : t('Calculating DSM-1 minus DSM-2 … {percent} %', { percent: Math.round(share * 100) }),
+            'info',
+            job,
           );
           present();
         },
@@ -589,7 +578,7 @@ export function initDsmDiffTool({
         cogA && cogB && (work?.epsg ?? 2056) === 2056
           ? await computeDsmDiff({ ...run, cogA, cogB, fetchImpl })
           : await computeMixedDiff({ getCog, fetchImpl }, { ...run, a: inputOf(a), b: inputOf(b), work });
-      if (!state) return;
+      if (state !== job) return;
       adjust(result, maskIn(work ?? crsSync(2056)));
       if (!result.stats.count) throw new Error(t('No cells are left: check the clipping polygon and the limits in the advanced settings.'));
       const describe = ({ source: _source, ...asset }, info) => ({
@@ -597,8 +586,8 @@ export function initDsmDiffTool({
         area: info?.Area || '',
         srs: info?.SourceReferenceSystem || '',
       });
-      const outputName = (state.outputName || '').trim() || defaultName();
-      state.resultId =
+      const outputName = (job.outputName || '').trim() || defaultName();
+      job.resultId =
         layer()?.addResult(
           {
             grid: {
@@ -616,14 +605,14 @@ export function initDsmDiffTool({
             b: describe(b, infoB),
             origin: [sourceAbout(inputOf(a).source), sourceAbout(inputOf(b).source)],
           },
-          { name: outputName, opacity: 1 - state.transparency / 100 },
+          { name: outputName, opacity: 1 - job.transparency / 100 },
         ) ?? null;
       await dataManager.setEnabled(DSM_DIFF_LAYER_ID, true, { origin: 'user' });
       openLayerGroup(TEMP_GROUP_KEY);
       const { stats } = result;
       const metres = (value) =>
-        `${value > 0 ? '+' : ''}${formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`;
-      state.summary = [
+        `${value > 0 ? '+' : value < 0 ? '−' : ''}${formatNumber(Math.abs(value), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`;
+      job.summary = [
         { label: t('Cell size'), value: `${formatNumber(res)} m · ${formatNumber(result.width)} × ${formatNumber(result.height)}` },
         { label: t('Area with data'), value: `${formatNumber(stats.area / 1e6, { maximumFractionDigits: 3 })} km²` },
         { label: t('Mean Δh'), value: metres(stats.mean) },
@@ -633,11 +622,10 @@ export function initDsmDiffTool({
         { label: t('Volume lower (DSM-1 < DSM-2)'), value: formatVolume(stats.volumeLoss) },
         { label: t('Net volume'), value: formatVolume(stats.volumeNet) },
       ];
-      state.result = { a: describe(a, infoA), b: describe(b, infoB), res };
-      state.exportName = outputName;
+      job.result = { a: describe(a, infoA), b: describe(b, infoB), res };
       // Der nächste Lauf bekommt wieder einen Vorschlag (oder einen eigenen Namen).
-      state.outputName = '';
-      state.stage = 'result';
+      job.outputName = '';
+      job.stage = 'result';
       const coarser = res > native * 1.001;
       setMessage(
         srsA && srsB && srsA !== srsB
@@ -648,66 +636,29 @@ export function initDsmDiffTool({
           ? t('"{name}" is listed below. Imported heights keep their own height reference (e.g. EGM96 or ellipsoid): a constant offset to LN02 is possible.', { name: outputName })
           : t('"{name}" is listed below and under Temporary layers in Data Layers.', { name: outputName }),
         (srsA && srsB && srsA !== srsB) || coarser ? 'warn' : 'ok',
+        job,
       );
     } catch (error) {
-      state.stage = 'options';
+      job.stage = 'options';
       setMessage(
         error?.name === 'AbortError'
-          ? t('Cancelled.')
+          ? ''
           : t('DSM difference failed: {detail}', { detail: error?.message || String(error) }),
         error?.name === 'AbortError' ? 'info' : 'error',
+        job,
       );
     } finally {
-      controller = null;
-      state && (state.progress = 0);
+      if (controller === own) controller = null;
+      job.progress = 0;
       present();
     }
   }
 
-  /** Export (muss synchron aus dem Klick beginnen: Ordnerdialog). */
-  function exportResult() {
-    const current = (state?.resultId && layer()?.getResultById?.(state.resultId)) || layer()?.getResult?.();
-    if (!state || !current || state.stage === 'busy') return;
-    const base = (state.exportName || 'DSM-DIFF').replace(/[^\w.-]+/g, '_');
-    const folderPending = saver.canPickFolder ? saver.ensureFolder() : Promise.resolve(null);
-    state.exportStatus = t('Writing …');
-    state.exportStatusKind = 'info';
-    present();
-    void folderPending
-      .then(async () => {
-        const { grid } = current;
-        const bytes = await dsmDiffTiff(current, { cog: state.exportFormat === 'cog' });
-        const files = [{ name: `${base}.tif`, bytes, type: 'image/tiff' }];
-        if (state.exportFormat === 'tiff')
-          files.push({ name: `${base}.tfw`, bytes: worldFile(grid), type: 'text/plain' });
-        return saver.writeFiles(files, { overwrite: state.overwrite });
-      })
-      .then((outcome) => {
-        if (!state || !outcome) return;
-        if (outcome.status === 'exists') {
-          state.overwrite = true;
-          state.exportStatus = t('{files} already exist in "{folder}". Click Save again to overwrite.', {
-            files: outcome.names.join(', '),
-            folder: outcome.folder,
-          });
-          state.exportStatusKind = 'warn';
-        } else if (outcome.status === 'cancelled') {
-          state.exportStatus = '';
-        } else {
-          state.overwrite = false;
-          state.exportStatus =
-            outcome.status === 'saved'
-              ? t('Saved {count} files in "{folder}".', { count: outcome.names.length, folder: outcome.folder })
-              : t('Downloaded {name}.', { name: outcome.names.join(', ') });
-          state.exportStatusKind = 'ok';
-        }
-      })
-      .catch((error) => {
-        if (!state) return;
-        state.exportStatus = t('Export failed: {detail}', { detail: error?.message || String(error) });
-        state.exportStatusKind = 'error';
-      })
-      .finally(present);
+  /** Ein Ergebnis (Vorgabe: das zuletzt gerechnete) über das Pop-up "Export-Eigenschaften" speichern. */
+  function exportResult(id = null) {
+    const module = layer();
+    const entry = module?.getResultById?.(id ?? state?.resultId) ?? module?.getResult?.();
+    if (entry) module.exportResult(entry.id);
   }
 
   /** Ein Ergebnis: sichtbar, Transparenz (%) oder Name ändern. */
@@ -735,6 +686,7 @@ export function initDsmDiffTool({
     if (!entry?.bbox) return;
     const [west, south, east, north] = entry.bbox;
     rememberAssetExtent([west, south, east, north]);
+    if (map2d?.active) return void map2d.fitWgs84?.([west, south, east, north]);
     viewer.camera.flyTo({ destination: Cesium.Rectangle.fromDegrees(west, south, east, north), duration: 1.2 });
   }
 
@@ -759,13 +711,10 @@ export function initDsmDiffTool({
     setDsmDiff: update,
     computeDsmDiff: () => void compute(),
     cancelDsmDiff: () => controller?.abort(),
-    exportDsmDiff: exportResult,
+    exportDsmDiff: (id) => exportResult(id),
     setDsmDiffResult: setResult,
     removeDsmDiffResult: removeResult,
     zoomDsmDiffResult: zoomToResult,
-    chooseDsmDiffFolder: () => {
-      void saver.pickFolder().then(present, () => {});
-    },
   });
   const offLocale = onLocaleChange(present);
   publish(null);

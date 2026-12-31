@@ -55,10 +55,12 @@ export function contourLevels([min, max], interval, base = 0) {
  * @param {{originX: number, originY: number, width: number, height: number, res: number, values: Float32Array}} grid
  *   LV95-Raster (Ursprung = Nordwest-Ecke).
  * @param {number} interval Äquidistanz (m).
- * @param {{indexEvery?: number, base?: number}} [options] Jede n-te Linie ist Zähllinie.
- * @returns {Array<{level: number, index: boolean, coords: number[][]}>} Linien in LV95.
+ * @param {{indexEvery?: number, base?: number, offset?: {col: number, row: number}}} [options] Jede n-te
+ *   Linie ab der Basishöhe ist Zähllinie. `offset`: Lage des Rasters als Block in einem grösseren; Linien, die
+ *   am Blockrand enden, tragen dann ihre Kanten in `ends` (für `createContourJoiner`).
+ * @returns {Array<{level: number, index: boolean, coords: number[][], ends?: (string|null)[]}>} Linien in LV95.
  */
-export function contourLines(grid, interval, { indexEvery = 5, base = 0 } = {}) {
+export function contourLines(grid, interval, { indexEvery = 5, base = 0, offset = null } = {}) {
   const { width, height, values, originX, originY, res } = grid;
   const range = valueRange(values);
   if (!range || width < 2 || height < 2) return [];
@@ -164,6 +166,12 @@ export function contourLines(grid, interval, { indexEvery = 5, base = 0 } = {}) 
       }
     }
   }
+  /** Schlüssel einer Kante auf dem Blockrand im ganzen Raster, sonst null. */
+  const border = (k, key) => {
+    const [row, col] = key.slice(1).split('|').map(Number);
+    const outside = key[0] === 'h' ? row === 0 || row === height - 1 : col === 0 || col === width - 1;
+    return outside ? `${k}:${key[0]}${row + offset.row}|${col + offset.col}` : null;
+  };
   // Verketten: von Enden (ein Nachbar) aus, dann die Ringe.
   const lines = [];
   for (const [k, entry] of [...perLevel].sort((a, b) => a[0] - b[0])) {
@@ -187,11 +195,10 @@ export function contourLines(grid, interval, { indexEvery = 5, base = 0 } = {}) 
     };
     const emit = (keys) => {
       if (keys.length < 2) return;
-      lines.push({
-        level,
-        index: indexEvery > 0 && Math.round(level / interval) % indexEvery === 0,
-        coords: keys.map((key) => entry.points.get(key)),
-      });
+      const line = { level, index: indexEvery > 0 && k % indexEvery === 0, coords: keys.map((key) => entry.points.get(key)) };
+      const ends = offset && keys[0] !== keys.at(-1) ? [border(k, keys[0]), border(k, keys.at(-1))] : null;
+      if (ends?.some(Boolean)) line.ends = ends;
+      lines.push(line);
     };
     for (const [key, neighbours] of entry.links)
       if (neighbours.length === 1 && !used.has(edgeId(key, neighbours[0]))) emit(walk(key));
@@ -199,6 +206,57 @@ export function contourLines(grid, interval, { indexEvery = 5, base = 0 } = {}) 
       for (const neighbour of neighbours) if (!used.has(edgeId(key, neighbour))) emit(walk(key));
   }
   return lines;
+}
+
+/**
+ * Fügt Höhenlinien über die Ränder der Blöcke zusammen, exakt über die gemeinsame
+ * Rasterkante. `add` gibt die Linien zurück, die schon ganz sind; `finish` die übrigen.
+ */
+export function createContourJoiner() {
+  const pieces = [];
+  return {
+    add(lines) {
+      const done = [];
+      for (const line of lines) (line.ends ? pieces : done).push(line);
+      return done;
+    },
+    finish() {
+      const at = new Map();
+      for (const piece of pieces)
+        for (const end of piece.ends) {
+          if (!end) continue;
+          if (at.has(end)) at.get(end).push(piece);
+          else at.set(end, [piece]);
+        }
+      const used = new Set();
+      /** Kette ab `piece`, das Ende `from` voran. */
+      const chain = (piece, from) => {
+        const parts = [];
+        let current = piece;
+        let entry = from;
+        while (current && !used.has(current)) {
+          used.add(current);
+          const forward = current.ends[0] === entry;
+          const coords = forward ? current.coords : [...current.coords].reverse();
+          parts.push(parts.length ? coords.slice(1) : coords);
+          entry = forward ? current.ends[1] : current.ends[0];
+          const last = current;
+          current = entry ? at.get(entry)?.find((other) => other !== last && !used.has(other)) : null;
+        }
+        return { level: piece.level, index: piece.index, coords: parts.flat() };
+      };
+      const lines = [];
+      // Zuerst ab freien Enden, dann die Ringe aus mehreren Stücken.
+      for (const piece of pieces) {
+        if (used.has(piece)) continue;
+        const free = piece.ends.find((end) => !end || at.get(end).length < 2);
+        if (free !== undefined) lines.push(chain(piece, free));
+      }
+      for (const piece of pieces) if (!used.has(piece)) lines.push(chain(piece, piece.ends[0]));
+      pieces.length = 0;
+      return lines;
+    },
+  };
 }
 
 /** Höhenlinien als GeoJSON (LV95, EPSG:2056). */

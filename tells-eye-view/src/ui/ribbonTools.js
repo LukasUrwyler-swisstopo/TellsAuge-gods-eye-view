@@ -39,6 +39,9 @@ export const PANE_TOOLS = Object.freeze(
     'pc-dsm',
     'pc-stats',
     'pc-section',
+    'pc-splat',
+    'pc-wire',
+    'pc-brep',
     'pc-tin',
     'raster-tin',
     'edit-tin',
@@ -46,6 +49,8 @@ export const PANE_TOOLS = Object.freeze(
     // Simulationen (simulation/).
     'flood-sim',
     'rockslide-sim',
+    // Raster + Zeit (dataCube/).
+    'data-cube',
     // Selection und Edit Features (features/editController.js).
     'create-feature',
     'start-edit',
@@ -150,6 +155,7 @@ export function useRibbonTools() {
       pressed: Boolean(swipe.value?.open),
       run: () => toggle('swipe', swipe.value?.open, 'openSwipe', 'closeSwipe'),
     },
+    gisTool('data-cube', 'view_in_ar', '4D Data Cube xyzt', t('Surveys of several years as a data cube (x, y, z, time): animation, change, trend and volume from DSM rasters and aerial images, with report')),
   ]);
 
   const profileTool$ = () => ({
@@ -183,10 +189,13 @@ export function useRibbonTools() {
     gisTool('zonal-stats', 'query_stats', t('Zonal statistics'), t('Heights, area and volume of a raster inside a drawn area')),
   ]);
 
-  // DEM-PointCloud Tools: rastern, TIN, Statistik, Querprofil, virtuelle Punktwolke (VPC).
+  // DEM-PointCloud Tools: rastern, TIN, 3D-Splatting, 3D-Kantenmodell, 3D-BRep, Statistik, Querprofil, virtuelle Punktwolke (VPC).
   const pointcloud = computed(() => [
     gisTool('pc-dsm', 'blur_on', t('Rasterize point cloud'), t('DSM, lowest/mean point or point density per cell from a COPC point cloud')),
     gisTool('pc-tin', 'change_history', 'TIN', t('Triangulation of a point cloud (Delaunay or Thiessen): all points, important points (VIP) or Z tolerance; editable TIN and height raster')),
+    gisTool('pc-splat', 'grain', t('3D splatting'), t('Every point as a small, flat, oriented disc: a closed, textured surface in 3D without triangulation')),
+    gisTool('pc-wire', 'deployed_code', t('3D edge model'), t('Wireframe of a point cloud: only the edges, as lines in 3D; hidden edges stay visible')),
+    gisTool('pc-brep', 'diamond', t('3D BRep'), t('Object made of planar, closed polygons with common edges (boundary representation): areas, volume of the closed shell, export as CityJSON')),
     gisTool('pc-stats', 'scatter_plot', t('Point cloud statistics'), t('Points, density, heights and classes of a point cloud inside a drawn area')),
     gisTool('pc-section', 'ssid_chart', t('Cross-section'), t('Section through a point cloud along a line: terrain, vegetation and buildings from the side, coloured by class or height')),
     gisTool('vpc', 'stacks', t('Virtual point cloud'), t('All point clouds of the map view as one virtual point cloud (VPC) for QGIS and PDAL')),

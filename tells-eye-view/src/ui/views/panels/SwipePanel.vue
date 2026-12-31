@@ -1,52 +1,20 @@
 <script setup>
 import { storeToRefs } from 'pinia';
-import { t } from '../../../i18n/index.js';
+import { computed } from 'vue';
 import { useDisplayStore } from '../../stores/display.js';
-import AssetPickButton from './AssetPickButton.vue';
+import { swipeForm } from '../../toolForms.js';
+import ToolFormPanel from './ToolFormPanel.vue';
 
-// Geoverarbeitung ▸ Swipe (geoprocessing/swipeTool.js): Bild links und
-// rechts der Trennlinie wählen.
-// `embedded`: im Bereich "Werkzeuge" (ToolCatalog.vue) statt als Pop-up.
+// Ansicht ▸ Swipe (geoprocessing/swipeTool.js) im gemeinsamen Formular.
 defineProps({ embedded: { type: Boolean, default: false } });
 const display = useDisplayStore();
-const { swipe: view } = storeToRefs(display);
-const SIDES = [
-  { id: 'left', label: () => t('Left') },
-  { id: 'right', label: () => t('Right') },
-];
-const act = (name, ...args) => display.act(name, ...args);
+const { swipe } = storeToRefs(display);
+const form = computed(() => swipeForm(swipe.value));
+/** `leftLayers`: {id, on} eines Layers; `left`: Id des Einzelbilds. */
+const setField = (id, value) => display.act('setSwipe', { [id.replace(/Layers$/, 'Layer')]: value });
+const act = (id) => (id === 'swap' ? display.act('setSwipe', { swap: true }) : display.act('closeSwipe'));
 </script>
 
 <template>
-  <Teleport to="body" :disabled="embedded">
-    <section v-if="view?.open" class="draw-export geo-tool geo-tool--side" :class="{ 'is-embedded': embedded }" role="dialog" aria-labelledby="swipe-title" @keydown.esc.stop="act('closeSwipe')">
-      <header class="draw-export-head">
-        <span class="material-symbols-outlined" aria-hidden="true">compare</span>
-        <strong id="swipe-title">Swipe</strong>
-        <button type="button" class="draw-export-close" :aria-label="t('Close')" :title="t('Close')" @click="act('closeSwipe')">
-          <span class="material-symbols-outlined" aria-hidden="true">close</span>
-        </button>
-      </header>
-      <div class="draw-export-body ui-scroll">
-        <p v-if="view.loading" class="draw-export-status is-info" role="status">{{ t('Reading flight index …') }}</p>
-        <fieldset v-for="side in SIDES" :key="side.id" class="swipe-side" :data-side="side.id">
-          <legend>{{ side.label() }}</legend>
-          <label v-for="layer in view.live" :key="layer.id" class="geo-tool-check">
-            <input type="checkbox" :checked="layer[side.id]" @change="act('setSwipe', { [`${side.id}Layer`]: { id: layer.id, on: $event.target.checked } })" />
-            <span>{{ layer.label }}</span>
-          </label>
-          <AssetPickButton :target="`swipe:${side.id}`" :label="t('Single image')">
-            <select :aria-label="t('Single image')" :value="view[side.id]" @change="act('setSwipe', { [side.id]: $event.target.value })">
-              <option v-for="option in view.options" :key="option.id" :value="option.id" translate="no">{{ option.label }}</option>
-            </select>
-          </AssetPickButton>
-        </fieldset>
-        <p v-if="view.message" class="draw-export-note">{{ view.message }}</p>
-      </div>
-      <footer class="draw-export-foot">
-        <button type="button" @click="act('setSwipe', { swap: true })"><span class="material-symbols-outlined" aria-hidden="true">swap_horiz</span>{{ t('Swap sides') }}</button>
-        <button type="button" class="is-primary" @click="act('closeSwipe')">{{ t('End swipe') }}</button>
-      </footer>
-    </section>
-  </Teleport>
+  <ToolFormPanel tool-id="swipe" :source="form" :on-start="() => display.act('openSwipe')" :on-field="setField" :on-action="act" embedded />
 </template>

@@ -11,7 +11,7 @@ import { advanced, numberOrNull } from './environment.js';
 import { defaultPointFilter, pointFilterFields, pointLimit, pointTest, setPointFilter } from './pointFilter.js';
 import { clipField, takeClip } from './clipAreas.js';
 import { MAX_TOOL_CELLS, drawnAreas } from './rasterSources.js';
-import { CLASS_FILTERS, cloudSources, frameText, takeClouds } from './pointCloudTools.js';
+import { CLASS_FILTERS, frameText, refreshClouds } from './pointCloudTools.js';
 import { EDGE_FACTOR, MAX_NODES, createThinner } from './tin.js';
 
 /**
@@ -109,7 +109,7 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
           options: state.clouds.map((entry) => ({ value: entry.id, label: entry.label })),
           hint: state.loading ? t('Looking for point clouds in the map view …') : !state.clouds.length ? t('No point cloud in this view. Move the map to a special flight (Switzerland › swisstopo).') : '',
         },
-        clipField(ctx.annotations, { owner: ID, value: state.areaId, label: t('Perimeter (map view or polygon)'), base: [{ value: 'view', label: t('Map view') }, { value: 'full', label: t('Whole point cloud') }] }),
+        clipField(ctx.annotations, { owner: ID, value: state.areaId, onGone: (value) => (state.areaId = value), base: [{ value: 'view', label: t('Map view') }, { value: 'full', label: t('Whole point cloud') }] }),
         methodField(state),
         {
           id: 'classes',
@@ -131,9 +131,9 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
         ...pointFields(state, true),
         ...(thiessen ? [] : additions.fields()),
         ...resultFields(state),
-        // Erweitert (nur im Pop-up des Werkzeugs).
+        // Erweitert (Abschnitt "Erweiterte Einstellungen").
         advanced({ id: 'rule', type: 'select', label: t('Point kept per cell'), title: t('Which point of a square stays when thinning: the one next to the centre (even spacing), the highest (roofs, tree tops) or the lowest (closest to the ground).'), value: state.rule, options: Object.entries(RULES).map(([value, label]) => ({ value, label: t(label) })) }, 'centre'),
-        advanced({ id: 'ownSpacing', type: 'text', lazy: true, label: t('Own point spacing (m; empty = as chosen above)'), value: state.ownSpacing, placeholder: '0.75' }, ''),
+        advanced({ id: 'ownSpacing', type: 'text', lazy: true, label: t('Own point spacing (m)'), value: state.ownSpacing, placeholder: t('as chosen above') }, ''),
         ...rareFields(state, true),
         ...pointFilterFields(state.points, MAX_POINTS),
         transparencyField(state),
@@ -151,15 +151,7 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
   }
 
   async function refresh() {
-    state.loading = true;
-    present();
-    const own = state;
-    const clouds = await cloudSources(ctx);
-    if (state !== own) return;
-    takeClouds(state, clouds);
-    state.loading = false;
-    present();
-    loadExtent();
+    if (await refreshClouds(ctx, () => state, present)) loadExtent();
   }
 
   function cancel() {

@@ -13,12 +13,16 @@ import { createPointCloudDsmTool, createPointCloudStatsTool } from './pointCloud
 import { createPointCloudSectionTool } from './pointCloudSection.js';
 import { createStacSearchTool } from './stacSearchTool.js';
 import { createTerrainTool } from './terrainTools.js';
+import { createSplatTool } from './splatTool.js';
+import { createBrepTool } from './brepTool.js';
+import { createWireTool } from './wireTool.js';
 import { createTinTool } from './tinTool.js';
 import { createRasterTinTool } from './rasterTinTool.js';
 import { createEditTinTool } from './editTinTool.js';
 import { createVpcTool } from './vpcTool.js';
 import { createFloodTool } from '../simulation/floodTool.js';
 import { createSlideTool } from '../simulation/slideTool.js';
+import { createDataCubeTool } from '../dataCube/cubeTool.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { initExportDialog, requestExport } from '../export/exportDialog.js';
 import { createFileSaver } from '../export/fileSaver.js';
@@ -54,12 +58,16 @@ export const GIS_TOOL_IDS = Object.freeze([
   'pc-dsm',
   'pc-stats',
   'pc-section',
+  'pc-splat',
+  'pc-wire',
+  'pc-brep',
   'pc-tin',
   'raster-tin',
   'edit-tin',
   'vpc',
   'flood-sim',
   'rockslide-sim',
+  'data-cube',
 ]);
 
 /**
@@ -204,12 +212,16 @@ export function initGisTools({
     createPointCloudDsmTool(ctx),
     createPointCloudStatsTool(ctx),
     createPointCloudSectionTool(ctx),
+    createSplatTool(ctx),
+    createWireTool(ctx),
+    createBrepTool(ctx),
     createTinTool(ctx),
     createRasterTinTool(ctx),
     createEditTinTool(ctx),
     createVpcTool(ctx),
     createFloodTool(ctx),
     createSlideTool(ctx),
+    createDataCubeTool(ctx),
   ];
   const byId = new Map(tools.map((tool) => [tool.id, tool]));
   const exportDialog = initExportDialog({

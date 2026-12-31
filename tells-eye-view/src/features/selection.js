@@ -47,7 +47,13 @@ export function byLocation(targets, sources, relation, { distance = 0, tolerance
 
 /** Features, deren Feld die Bedingung erfüllt; Zahlen als Zahlen, Text ohne Gross/Klein. */
 export function byAttribute(features, field, operator, wanted) {
-  const text = String(wanted ?? '').trim();
+  const typed = String(wanted ?? '').trim();
+  // Datum in Schweizer Schreibweise: Die Felder speichern es nach ISO 8601.
+  const swiss = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(typed);
+  const isDate = swiss && features.some((feature) => /^\d{4}-\d{2}-\d{2}/.test(String(fieldValue(feature, field) ?? '')));
+  const text = isDate ? `${swiss[3]}-${swiss[2].padStart(2, '0')}-${swiss[1].padStart(2, '0')}` : typed;
+  // Ohne Wert gibt es nichts zu vergleichen ("grösser als" träfe sonst alles).
+  if (!text && operator !== 'empty') return [];
   const number = text === '' ? Number.NaN : Number(text.replace(/['’\s]/g, '').replace(',', '.'));
   return features.filter((feature) => {
     const value = fieldValue(feature, field);

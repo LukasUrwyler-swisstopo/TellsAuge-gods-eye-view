@@ -485,7 +485,7 @@ export function initMap2d({
    */
   function imageryEntries() {
     return rankedImageryLayers()
-      .filter(({ layer, layerId }) => !SWISS_OVERLAY_IDS.has(layerId) && layer.show !== false && layer.imageryProvider)
+      .filter(({ layer, layerId }) => !SWISS_OVERLAY_IDS.has(layerId) && (layer.show !== false || layer.gevFlatOnly) && layer.imageryProvider)
       .map(({ layer, layerId, rank }) => ({
         kind: 'cesium',
         id: `${layerId}#${imageryIdOf(layer)}`,

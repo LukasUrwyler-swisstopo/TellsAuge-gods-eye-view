@@ -39,14 +39,14 @@ import {
  * - `{kind: 'raster', raster: {grid} | {cog, crs, fetchImpl, bands, heights, style}}`
  * - `{kind: 'vector', vector: {features}}` (WGS 84, `{name, kind, color, geometry, properties}`)
  * - `{kind: 'pointcloud', pointcloud: {url, fetchImpl}}` (COPC, LV95)
- * - `{kind: 'files', files: async () => [{name, bytes, type}]}` (fertige Dateien)
+ * - `{kind: 'files', files: async (name) => [{name, bytes, type}]}` (fertige Dateien; `name` aus dem Pop-up)
  * je mit `about` (Herkunft, Lizenz, Zeitstand; layerMetadata.js), `title`, `baseName`, `bbox` (WGS 84) und `sourceEpsg`.
  * @module export/exportDialog
  */
 
 export const RASTER_FORMATS = Object.freeze([
   { id: 'cog', label: msg('Cloud Optimized GeoTIFF (COG)') },
-  { id: 'tif', label: msg('GeoTIFF') },
+  { id: 'tif', label: msg('GeoTIFF with world file (.tfw)') },
   { id: 'asc', label: msg('ESRI ASCII Grid (.asc, one band)') },
   { id: 'xyz', label: msg('XYZ text (.xyz, one band)') },
   { id: 'png', label: msg('Image PNG with world file (as shown)') },
@@ -189,6 +189,10 @@ export function resampleGrid(source, sourceCrs, target, targetCrs, resampling = 
     }
   return out;
 }
+
+/** Bänder eines Rasters im Speicher: eines, oder Rot, Grün, Blau eines Farbbilds (`rgba`). */
+const gridBands = ({ values, rgba }) =>
+  rgba ? [0, 1, 2].map((c) => () => Float32Array.from({ length: rgba.length / 4 }, (_, i) => (rgba[i * 4 + 3] ? rgba[i * 4 + c] : Number.NaN))) : [() => values];
 
 /** Bänder als RGBA nach einer Symbolisierung (PNG "wie dargestellt"). */
 export function colorizeBands(bands, style, heights) {
@@ -336,7 +340,7 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
       });
     if (kind === 'raster') {
       const r = d.raster;
-      const bandCount = r.grid ? 1 : r.bands || 1;
+      const bandCount = r.grid ? gridBands(r.grid).length : r.bands || 1;
       fields.push({ id: 'res', type: 'number', label: t('Cell size ({unit})', { unit: epsgValue() === 4326 || crsSync(epsgValue())?.geographic ? '°' : 'm' }), value: state.res, min: 0, step: 'any', hint: state.resHint });
       fields.push({
         id: 'resampling',
@@ -431,8 +435,8 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
       resHint: '',
       resampling: heights ? 'bilinear' : 'nearest',
       bands: 'all',
-      dataType: !descriptor.raster || heights || descriptor.raster.grid ? 'float32' : bits > 16 ? 'float32' : bits === 16 ? 'uint16' : 'uint8',
-      noData: !descriptor.raster || heights || descriptor.raster.grid || bits > 16 ? -9999 : 0,
+      dataType: descriptor.raster?.grid?.rgba ? 'uint8' : !descriptor.raster || heights || descriptor.raster.grid ? 'float32' : bits > 16 ? 'float32' : bits === 16 ? 'uint16' : 'uint8',
+      noData: !descriptor.raster?.grid?.rgba && (!descriptor.raster || heights || descriptor.raster.grid || bits > 16) ? -9999 : 0,
       digits: 3,
       spacing: '0',
       destination: 'download',
@@ -530,6 +534,9 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
   }
   const qmdFile = (name, meta, main) => ({ name: `${name}.qmd`, bytes: textBytes(qmdText(meta, main)), type: 'application/xml' });
 
+  /** GeoTIFF (nicht COG): World-File daneben, für Programme, die keine GeoTIFF-Tags lesen. */
+  const tfw = (name, grid) => (state.format === 'tif' ? [{ name: `${name}.tfw`, bytes: textBytes(worldFile(grid)), type: 'text/plain' }] : []);
+
   async function rasterFiles(target, signal) {
     const d = state.descriptor;
     const r = d.raster;
@@ -592,16 +599,16 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
           present();
         },
       });
-      return [{ name: `${name0}.tif`, bytes: blob, type: 'image/tiff' }, qmdFile(name0, meta, `${name0}.tif`)];
+      return [{ name: `${name0}.tif`, bytes: blob, type: 'image/tiff' }, ...tfw(name0, grid), qmdFile(name0, meta, `${name0}.tif`)];
     }
     if (grid.width * grid.height > MAX_EXPORT_CELLS) throw new Error(t('Too many cells ({n} million): choose a larger cell size or a smaller extent.', { n: formatNumber((grid.width * grid.height) / 1e6, { maximumFractionDigits: 0 }) }));
     const single = state.format === 'asc' || state.format === 'xyz';
-    const total = r.grid ? 1 : r.bands || 1;
+    const total = r.grid ? gridBands(r.grid).length : r.bands || 1;
     const wanted = state.bands === 'all' && !single ? Array.from({ length: total }, (_, i) => i) : [Number(state.bands === 'all' ? 0 : state.bands)];
     const bands = [];
     for (const [k, band] of wanted.entries()) {
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-      if (r.grid) bands.push(resampleGrid(r.grid, source, grid, target, state.resampling));
+      if (r.grid) bands.push(resampleGrid({ ...r.grid, values: gridBands(r.grid)[band]() }, source, grid, target, state.resampling));
       else if (r.function) {
         const values = new Float32Array(grid.width * grid.height);
         for (let row0 = 0; row0 < grid.height; row0 += 512) {
@@ -648,7 +655,7 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
         unit: r.unit || '',
         metadata: gdalItems(meta),
       });
-      return [{ name: `${name}.tif`, bytes, type: 'image/tiff' }, qmdFile(name, meta, `${name}.tif`)];
+      return [{ name: `${name}.tif`, bytes, type: 'image/tiff' }, ...tfw(name, grid), qmdFile(name, meta, `${name}.tif`)];
     }
     if (state.format === 'asc') return [{ name: `${name}.asc`, bytes: textBytes(ascText({ ...grid, values: bands[0] }, state.noData)), type: 'text/plain' }, ...extras];
     if (state.format === 'xyz') return [{ name: `${name}.xyz`, bytes: textBytes(xyzText({ ...grid, values: bands[0] }, 3, target.geographic ? 8 : 3)), type: 'text/plain' }, ...extras];
@@ -806,7 +813,7 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
   async function build(signal) {
     const d = state.descriptor;
     if (d.kind === 'files') {
-      const files = await d.files();
+      const files = await d.files(safe(state.name));
       // Eine Datei: der Name aus dem Pop-up, die Endung bleibt.
       if (files.length !== 1) return files;
       return [{ ...files[0], name: `${safe(state.name)}${files[0].name.match(/\.[^.]+$/)?.[0] || ''}` }];

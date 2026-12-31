@@ -1,5 +1,5 @@
 import { formatNumber, t } from '../i18n/index.js';
-import { IMPORTED_LAYERS_ID, ImportError } from '../import/importedLayers.js';
+import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { vectorAssetFiles } from '../import/vectorAsset.js';
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
 import { infoText } from './collectionInfo.js';
@@ -458,6 +458,13 @@ export function createStacSearchTool(ctx) {
   /** Signierer des Anbieters für ein Item (nur Planetary Computer), sonst null. */
   const signerFor = (item) => (chosen()?.provider.sign === 'pc' ? signPc(item.collection || chosen().collection.id) : null);
 
+  /** Meldung nur, solange das Werkzeug offen ist: Ein Layer lädt auch fertig, wenn es inzwischen zu ist. */
+  function say(kind, text) {
+    if (!state) return;
+    state.message = { kind, text };
+    present();
+  }
+
   async function showAsLayer(item) {
     const module = ctx.dataManager?.layers?.get(IMPORTED_LAYERS_ID)?.module;
     const asset = assetOf(item);
@@ -469,14 +476,12 @@ export function createStacSearchTool(ctx) {
       await ctx.dataManager.setEnabled(IMPORTED_LAYERS_ID, true, { origin: 'user' });
       module.updateImport?.(loaded.id, { visible: true });
       if (item.bbox) ctx.flyToBbox(item.bbox);
-      state.message = { kind: 'ok', text: t('"{name}" is listed under Imported layers in Data Layers.', { name: loaded.name }) };
-      return present();
+      return say('ok', t('"{name}" is listed under Imported layers in Data Layers.', { name: loaded.name }));
     }
     const name = asset.original ?? `${item.id}${asset.key && asset.key !== 'data' ? ` · ${assetLabel(asset)}` : ''}`;
     // Anbieter und Collection jetzt merken: die Wahl kann sich während des Ladens ändern.
     const origin = chosen();
-    state.message = { kind: 'info', text: t('Loading "{name}" …', { name }) };
-    present();
+    say('info', t('Loading "{name}" …', { name }));
     try {
       const result = await module.importUrl({ url: asset.href, name, kind: asset.kind, sign: signerFor(item), date: item.raw?.properties || null, stac: origin && { ...origin, item: item.raw, asset } });
       await ctx.dataManager.setEnabled(IMPORTED_LAYERS_ID, true, { origin: 'user' });
@@ -484,28 +489,22 @@ export function createStacSearchTool(ctx) {
       if (asset.original && item.bbox) ctx.flyToBbox(item.bbox);
       else module.flyTo?.(result.id);
       const text = t('"{name}" is listed under Imported layers in Data Layers.', { name });
-      state.message = result.zoom ? { kind: 'warn', text: `${text} ${t('The file has no overview levels: it is visible only when zoomed in.')}` } : { kind: 'ok', text };
+      if (result.zoom) say('warn', `${text} ${t('The file has no overview levels: it is visible only when zoomed in.')}`);
+      else say('ok', text);
     } catch (error) {
-      state.message = { kind: 'error', text: error instanceof ImportError ? error.message : error?.message || String(error) };
+      const text = error?.message || String(error);
       // Kein Zugriff (CORS, 401/403): diese Collection nicht mehr listen.
-      const current = chosen();
-      const unusable = /CORS|\b40[13]\b/.test(state.message.text);
-      if (unusable && current && !current.provider.static) {
-        access.set(`col:${urlKey(current.provider.url)}|${current.collection.id}`, false);
-        coverage.drop(current.provider, current.collection.id);
-        state.message.text += ` ${t('This collection is no longer listed.')}`;
+      const unusable = /CORS|\b40[13]\b/.test(text) && origin && !origin.provider.static;
+      if (unusable) {
+        access.set(`col:${urlKey(origin.provider.url)}|${origin.collection.id}`, false);
+        coverage.drop(origin.provider, origin.collection.id);
       }
+      say('error', unusable ? `${text} ${t('This collection is no longer listed.')}` : text);
     }
-    present();
   }
 
   /** Vektordaten: über den Datei-Import, mit Attributen, Symbologie und Editieren. */
   async function showVector(item, asset) {
-    const say = (kind, text) => {
-      if (!state) return;
-      state.message = { kind, text };
-      present();
-    };
     say('info', t('Loading "{name}" …', { name: item.id }));
     try {
       const { files, clipped } = await vectorAssetFiles({ asset, item: item.raw, name: item.id, view: ctx.area?.()?.wgs84 ?? null, sign: signerFor(item), fetchImpl: ctx.fetchImpl });
@@ -532,8 +531,7 @@ export function createStacSearchTool(ctx) {
       const href = sign ? (await sign(asset.href)).url : asset.href;
       globalThis.open?.(href, '_blank', 'noopener');
     } catch (error) {
-      state.message = { kind: 'error', text: error?.message || String(error) };
-      present();
+      say('error', error?.message || String(error));
     }
   }
 

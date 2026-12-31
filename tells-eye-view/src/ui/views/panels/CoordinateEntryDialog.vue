@@ -57,8 +57,9 @@ watch(
         </button>
       </header>
       <div class="draw-export-body ui-scroll">
+        <p class="tool-pane-note">{{ t('Moves the map to a place: by name, from the list or by coordinates.') }}</p>
         <form class="places-group" role="search" @submit.prevent="search">
-          <h3>{{ t('Search place') }}</h3>
+          <h3 class="tool-window-heading">{{ t('Search place') }}</h3>
           <div class="places-save">
             <input ref="placeField" v-model="query" type="text" spellcheck="false" autocomplete="off" :placeholder="t('Search any location...')" :aria-label="t('Search location by name or coordinates')" :aria-invalid="searchError ? 'true' : null" @input="asked = false" />
             <button type="submit" :disabled="!query.trim() || searching">{{ searching ? t('Searching …') : t('Search') }}</button>
@@ -66,18 +67,18 @@ watch(
           <p v-if="searchError" class="draw-export-note" role="alert">{{ searchError }}</p>
         </form>
         <section v-for="group in PLACE_GROUPS" :key="group.title" class="places-group">
-          <h3>{{ t(group.title) }}</h3>
+          <h3 class="tool-window-heading">{{ t(group.title) }}</h3>
           <div class="places-list">
             <button v-for="place in group.places" :key="place.id" type="button" :data-place="place.id" @click="goTo(place.id)">{{ t(place.name) }}</button>
           </div>
         </section>
         <form class="places-group" @submit.prevent="act('goToCoordinates')">
-          <h3>{{ t('Enter coordinates') }}</h3>
+          <h3 class="tool-window-heading">{{ t('Enter coordinates') }}</h3>
           <fieldset>
-            <legend>{{ t('Coordinate system') }}</legend>
+            <legend :title="t('Coordinate system of the numbers you enter or read.')">{{ t('Coordinate system') }}</legend>
             <CheckChoice :label="t('Coordinate system')" :options="view.systems.map(({ id, label, epsg }) => ({ value: id, label, hint: epsg }))" :model-value="view.system" @update:model-value="act('setCoordinateEntry', { system: $event })" />
           </fieldset>
-          <label v-for="field in view.fields" :key="`${view.system}:${field.id}`" class="draw-export-field">
+          <label v-for="field in view.fields" :key="`${view.system}:${field.id}`" class="draw-export-field" :title="t('Type the value in the chosen coordinate system, as in the example.')">
             <span>{{ field.label }}</span>
             <input
               type="text"

@@ -46,9 +46,22 @@ const numeric = (fn) => (...args) => {
   const list = args.map(number);
   return list.includes(null) ? null : finite(fn(...list));
 };
+/**
+ * Kaufmännisch runden, Hälften von null weg (-2.5 → -3, wie QGIS und PostGIS).
+ * Über die Dezimalschreibweise, damit 1.005 auf 1.01 kommt; Zahlen mit
+ * Exponent (1e-7) direkt.
+ */
+function roundTo(x, digits = 0) {
+  const places = Math.round(digits);
+  const size = Math.abs(x);
+  const shifted = Number(`${size}e${places}`);
+  const whole = Math.round(Number.isFinite(shifted) ? shifted : size * 10 ** places);
+  const result = Number(`${whole}e${-places}`);
+  return Math.sign(x) * (Number.isFinite(result) ? result : whole / 10 ** places);
+}
 /** Name → [kleinste, grösste Zahl der Argumente, Funktion]. */
 const FUNCTIONS = Object.freeze({
-  round: [1, 2, numeric((x, digits = 0) => Number(`${Math.round(Number(`${x}e${digits}`))}e${-digits}`))],
+  round: [1, 2, numeric(roundTo)],
   floor: [1, 1, numeric(Math.floor)],
   ceil: [1, 1, numeric(Math.ceil)],
   abs: [1, 1, numeric(Math.abs)],

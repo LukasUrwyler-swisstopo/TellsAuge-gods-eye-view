@@ -13,9 +13,9 @@ export const defaultPointFilter = () => ({ ...base });
 /** @param {number} limit Vorgabe des Werkzeugs (Punkte) */
 export const pointFilterFields = (filter, limit) =>
   [
-    { id: 'classList', label: t('Classes by number (e.g. 2, 6, 9; empty = as chosen above)'), placeholder: '2, 6, 9' },
-    { id: 'zMin', label: t('Lowest point height (empty = none)'), placeholder: '–' },
-    { id: 'zMax', label: t('Highest point height (empty = none)'), placeholder: '–' },
+    { id: 'classList', label: t('Classes by number (e.g. 2, 6, 9)'), placeholder: t('as chosen above') },
+    { id: 'zMin', label: t('Lowest point height'), placeholder: t('no limit') },
+    { id: 'zMax', label: t('Highest point height'), placeholder: t('no limit') },
     { id: 'maxPoints', label: t('Points read at most (million)'), placeholder: String(limit / 1e6), hint: t('More points need more memory and time; above it, coarser octree levels are read where possible.') },
   ].map((field) => advanced({ ...field, id: `points:${field.id}`, type: 'text', lazy: true, value: filter[field.id] }, ''));
 

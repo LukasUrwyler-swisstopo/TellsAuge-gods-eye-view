@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as Cesium from 'cesium';
+import { viewExtent } from './assets.js';
 import { boxVisible, rankAssets } from './viewFocus.js';
 
 const square = (x, y, size = 0.05) => [[x, y, x + size, y, x + size, y + size, x, y + size, x, y]];
@@ -26,4 +28,29 @@ test('Nur was im Bild liegt: der Umriss des Sichtbaren, nicht sein Rechteck', ()
   assert.equal(boxVisible([8.1, 46.8, 8.2, 46.9], area), false);
   assert.equal(boxVisible([8.7, 46.2, 8.8, 46.3], area), true);
   assert.equal(boxVisible([8.7, 46.2, 8.8, 46.3], { wgs84: [0, 0, 1, 1] }), false);
+});
+
+test('Ausschnitt auf der Höhe des Geländes statt auf Meereshöhe', () => {
+  // Kamera senkrecht 400 m über Gelände auf 1500 m; der Globus trifft das Gelände.
+  const terrain = new Cesium.Ellipsoid(Cesium.Ellipsoid.WGS84.radii.x + 1500, Cesium.Ellipsoid.WGS84.radii.y + 1500, Cesium.Ellipsoid.WGS84.radii.z + 1500);
+  const position = Cesium.Cartesian3.fromDegrees(7.82, 46.42, 1900);
+  const frame = Cesium.Transforms.eastNorthUpToFixedFrame(position);
+  const getPickRay = ({ x, y }) => new Cesium.Ray(position, Cesium.Cartesian3.normalize(Cesium.Matrix4.multiplyByPointAsVector(frame, new Cesium.Cartesian3((x - 50) / 100, (50 - y) / 100, -1), new Cesium.Cartesian3()), new Cesium.Cartesian3()));
+  const hitOn = (ellipsoid, ray) => {
+    const hit = Cesium.IntersectionTests.rayEllipsoid(ray, ellipsoid);
+    return hit && Cesium.Ray.getPoint(ray, hit.start);
+  };
+  const asked = [];
+  const viewer = (show) => ({
+    camera: { getPickRay, pickEllipsoid: (point, ellipsoid) => hitOn(ellipsoid, getPickRay(point)), computeViewRectangle: (ellipsoid) => (asked.push(ellipsoid), Cesium.Rectangle.fromDegrees(7, 46, 8, 47)) },
+    scene: { canvas: { clientWidth: 100, clientHeight: 100 }, globe: { show, ellipsoid: Cesium.Ellipsoid.WGS84, pick: (ray) => hitOn(terrain, ray) }, pickPositionSupported: true, pickPosition: (point) => hitOn(terrain, getPickRay(point)) },
+  });
+  for (const show of [true, false]) {
+    const { lv95 } = viewExtent(viewer(show));
+    // 400 m über Boden, halber Öffnungswinkel tan = 0.5: 400 m breit (auf Meereshöhe wären es 1900 m).
+    assert.ok(Math.abs(lv95[2] - lv95[0] - 400) < 15, String(lv95[2] - lv95[0]));
+    assert.ok(Math.abs(asked.at(-1).radii.x - terrain.radii.x) < 2);
+  }
+  // Nur ein Rechteck der Kamera, ohne Bild: wie bisher.
+  assert.deepEqual(viewExtent({ camera: { computeViewRectangle: () => Cesium.Rectangle.fromDegrees(7, 46, 8, 47) }, scene: {} }).wgs84.map((v) => Math.round(v)), [7, 46, 8, 47]);
 });

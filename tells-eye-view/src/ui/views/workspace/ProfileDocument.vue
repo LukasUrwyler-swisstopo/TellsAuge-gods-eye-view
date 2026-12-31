@@ -41,12 +41,12 @@ const coord = (point) =>
       </div>
       <div class="gev-profile-actions">
         <label v-if="overview" class="gev-profile-option" :title="t('Adds an overview map (national map, LV95) with the profile line next to the table.')">
-          <input v-model="withMap" type="checkbox" :disabled="profile.busy" />{{ t('Map with profile line') }}
+          <input v-model="withMap" type="checkbox" />{{ t('Map with profile line') }}
         </label>
-        <button type="button" class="is-primary" :disabled="profile.busy" :title="t('Creates the PDF (A4 landscape) directly, without the print dialog')" @click="display.act('exportProfilePdf', profile.id, { map: withMap })">
+        <button type="button" class="is-primary" :title="t('Creates the PDF (A4 landscape) directly, without the print dialog')" @click="display.act('exportProfilePdf', profile.id, { map: withMap })">
           <span class="material-symbols-outlined" aria-hidden="true">picture_as_pdf</span>{{ t('Save as PDF') }}
         </button>
-        <button type="button" :disabled="profile.busy" :title="t('Distances and heights per source, semicolon-separated')" @click="display.act('exportProfileCsv', profile.id)">
+        <button type="button" :title="t('Distances and heights per source, semicolon-separated')" @click="display.act('exportProfileCsv', profile.id)">
           <span class="material-symbols-outlined" aria-hidden="true">table</span>CSV
         </button>
         <button type="button" @click="display.act('flyToProfile', profile.id)">
@@ -54,7 +54,6 @@ const coord = (point) =>
         </button>
       </div>
     </header>
-    <p v-if="profile.exportStatus" class="gev-profile-status" :class="`is-${profile.exportKind}`" role="status">{{ profile.exportStatus }}</p>
     <!-- eslint-disable-next-line vue/no-v-html -- SVG aus profile.js, alle Texte maskiert -->
     <figure class="gev-profile-figure" v-html="profile.svg"></figure>
     <div class="gev-profile-overview">

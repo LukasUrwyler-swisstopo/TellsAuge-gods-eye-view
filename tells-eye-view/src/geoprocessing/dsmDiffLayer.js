@@ -326,6 +326,21 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     return id;
   }
 
+  /** Ein Ergebnis über das Pop-up "Export-Eigenschaften" speichern. */
+  function exportResult(id) {
+    const entry = byId(id);
+    if (!entry) return;
+    requestExport({
+      kind: 'raster',
+      about: () => aboutOf(entry),
+      title: entry.name,
+      baseName: entry.name === 'DSM-DIFF' ? `DSM-DIFF_${entry.a.date}_${entry.b.date}` : entry.name,
+      bbox: gridBoundsWgs84(entry.grid),
+      sourceEpsg: entry.grid.epsg || 2056,
+      raster: { grid: entry.grid, heights: false, unit: 'm', style: { mode: 'single', bands: [0], ramp: 'rdbu', min: [-5], max: [5] } },
+    });
+  }
+
   function removeResult(id) {
     if (!byId(id)) return false;
     detach(id);
@@ -421,6 +436,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
     updateResult,
     getResults: () => results.map(describe),
     getResultById: (id) => byId(id),
+    exportResult,
     /** Ein eigener Bildlayer eines Ergebnisses (Swipe); der Aufrufer hängt ihn ein und ab. */
     imageryFor: (id) => (byId(id) ? new Cesium.ImageryLayer(provider(byId(id))) : null),
     /** Änderungen an den Ergebnissen (Werkzeug DSM-Differenz). */
@@ -537,16 +553,7 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
           onRemove: () => removeResult(entry.id),
           exportLabel: t('Export {name}', { name: entry.name }),
           onZoom: () => zoomToExtent(gridBoundsWgs84(entry.grid)),
-          onExport: () =>
-            requestExport({
-              kind: 'raster',
-              about: () => aboutOf(entry),
-              title: entry.name,
-              baseName: entry.name === 'DSM-DIFF' ? `DSM-DIFF_${entry.a.date}_${entry.b.date}` : entry.name,
-              bbox: gridBoundsWgs84(entry.grid),
-              sourceEpsg: entry.grid.epsg || 2056,
-              raster: { grid: entry.grid, heights: false, unit: 'm', style: { mode: 'single', bands: [0], ramp: 'rdbu', min: [-5], max: [5] } },
-            }),
+          onExport: () => exportResult(entry.id),
         };
       });
       return {

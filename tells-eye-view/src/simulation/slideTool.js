@@ -192,7 +192,7 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
     const mass = MASSES[state.mass];
     const missing = !source ? '' : !state.releaseId ? t('Next: draw the release area, i.e. the part of the slope that breaks off.') : '';
     // Zuerst der Perimeter: Umrandet wird das zuletzt gefragte Polygon, das Abbruchgebiet.
-    const perimeterField = clipField(ctx.annotations, { owner: PERIMETER, id: 'perimeter', value: state.perimeterId, label: t('Perimeter of the simulation (polygon)'), drawLabel: t('Draw polygon …'), base: [{ value: '', label: t('Automatic: as far as the mass can get') }] });
+    const perimeterField = clipField(ctx.annotations, { owner: PERIMETER, id: 'perimeter', value: state.perimeterId, onGone: (value) => (state.perimeterId = value), label: t('Perimeter of the simulation (polygon)'), drawLabel: t('Draw polygon …'), base: [{ value: '', label: t('Automatic: as far as the mass can get') }] });
     const releaseField = clipField(ctx.annotations, { owner: ID, id: 'release', value: state.releaseId, label: t('Release area (polygon)'), ...zoneOptions(areas.length > 0), hint: '' });
     // Während der Animation liegt der Umriss nicht über dem Hang.
     if (state.sim?.scene?.shown) ctx.annotations?.release?.(ID);
@@ -225,9 +225,9 @@ export function createSlideTool(ctx, { createWorker = () => new Worker(new URL('
         perimeterField,
         ...resolutionField(source, release),
         { id: 'name', type: 'text', label: t('Output name (temporary layers)'), value: state.name, placeholder: t('Rock avalanche') },
-        advanced({ id: 'mu', type: 'text', lazy: true, label: t('Dry friction µ (empty = as chosen above)'), value: state.mu, placeholder: String(mass.mu), hint: t('Smaller = greater reach. Published values: 0.03 to 0.45.') }, ''),
-        advanced({ id: 'xi', type: 'text', lazy: true, label: t('Turbulent friction ξ (m/s²; empty = as chosen above)'), value: state.xi, placeholder: String(mass.xi), hint: t('Greater = faster. Published values: 100 to 2000 m/s².') }, ''),
-        advanced({ id: 'bulking', type: 'text', lazy: true, label: t('Loosening when breaking up (%; empty = as chosen above)'), value: state.bulking, placeholder: String(mass.bulking) }, ''),
+        advanced({ id: 'mu', type: 'text', lazy: true, label: t('Dry friction µ'), value: state.mu, placeholder: `${t('as chosen above')}: ${mass.mu}`, hint: t('Smaller = greater reach. Published values: 0.03 to 0.45.') }, ''),
+        advanced({ id: 'xi', type: 'text', lazy: true, label: t('Turbulent friction ξ (m/s²)'), value: state.xi, placeholder: `${t('as chosen above')}: ${mass.xi}`, hint: t('Greater = faster. Published values: 100 to 2000 m/s².') }, ''),
+        advanced({ id: 'bulking', type: 'text', lazy: true, label: t('Loosening when breaking up (%)'), value: state.bulking, placeholder: `${t('as chosen above')}: ${mass.bulking}` }, ''),
         advanced({ id: 'duration', type: 'number', label: t('Greatest duration (s)'), value: state.duration, min: NUMBERS.duration[0], step: 60, hint: t('The calculation ends earlier when the mass comes to rest.') }, NUMBERS.duration[2]),
         advanced({ id: 'interval', type: 'number', label: t('Time between two images (s)'), value: state.interval, min: NUMBERS.interval[0], step: 0.5 }, NUMBERS.interval[2]),
         advanced({ id: 'threshold', type: 'number', label: t('Counts as reached from a thickness of (m)'), value: state.threshold, min: NUMBERS.threshold[0], step: 0.1 }, NUMBERS.threshold[2]),

@@ -112,9 +112,12 @@ function gdalMetadata(metadata = {}, description = '', unit = 'm') {
   const items = Object.entries(metadata).map(
     ([name, value]) => `<Item name="${xmlEscape(name)}">${xmlEscape(value)}</Item>`,
   );
-  if (description)
-    items.push(`<Item name="DESCRIPTION" sample="0" role="description">${xmlEscape(description)}</Item>`);
-  if (unit) items.push(`<Item name="UNITTYPE" sample="0" role="unittype">${xmlEscape(unit)}</Item>`);
+  // Eine Liste: je Band ein Name (und die Einheit).
+  const names = Array.isArray(description) ? description : [description];
+  names.forEach((name, sample) => {
+    if (name) items.push(`<Item name="DESCRIPTION" sample="${sample}" role="description">${xmlEscape(name)}</Item>`);
+    if (unit) items.push(`<Item name="UNITTYPE" sample="${sample}" role="unittype">${xmlEscape(unit)}</Item>`);
+  });
   return `<GDALMetadata>${items.join('')}</GDALMetadata>`;
 }
 

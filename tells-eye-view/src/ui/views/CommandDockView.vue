@@ -158,6 +158,7 @@ const { reticles } = storeToRefs(usePointerReticleStore());
   <!-- Hochwasser und Bergsturz: derselbe Aufbau (simulation/simulationReport.js) -->
   <ZonalReportDialog tool="flood-sim" icon="flood" />
   <ZonalReportDialog tool="rockslide-sim" icon="landslide" />
+  <ZonalReportDialog tool="data-cube" icon="view_in_ar" />
   <PointSectionDialog />
   <!-- Koordinaten als Pop-up, solange das Pane "Werkzeuge" zu ist (sonst eingebettet dort) -->
   <CoordinateEntryDialog v-if="panels[TOOL_PANE_ID]?.collapsed !== false" />

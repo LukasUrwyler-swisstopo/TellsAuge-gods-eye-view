@@ -1,6 +1,6 @@
 <script setup>
 import { storeToRefs } from 'pinia';
-import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, watch } from 'vue';
+import { computed, h, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
 import { t } from '../../../i18n/index.js';
 import UiButton from '../../kit/UiButton.vue';
 import { TOOL_GROUPS, useRibbonTools } from '../../ribbonTools.js';
@@ -56,7 +56,7 @@ const PANELS = {
   'map-layout': { component: MapLayoutDialog, persistent: true },
   // Nach RustGIS (gisTools/): ein Formular-Panel für alle, je mit seiner Id.
   ...Object.fromEntries(
-    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'pc-tin', 'raster-tin', 'edit-tin', 'vpc', 'flood-sim', 'rockslide-sim'].map((id) => [
+    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'pc-splat', 'pc-wire', 'pc-brep', 'pc-tin', 'raster-tin', 'edit-tin', 'vpc', 'flood-sim', 'rockslide-sim', 'data-cube'].map((id) => [
       id,
       { component: { name: `ToolForm-${id}`, render: () => h(ToolFormPanel, { toolId: id, embedded: true }) }, persistent: true },
     ]),
@@ -124,7 +124,7 @@ const isOpen = (tool) => {
   return tool.pressed || (panel.persistent && Boolean(expanded.value[tool.id]));
 };
 
-// Pop-up eines Werkzeugs: alle Einstellungen (ToolWindow.vue). Es wählt das
+// Pop-up eines Werkzeugs: dieselben Einstellungen wie im Pane (ToolWindow.vue). Es wählt das
 // Werkzeug, falls nötig, und schliesst sich, wenn es abgewählt wird.
 const windowTool = computed(() => (windowId.value ? groups.value.flatMap((group) => group.buttons).find((tool) => tool.id === windowId.value) ?? null : null));
 function openWindow(tool) {
@@ -161,7 +161,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', onRibbonClick, true);
   document.removeEventListener('dblclick', onRibbonDoubleClick);
 });
-provide('openToolWindow', (id) => pane.openWindow(id));
 watch(
   () => windowTool.value && { id: windowTool.value.id, pressed: Boolean(windowTool.value.pressed) },
   (now, before) => {
@@ -219,8 +218,8 @@ watch(focus, async (next) => {
               class="tool-catalog-window"
               :disabled="tool.disabled || undefined"
               :aria-pressed="String(windowId === tool.id)"
-              :aria-label="t('Open {name} as a window with all settings', { name: tool.label })"
-              :title="t('Open {name} as a window with all settings', { name: tool.label })"
+              :aria-label="t('Open {name} in a window of its own', { name: tool.label })"
+              :title="t('Open {name} in a window of its own', { name: tool.label })"
               @click="openWindow(tool)"
             >
               <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
@@ -257,7 +256,10 @@ watch(focus, async (next) => {
             <div v-if="windowId === tool.id" class="tool-pane-actions tool-window-note">
               <button type="button" @click="pane.closeWindow()"><span class="material-symbols-outlined" aria-hidden="true">dock_to_left</span>{{ t('Settings are in the window: show them here') }}</button>
             </div>
-            <component :is="panelOf(tool).component" v-else embedded />
+            <template v-else>
+              <h4 class="tool-title"><span class="material-symbols-outlined" aria-hidden="true">{{ tool.icon }}</span>{{ tool.label }}</h4>
+              <component :is="panelOf(tool).component" embedded />
+            </template>
           </div>
         </div>
       </div>

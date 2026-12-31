@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import { maskImplausibleHeights, readCogRaster } from '../data/cogReader.js';
 import { bilinearAt, gridAnchor, sameRes, snapGridIn } from '../data/rasterGrid.js';
 import { storedLevels } from '../data/cogBands.js';
@@ -242,9 +243,9 @@ export async function computeDsmDiff({
 }) {
   const own = [cogA, cogB].find((cog) => sameRes(cog.pixelSize, res));
   const grid = alignedGrid(bbox, res, own ? gridAnchor(own, own.pixelSize, res) : undefined);
-  if (!grid.width || !grid.height) throw new Error('The two DSMs do not overlap here');
+  if (!grid.width || !grid.height) throw new Error(t('The two DSMs do not overlap here'));
   if (grid.width * grid.height > MAX_DIFF_PIXELS)
-    throw new Error('The area is too large for this cell size');
+    throw new Error(t('The area is too large. Zoom in or choose a larger cell size.'));
   const levelOf = (cog) =>
     chooseCogLevel(storedLevels(cog), res);
   const samplers = [cogA, cogB].map((cog) =>

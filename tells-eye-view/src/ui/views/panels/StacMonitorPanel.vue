@@ -24,6 +24,7 @@ const status = (monitor) =>
 
 <template>
   <div class="tool-pane" data-tool-pane="stac-monitor">
+    <p class="tool-pane-note">{{ t('Lists all items and assets of the special flights (GLAMOS, Rapid Mapping) in a tab of its own: filter, check, preview and download. Several tabs can be open side by side.') }}</p>
     <div class="tool-pane-actions">
       <button type="button" class="is-primary" :title="t('Opens another STAC - Item/Asset tab with its own filters and selection')" @click="openNew">
         <span class="material-symbols-outlined" aria-hidden="true">add</span>{{ t('Open new STAC - Item/Asset') }}

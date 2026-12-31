@@ -5,6 +5,8 @@ import { rampCss } from '../data/colorRamps.js';
 import { cssColor, rgbHex, schemeLegend } from '../geoprocessing/diffClasses.js';
 import { styleFromControl, vectorItems } from '../features/symbologyItems.js';
 import { TIN_PARTS, tinControls } from '../gisTools/tinStyle.js';
+import { SCENE_KINDS } from '../gisTools/sceneKinds.js';
+import { sceneControls } from '../gisTools/sceneStyle.js';
 import { layerNameForId, localizeLayerName } from '../ui/layerNames.js';
 
 /**
@@ -17,6 +19,8 @@ import { layerNameForId, localizeLayerName } from '../ui/layerNames.js';
  *   und Beschriftung der Höhenlinien.
  * - TIN: Punkte, Höhenlinien, Kanten und Oberfläche, je mit Klassen und
  *   Klassengrenzen (gisTools/tinStyle.js).
+ * - 3D-Splatting, 3D-Kantenmodell, 3D-BRep: Farben, Grösse bzw. Breite, Weichheit,
+ *   Knick, verdeckte Kanten (gisTools/sceneStyle.js).
  * - Alle übrigen: Transparenz und die Regler ihrer Zeile im Contents Pane.
  * - Punktwolken (Spezialbefliegungen, importierte COPC): Farbton,
  *   Punktgrösse, Ausdünnung, Schattierung (Eye-Dome-Lighting wie Potree; eine
@@ -128,14 +132,15 @@ function resultItems(module, parts) {
         { param: '@part', type: 'segmented', stacked: true, label: t('Symbology using'), value: part, options: Object.entries(TIN_PARTS).map(([value, label]) => ({ value, label: `${entry.symbology[value].on ? '● ' : ''}${t(label)}`, title: entry.symbology[value].on ? t('Shown on the map') : t('Not shown') })) },
         ...tinControls(entry.symbology, entry.look, part, optionsWithNames()),
       );
-    } else if (entry.kind === 'lines') {
+    } else if (Object.hasOwn(SCENE_KINDS, entry.kind)) controls.push(...sceneControls(entry, optionsWithNames()));
+    else if (entry.kind === 'lines') {
       controls.push(
         { param: 'color', type: 'color', label: t('Line colour'), value: entry.color },
         { param: 'lineWidth', type: 'slider', label: t('Line width'), min: 0.5, max: 6, step: 0.5, value: entry.lineWidth, text: `${formatNumber(entry.lineWidth)} px` },
-        ...(entry.mesh ? [] : [{ param: 'labels', type: 'check', label: t('Show labels'), value: entry.labels !== false }]),
+        ...(entry.mesh || entry.arrows ? [] : [{ param: 'labels', type: 'check', label: t('Show labels'), value: entry.labels !== false }]),
       );
-      if (!entry.mesh && entry.labels !== false) controls.push({ param: 'labelSize', type: 'slider', label: t('Font size'), min: 8, max: 24, step: 1, value: entry.labelSize, text: `${formatNumber(entry.labelSize)} px` });
-    } else {
+      if (!entry.mesh && !entry.arrows && entry.labels !== false) controls.push({ param: 'labelSize', type: 'slider', label: t('Font size'), min: 8, max: 24, step: 1, value: entry.labelSize, text: `${formatNumber(entry.labelSize)} px` });
+    } else if (!entry.photo) {
       const options = optionsWithNames();
       // Eigene Verläufe eines Werkzeugs (z.B. Exposition) bleiben wählbar.
       if (entry.ramp && !options.some((option) => option.value === entry.ramp)) options.unshift({ value: entry.ramp, label: t('Ramp of the tool') });
@@ -154,7 +159,7 @@ function resultItems(module, parts) {
       }
     }
     controls.push(transparencyControl(entry.opacity ?? 1));
-    return { key: `result:${entry.id}`, kind: 'result', name: entry.name, group: t('Temporary layers'), icon: entry.mesh || entry.kind === 'tin' ? 'change_history' : entry.kind === 'lines' ? 'waves' : 'grid_on', controls };
+    return { key: `result:${entry.id}`, kind: 'result', name: entry.name, group: t('Temporary layers'), icon: entry.icon ? entry.icon : entry.mesh || entry.kind === 'tin' ? 'change_history' : entry.arrows ? 'trending_flat' : entry.kind === 'lines' ? 'waves' : 'grid_on', controls };
   });
 }
 
@@ -313,6 +318,7 @@ export function initActiveLayerSettings({ viewer = null, dataManager, hub = null
       const range = module?.styles?.().find((entry) => entry.id === id)?.range;
       const number = Number(value);
       if (param === '@part') parts.set(id, value);
+      else if (param.startsWith('style:')) module?.updateResult?.(id, { symbology: [param.slice(6), value] });
       else if (param.includes('.')) module?.updateResult?.(id, { symbology: [param, value] });
       else if (param === 'opacity') module?.updateResult?.(id, { opacity: 1 - number / 100 });
       else if (param === 'min' || param === 'max') {

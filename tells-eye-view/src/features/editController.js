@@ -34,6 +34,8 @@ const CLICK_PX = 5;
 const GRAB_PX = 11;
 const SNAP_PX = 12;
 const HISTORY = 100;
+/** So viele Felder zeigt "Start Editing"; die übrigen stehen in der Attributtabelle. */
+const MAX_ATTRIBUTES = 40;
 /** Grösste Lagetoleranz (m) der Selektion nach Lagebezug. */
 const MAX_TOLERANCE = 1;
 /** Grösste Kopie eines Linien-Ergebnisses zum Editieren. */
@@ -175,7 +177,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
         form.relation === 'distance'
           ? { id: 'distance', type: 'number', label: t('Distance (m)'), value: form.distance, min: 0, step: 'any' }
           : { id: 'tolerance', type: 'number', label: t('Tolerance (m)'), value: form.tolerance, min: 0, max: MAX_TOLERANCE, step: 'any', hint: t('Up to this distance, a gap or an overlap counts as a shared boundary.') },
-        { id: 'source', type: 'select', label: t('the features of'), value: form.source, options: sources, hint: sources.length ? '' : t('No vector layer is switched on: draw something or add a file.') },
+        { id: 'source', type: 'select', label: t('Compared with the features of'), value: form.source, options: sources, hint: sources.length ? '' : t('No vector layer is switched on: draw something or add a file.') },
         modeField(form.mode),
       ],
       message: form.message,
@@ -189,12 +191,13 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     if (!list.some((layer) => layer.id === form.layer)) form.layer = (session && list.some((layer) => layer.id === session.layerId) ? session.layerId : list[0]?.id) ?? '';
     const fields = [...Object.entries(VIRTUAL_FIELDS).filter(([id]) => id !== '@coordinates').map(([value, label]) => ({ value, label: t(label) })), ...hub.fieldsOf(form.layer).map((name) => ({ value: name, label: name }))];
     if (!fields.some((option) => option.value === form.field)) form.field = fields.at(-1)?.value ?? '';
+    const ready = form.operator === 'empty' || Boolean(String(form.value).trim());
     const choices = form.layer && !['@area', '@length'].includes(form.field) ? fieldChoices(hub.shownOf(form.layer), form.field) : [];
     return {
       open: true,
       note: t('Selects the features whose attribute meets the condition.'),
       fields: [
-        { id: 'layer', type: 'select', label: t('Layer'), value: form.layer, options: layerOptions(list), hint: list.length ? '' : t('No vector layer is switched on: draw something or add a file.') },
+        { id: 'layer', type: 'select', label: t('Vector layer'), value: form.layer, options: layerOptions(list), hint: list.length ? '' : t('No vector layer is switched on: draw something or add a file.') },
         { id: 'field', type: 'select', label: t('Field'), value: form.field, options: fields },
         {
           id: 'operator',
@@ -213,8 +216,8 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
             ]),
         modeField(form.mode),
       ],
-      message: form.message,
-      actions: [{ id: 'run', label: t('Select', { context: 'verb' }), icon: 'filter_alt', primary: true, disabled: !list.length }],
+      message: form.message ?? (list.length && !ready ? { kind: 'info', text: t('Enter a value to compare with, or choose an existing one.') } : null),
+      actions: [{ id: 'run', label: t('Select', { context: 'verb' }), icon: 'filter_alt', primary: true, disabled: !list.length || !ready }],
     };
   }
 
@@ -282,10 +285,12 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
       const mixed = t('(different values)');
       const name = common(list, (feature) => feature.name || '');
       fields.push({ id: 'attr:@name', type: 'text', label: t('Name'), value: shown(name), placeholder: name === COMMON ? mixed : '', lazy: true });
-      for (const key of hub.fieldsOf(layer.id).slice(0, 40)) {
+      const names = hub.fieldsOf(layer.id);
+      for (const key of names.slice(0, MAX_ATTRIBUTES)) {
         const value = common(list, (feature) => feature.properties?.[key] ?? '');
         fields.push({ id: `attr:${key}`, type: 'text', label: key, value: shown(value), placeholder: value === COMMON ? mixed : '', lazy: true });
       }
+      if (names.length > MAX_ATTRIBUTES) fields.at(-1).hint = t('The first {shown} of {count} fields; all of them are in the attribute table.', { shown: MAX_ATTRIBUTES, count: names.length });
     }
     return {
       open: true,

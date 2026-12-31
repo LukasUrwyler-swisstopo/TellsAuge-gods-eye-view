@@ -193,14 +193,14 @@ export function initAssetExport({
     const auto = { value: 'auto', label: t('Automatic') };
     if (kinds.has('raster')) {
       select('rasterFormat', t('Raster format'), formats(RASTER_FORMATS));
-      fields.push({ id: 'cellSize', type: 'text', lazy: true, label: t('Cell size (m; empty = source)'), value: s.cellSize, placeholder: '–' });
+      fields.push({ id: 'cellSize', type: 'text', lazy: true, label: t('Cell size (m)'), value: s.cellSize, placeholder: t('as the source') });
       select('resampling', t('Resampling'), [auto, { value: 'bilinear', label: t('Bilinear') }, { value: 'nearest', label: t('Nearest') }]);
       if (s.rasterFormat === 'cog' || s.rasterFormat === 'tif') select('dataType', t('Data type'), [auto, { value: 'float32', label: 'Float32' }, { value: 'uint16', label: 'UInt16' }, { value: 'uint8', label: 'UInt8' }]);
-      if (s.rasterFormat !== 'png') fields.push({ id: 'noData', type: 'text', lazy: true, label: t('NoData value (empty = automatic)'), value: s.noData, placeholder: '–' });
+      if (s.rasterFormat !== 'png') fields.push({ id: 'noData', type: 'text', lazy: true, label: t('NoData value'), value: s.noData, placeholder: t('automatic') });
     }
     if (kinds.has('vector')) {
       select('vectorFormat', t('Vector format'), formats(VECTOR_FORMATS), { hint: ['kml', 'gpx'].includes(s.vectorFormat) ? t('This format is always WGS 84 (EPSG:4326).') : '' });
-      fields.push({ id: 'digits', type: 'text', lazy: true, label: t('Decimal places of coordinates (empty = automatic)'), value: s.digits, placeholder: '–' });
+      fields.push({ id: 'digits', type: 'text', lazy: true, label: t('Decimal places of coordinates'), value: s.digits, placeholder: t('automatic') });
     }
     if (kinds.has('pointcloud')) {
       select('pointFormat', t('Point cloud format'), formats(POINT_FORMATS));

@@ -1,7 +1,8 @@
 import { formatNumber, t } from '../i18n/index.js';
 import { readCopcBox } from '../layers/swissSpecialFlights/pointCloudLayer.js';
-import { CLASS_FILTERS, LAS_CLASSES, cloudSources, frameText, takeClouds } from './pointCloudTools.js';
-import { advanced, numberOrNull } from './environment.js';
+import { classColor } from './lasColors.js';
+import { CLASS_FILTERS, LAS_CLASSES, frameText, refreshClouds } from './pointCloudTools.js';
+import { advanced, numberOrNull, stepMessage } from './environment.js';
 import { defaultPointFilter, pointFilterFields, pointLimit, pointTest, setPointFilter } from './pointFilter.js';
 import { pngBytes, ticks } from '../export/svgTools.js';
 
@@ -22,8 +23,6 @@ const MAX_KEPT = 1_500_000;
 const metres = (value, digits = 2) => `${formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits })} m`;
 
 /** Farben je LAS-Klasse (Boden braun, Vegetation grün, Gebäude rot, Wasser blau). */
-const CLASS_COLORS = Object.freeze({ 2: '#c08a4a', 3: '#a6d96a', 4: '#5fbf4a', 5: '#1f8f3a', 6: '#e8604c', 9: '#3f9be8', 17: '#b07be0', 7: '#ff3df2', 18: '#ff3df2' });
-const classColor = (code) => CLASS_COLORS[code] || '#b8b8b8';
 /** Höhenverlauf wie die Punktwolke auf dem Globus (dunkelgrün → eisblau). */
 const HEIGHT_STOPS = ['#12562c', '#ecd03a', '#e85c26', '#8e44ac', '#2e60d6', '#9ed6fa'];
 
@@ -124,30 +123,30 @@ export function sectionLayout({ length, min, max }, exaggeration = 'auto', { wid
 const escapeXml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /** Der Schnitt als SVG: Achsen, Knickpunkte der Linie, die Punkte als Bild (`image`, Daten-URL). */
-export function sectionSvg(layout, image, bends = []) {
+export function sectionSvg(layout, image, bends = [], heights = 'LN02') {
   const f = (value) => value.toFixed(1);
   const { left, right, top, bottom, width, height } = layout;
   const parts = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="Segoe UI, Arial, sans-serif" role="img">`,
-    `<rect width="${width}" height="${height}" fill="#1e1e1e"/>`,
+    `<rect width="${width}" height="${height}" fill="#ffffff"/>`,
   ];
   const digits = (list) => (list.length > 1 && list[1] - list[0] < 1 ? 1 : 0);
   const zs = ticks(layout.z0, layout.z1, 7);
   for (const z of zs) {
     const y = f(layout.y(z));
-    parts.push(`<line x1="${f(left)}" x2="${f(right)}" y1="${y}" y2="${y}" stroke="#3a3a3a"/><text x="${f(left - 6)}" y="${f(layout.y(z) + 4)}" text-anchor="end" font-size="12" fill="#c8c8c8">${escapeXml(formatNumber(z, { minimumFractionDigits: digits(zs), maximumFractionDigits: digits(zs) }))}</text>`);
+    parts.push(`<line x1="${f(left)}" x2="${f(right)}" y1="${y}" y2="${y}" stroke="#dfe3e8"/><text x="${f(left - 6)}" y="${f(layout.y(z) + 4)}" text-anchor="end" font-size="12" fill="#3c4650">${escapeXml(formatNumber(z, { minimumFractionDigits: digits(zs), maximumFractionDigits: digits(zs) }))}</text>`);
   }
   const ds = ticks(0, layout.length, Math.max(2, Math.min(10, (right - left) / 90)));
   for (const d of ds) {
     const x = f(layout.x(d));
-    parts.push(`<line x1="${x}" x2="${x}" y1="${top}" y2="${bottom}" stroke="#333"/><text x="${x}" y="${bottom + 16}" text-anchor="middle" font-size="12" fill="#c8c8c8">${escapeXml(formatNumber(d, { minimumFractionDigits: digits(ds), maximumFractionDigits: digits(ds) }))}</text>`);
+    parts.push(`<line x1="${x}" x2="${x}" y1="${top}" y2="${bottom}" stroke="#eceff2"/><text x="${x}" y="${bottom + 16}" text-anchor="middle" font-size="12" fill="#3c4650">${escapeXml(formatNumber(d, { minimumFractionDigits: digits(ds), maximumFractionDigits: digits(ds) }))}</text>`);
   }
-  for (const d of bends) parts.push(`<line x1="${f(layout.x(d))}" x2="${f(layout.x(d))}" y1="${top}" y2="${bottom}" stroke="#ffb14a" stroke-dasharray="5 4"/>`);
+  for (const d of bends) parts.push(`<line x1="${f(layout.x(d))}" x2="${f(layout.x(d))}" y1="${top}" y2="${bottom}" stroke="#c46a00" stroke-dasharray="5 4"/>`);
   if (image) parts.push(`<image href="${image}" x="0" y="0" width="${width}" height="${height}"/>`);
   parts.push(
-    `<rect x="${f(left)}" y="${top}" width="${f(right - left)}" height="${bottom - top}" fill="none" stroke="#6a6a6a"/>`,
-    `<text x="${f((left + right) / 2)}" y="${height - 6}" text-anchor="middle" font-size="12" fill="#a8a8a8">${escapeXml(t('Distance (m)'))}</text>`,
-    `<text transform="translate(14 ${f((top + bottom) / 2)}) rotate(-90)" text-anchor="middle" font-size="12" fill="#a8a8a8">${escapeXml(`${t('Height')} LN02 (m)`)}</text>`,
+    `<rect x="${f(left)}" y="${top}" width="${f(right - left)}" height="${bottom - top}" fill="none" stroke="#5a6672"/>`,
+    `<text x="${f((left + right) / 2)}" y="${height - 6}" text-anchor="middle" font-size="12" fill="#3c4650">${escapeXml(t('Distance (m)'))}</text>`,
+    `<text transform="translate(14 ${f((top + bottom) / 2)}) rotate(-90)" text-anchor="middle" font-size="12" fill="#3c4650">${escapeXml(`${[t('Height'), heights].filter(Boolean).join(' ')} (m)`)}</text>`,
     '</svg>',
   );
   return parts.join('');
@@ -237,12 +236,12 @@ export function createPointCloudSectionTool(ctx) {
         },
         { id: 'width', type: 'select', label: t('Corridor width'), value: String(state.width), options: WIDTHS.map((width) => ({ value: String(width), label: `${formatNumber(width)} m` })) },
         { id: 'classes', type: 'select', label: t('Classes'), value: state.classes, options: Object.entries(CLASS_FILTERS).map(([value, entry]) => ({ value, label: t(entry.label) })) },
-        advanced({ id: 'ownWidth', type: 'text', lazy: true, label: t('Own corridor width (m; empty = as chosen above)'), value: state.ownWidth, placeholder: '3' }, ''),
+        advanced({ id: 'ownWidth', type: 'text', lazy: true, label: t('Own corridor width (m)'), value: state.ownWidth, placeholder: t('as chosen above') }, ''),
         ...pointFilterFields(state.points, MAX_READ),
       ],
       busy: Boolean(controller),
       progress: state.progress,
-      message: state.message,
+      message: stepMessage(state, !controller && state.cloudId && !state.lineId, t('Next: draw the section line on the map.')),
       rows: state.section?.rows,
       report: report(),
       actions: [
@@ -258,7 +257,7 @@ export function createPointCloudSectionTool(ctx) {
     const { section } = state;
     const layout = sectionLayout(section, state.exaggeration);
     section.layout = layout;
-    section.svg = sectionSvg(layout, pointImage(layout, section, state.colorBy), section.bends);
+    section.svg = sectionSvg(layout, pointImage(layout, section, state.colorBy), section.bends, section.heights);
     const { left, right, top, bottom, width, height, z0, z1, length } = layout;
     section.plot = { left, right, top, bottom, width, height, z0, z1, length };
     section.exaggerationText = t('Exaggeration {factor}×', { factor: formatNumber(layout.exaggeration, { maximumFractionDigits: 1 }) });
@@ -316,6 +315,8 @@ export function createPointCloudSectionTool(ctx) {
       }, 0);
       state.section = {
         epsg: cloud.frame.epsg,
+        // Höhenbezug für die Achse: LN02 in LV95, sonst was die Datei nennt.
+        heights: cloud.frame.epsg === 2056 ? 'LN02' : cloud.frame.heights || '',
         points, length, min, max, classes, bends,
         box: [cloud.frame.crs.inverse(bbox[0], bbox[1]), cloud.frame.crs.inverse(bbox[2], bbox[3])].flat(),
         title: `${t('Cross-section')} · ${line.name}`,
@@ -332,7 +333,7 @@ export function createPointCloudSectionTool(ctx) {
       state.reportOpen = true;
       state.message = null;
     } catch (error) {
-      if (state && controller === own && error?.name !== 'AbortError') state.message = { kind: 'error', text: error?.code === 'too-many-points' ? t('Too many points along this line: choose a shorter line.') : error?.message || String(error) };
+      if (state && controller === own && error?.name !== 'AbortError') state.message = { kind: 'error', text: error?.code === 'too-many-points' ? t('Too many points along this line: choose a shorter line or a narrower corridor.') : error?.message || String(error) };
     } finally {
       if (controller === own) {
         controller = null;
@@ -343,13 +344,7 @@ export function createPointCloudSectionTool(ctx) {
   }
 
   async function refresh() {
-    state.loading = true;
-    present();
-    const clouds = await cloudSources(ctx);
-    if (!state) return;
-    takeClouds(state, clouds);
-    state.loading = false;
-    present();
+    await refreshClouds(ctx, () => state, present);
   }
 
   function cancel() {

@@ -2,7 +2,7 @@ import * as Cesium from 'cesium';
 import { msg, t } from '../i18n/index.js';
 import { wgs84ToLv95 } from '../data/lv95.js';
 import { openCog } from '../data/cogReader.js';
-import { boxVisible, rankAssets, viewFocus } from './viewFocus.js';
+import { boxVisible, groundEllipsoid, rankAssets, viewFocus } from './viewFocus.js';
 import {
   SPECIAL_FLIGHT_GROUPS,
   SPECIAL_FLIGHT_GROUP_SHORT,
@@ -53,23 +53,35 @@ export const flightDate = (time) => new Date(time).toISOString().slice(0, 10);
  *   bzw. [Emin, Nmin, Emax, Nmax]; null, wenn der Himmel das Bild füllt.
  */
 export function viewExtent(viewer) {
+  const ground = groundEllipsoid(viewer);
+  const focus = viewFocus(viewer, ground);
   let rectangle = null;
   try {
-    rectangle = viewer?.camera?.computeViewRectangle?.(
-      viewer.scene?.globe?.ellipsoid ?? Cesium.Ellipsoid.WGS84,
-    );
+    rectangle = viewer?.camera?.computeViewRectangle?.(ground);
   } catch {
     rectangle = null;
   }
   if (!rectangle) return null;
-  const wgs84 = [
+  // Kein Himmel im Bild: das Rechteck um das Gelände am Bildrand, sonst jenes der Kamera.
+  const wgs84 = focus.ring ? boundsOf(focus.ring) : [
     Cesium.Math.toDegrees(rectangle.west),
     Cesium.Math.toDegrees(rectangle.south),
     Cesium.Math.toDegrees(rectangle.east),
     Cesium.Math.toDegrees(rectangle.north),
   ];
   // Bildmitte und Umriss des Sichtbaren (Reihenfolge und Filter der Auswahllisten).
-  return { wgs84, lv95: lv95Bbox(wgs84), ...viewFocus(viewer) };
+  return { wgs84, lv95: lv95Bbox(wgs84), ...focus };
+}
+
+function boundsOf(ring) {
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < ring.length; i += 2) {
+    box[0] = Math.min(box[0], ring[i]);
+    box[1] = Math.min(box[1], ring[i + 1]);
+    box[2] = Math.max(box[2], ring[i]);
+    box[3] = Math.max(box[3], ring[i + 1]);
+  }
+  return box;
 }
 
 /** Ein WGS84-Rechteck als LV95-Rechteck (umschliessend, auf den Meter). */

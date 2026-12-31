@@ -1,18 +1,17 @@
 <script setup>
-import { computed, onBeforeUnmount, provide, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
 
 // Pop-up eines Werkzeugs (Symbol links neben dem Namen im Bereich
-// "Werkzeuge"): dieselben Angaben wie im Pane, dazu alle erweiterten
-// Einstellungen (Register "Parameter" und "Umgebungen", wie in ArcGIS Pro).
+// "Werkzeuge"): dieselben Einstellungen wie im Pane, mit mehr Platz
+// (Register "Parameter" und "Umgebungen", wie in ArcGIS Pro).
 // Verschiebbar an der Titelzeile, in der Grösse ziehbar; die Karte bleibt bedienbar.
 const props = defineProps({
   tool: { type: Object, required: true },
   component: { type: Object, required: true },
 });
 const emit = defineEmits(['close']);
-provide('toolWindow', true);
 
 // Zeichnet das Werkzeug gerade in die Karte, wird das Pop-up durchsichtig und
 // lässt die Klicks durch; stehen bleibt der Hinweis mit "Abbrechen".
@@ -62,6 +61,7 @@ onBeforeUnmount(() => {
         <button type="button" @click="display.act('gisToolAction', tool.id, sketching.cancel)">{{ t('Cancel') }}</button>
       </p>
       <div class="draw-export-body tool-window-body ui-scroll">
+        <h4 class="tool-title"><span class="material-symbols-outlined" aria-hidden="true">{{ tool.icon }}</span>{{ tool.label }}</h4>
         <component :is="component" embedded />
       </div>
     </section>

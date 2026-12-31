@@ -25,6 +25,7 @@ import { forward as toMGRS } from 'mgrs';
 import { cameraPositionParts } from './coordinates/cursorReadout.js';
 import { CITY_POIS } from './cityPois.js';
 import { worldTimeFor } from './time/worldClock.js';
+import { groundEllipsoid } from './geoprocessing/viewFocus.js';
 
 // The HUD stamps its readouts with the world time; its sun is the sky's.
 const hudTime = worldTimeFor('hud');
@@ -749,7 +750,7 @@ export class IntelHUD {
    *   dimensions, or null if the view rectangle cannot be computed.
    */
   _viewWindowKm(latDeg) {
-    const rect = this.viewer.camera.computeViewRectangle();
+    const rect = this.viewer.camera.computeViewRectangle(groundEllipsoid(this.viewer));
     if (!rect) return null;
     const north = Cesium.Math.toDegrees(rect.north);
     const south = Cesium.Math.toDegrees(rect.south);

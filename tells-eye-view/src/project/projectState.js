@@ -5,6 +5,7 @@ import { DRAWINGS_ID } from '../features/featureHub.js';
 import { FEATURE_LAYERS_ID } from '../features/featureLayersLayer.js';
 import { DSM_DIFF_LAYER_ID } from '../geoprocessing/dsmDiffLayer.js';
 import { ANALYSIS_LAYER_ID } from '../gisTools/analysisLayer.js';
+import { SCENE_KINDS } from '../gisTools/sceneKinds.js';
 import { createTerrainFunction } from '../gisTools/rasterFunction.js';
 import { createCogCache } from '../gisTools/rasterSources.js';
 import { createPcSigner } from '../gisTools/stacApi.js';
@@ -68,6 +69,12 @@ const checkTin = (tin) => {
   const good = faces > 0 && nodes > 2 && tin.y?.length === nodes && tin.z?.length === nodes && tin.tag?.length === faces && [tin.tri, tin.nbr, tin.edge].every((list) => list?.length === 3 * faces) && [tin.ox, tin.oy].every(Number.isFinite) && tin.unit > 0;
   if (!good || tin.tri.some((v) => v >= nodes) || tin.nbr.some((f) => f < -1 || f >= faces)) throw new Error('tin');
   return tin;
+};
+
+/** Lage eines 3D-Ergebnisses auf dem Globus (gisTools/splatLayer.js `placeModel`). */
+const checkPlace = (place) => {
+  if (place?.matrix?.length !== 16 || !place.matrix.every(Number.isFinite) || place.box?.length !== 6 || place.nodes?.length !== 1734) throw new Error('place');
+  return place;
 };
 
 const checkGrid = (grid) => {
@@ -261,6 +268,10 @@ export async function restoreProject(app, state, { onProgress = () => {} } = {})
       await crsFor(saved.grid?.epsg ?? saved.epsg ?? 2056, { fetchImpl });
       if (saved.kind === 'grid') checkGrid(saved.grid);
       if (saved.kind === 'tin') checkTin(saved.tin);
+      if (SCENE_KINDS[saved.kind]) {
+        SCENE_KINDS[saved.kind].check(saved.model);
+        checkPlace(saved.place);
+      }
       if (saved.kind === 'function') {
         const { importId, layerId = null, href, params, clip, ring = null } = saved.recipe;
         const own = layerId ? dataManager.layers.get(layerId)?.module?.rasterSource?.() : importId ? imports.sourceOf(importIds.get(importId)) : null;

@@ -150,18 +150,21 @@ export function createClipAreas({ base, board, newId, askName = async (suggestio
  * @param {object} areas aus `createClipAreas` (oder das Whiteboard: dann ohne Zeichnen)
  * @param {{owner: string, id?: string, value: string, label?: string, base: {value: string, label: string}[]}} options
  *   `base`: Optionen ohne Zuschnitt (Kartenausschnitt, ganzes Raster …),
- *   `drawLabel`: Name der Option zum Zeichnen
+ *   `drawLabel`: Name der Option zum Zeichnen, `onGone(value)`: das gewählte Polygon gibt es
+ *   nicht mehr; das Werkzeug rechnet dann mit dem Wert, den das Feld zeigt
  */
-export function clipField(areas, { owner, id = 'area', value, label = t('Area / clipping polygon (optional)'), drawLabel = t('Draw clip perimeter …'), base, hint = '' }) {
+export function clipField(areas, { owner, id = 'area', value, onGone = () => {}, label = t('Area / clipping polygon (optional)'), drawLabel = t('Draw clip perimeter …'), base, hint = '' }) {
   const list = drawnAreas(areas?.list?.() || []);
   const drawing = Boolean(areas?.drawing?.(owner));
   const clipped = list.some((area) => area.id === value);
+  const known = clipped || base.some((option) => option.value === value);
+  if (!known && !drawing && base.length) onGone(base[0].value);
   areas?.show?.(owner, clipped ? value : null);
   return {
     id,
     type: 'select',
     label,
-    value: drawing ? DRAW_CLIP : clipped || base.some((option) => option.value === value) ? value : base[0].value,
+    value: drawing ? DRAW_CLIP : known ? value : base[0]?.value ?? '',
     options: [
       ...base,
       ...(areas?.draw ? [{ value: DRAW_CLIP, label: drawLabel, strong: true }] : []),

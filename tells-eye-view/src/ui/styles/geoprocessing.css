@@ -69,7 +69,7 @@
   margin: 0;
   text-align: end;
 }
-.geo-tool-summary--hints dt small {
+.geo-tool-summary dt small {
   display: block;
   font-size: 10px;
   line-height: 1.3;
@@ -1222,7 +1222,7 @@ option.is-strong {
   gap: 12px;
   margin: 0;
   padding: 8px 12px;
-  background: var(--agp-panel, #2b2b2b);
+  background: var(--agp-pane, #2b2b2b);
   color: var(--agp-text, #e6e6e6);
   font: 12px/1.35 var(--agp-font, inherit);
 }
@@ -1252,12 +1252,99 @@ option.is-strong {
 #projection-prompt .draw-export-foot {
   flex-wrap: wrap;
 }
+/* Abschnitt eines Werkzeugs (Eingabe, Einstellungen, Ergebnis …). */
+:is(.tool-pane, .draw-export-body) .tool-window-heading,
 .tool-window-heading {
-  margin: 14px 0 4px;
-  padding-bottom: 3px;
-  border-bottom: 1px solid var(--agp-line, #474747);
+  margin: 12px 0 4px;
+  padding: 4px 8px;
+  border-left: 3px solid var(--agp-blue, #2f96e0);
+  background: var(--agp-raised, #353535);
+  color: var(--agp-text, #e2e2e2);
   font-size: 12px;
   font-weight: 600;
+}
+/* Titel eines Abschnitts als Knopf: klappt ihn auf und zu (toolSections.js). */
+.tool-window-heading:has(> .tool-section-toggle) {
+  padding: 0;
+}
+.tool-pane .tool-window-heading > button.tool-section-toggle:not(.tool-pane-icon) {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 6px 2px 3px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.tool-section-toggle > .material-symbols-outlined {
+  transition: transform 0.12s;
+}
+.tool-section-toggle[aria-expanded='true'] > .material-symbols-outlined {
+  transform: rotate(90deg);
+}
+.tool-section-toggle > small {
+  margin-left: auto;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 11px;
+  font-weight: 400;
+}
+/* Fortschritt, Meldung und Knöpfe: bleiben am unteren Rand sichtbar. */
+.tool-pane-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--agp-line, #474747);
+  background: var(--agp-pane, #2b2b2b);
+}
+/* Im Pop-up bis an den Fensterrand, sonst schaut der Inhalt darunter hervor. */
+.tool-window .tool-pane-foot {
+  bottom: -12px;
+  padding-bottom: 12px;
+}
+.tool-pane-value {
+  margin: 0;
+  padding: 4px 0;
+}
+.tool-pane-value.is-empty {
+  color: var(--agp-text-dim, #a8a8a8);
+  font-style: italic;
+}
+/* Name des Werkzeugs über seiner Beschreibung, im Pane und im Pop-up. */
+.tool-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 6px;
+  color: var(--agp-text, #e2e2e2);
+  font: 700 15px/1.3 var(--agp-font, 'Segoe UI', system-ui, sans-serif);
+}
+.tool-title .material-symbols-outlined {
+  font-size: 19px;
+  color: var(--agp-blue, #2f96e0);
+}
+/* Namen der Einstellungen fett und eisblau; die Erklärung steht beim Überfahren. */
+:is(#tool-catalog, .tool-window) :is(.draw-export-field > span:first-child, legend, .tool-pane-range:not(.tool-pane-range--inline) > span, .setting-name) {
+  color: var(--agp-ice, #9ed6fa);
+  font-weight: 700;
+}
+:is(#tool-catalog, .tool-window) :is([title] > span:first-child, span[title], legend[title], .setting-name) {
+  cursor: help;
+}
+:is(#tool-catalog, .tool-window) .setting-name {
+  margin: 0;
+}
+:is(#tool-catalog, .tool-window) .tool-pane-range output {
+  color: var(--agp-text, #e2e2e2);
+  font-weight: 400;
 }
 .tool-window-note button {
   display: flex;
@@ -1395,7 +1482,7 @@ option.is-strong {
 .tool-pane .draw-export-field {
   margin: 2px 0 0;
 }
-.tool-pane :is(select, input[type='text']) {
+.tool-pane :is(select, input[type='text'], input[type='number']) {
   width: 100%;
   box-sizing: border-box;
   height: 28px;
@@ -2785,4 +2872,257 @@ option.is-strong {
 }
 .app-closed strong {
   font-size: 20px;
+}
+
+/* ── Mehrfachauswahl in Werkzeugen (ToolFormPanel.vue, Feldart "checks") ── */
+.tool-pane-checks .tool-pane-actions {
+  margin: 2px 0 4px;
+}
+.tool-pane-checks-list {
+  max-height: 230px;
+  overflow: auto;
+  padding: 4px 6px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: var(--agp-field, #1f1f1f);
+}
+.tool-pane-checks-list strong {
+  display: block;
+  margin: 4px 0 2px;
+  color: var(--agp-text, #e2e2e2);
+  font-weight: 600;
+}
+.tool-pane-checks-list .check-choice-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 1px 0;
+  color: var(--agp-text, #e2e2e2);
+  cursor: pointer;
+}
+.tool-pane-checks-list .check-choice-item input {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  margin: 0;
+  align-self: center;
+}
+.tool-pane-checks-list .check-choice-item.is-disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ── Register "Data Cube – NAME" (DataCubeDocument.vue) ── */
+.cube-doc {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+}
+.cube-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  gap: 14px;
+}
+.cube-stage {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cube-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 200px;
+  border: 1px solid var(--agp-line, #474747);
+  background: #171c24;
+  overflow: hidden;
+}
+.cube-canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.cube-overlay {
+  cursor: grab;
+  touch-action: none;
+}
+.cube-overlay:active {
+  cursor: grabbing;
+}
+.cube-legend {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 240px;
+  padding: 6px 8px;
+  border-radius: 2px;
+  background: rgba(16, 20, 26, 0.82);
+  color: #e8ecf2;
+  font-size: 11px;
+  pointer-events: none;
+}
+.cube-legend strong {
+  font-weight: 600;
+}
+.cube-legend i {
+  display: block;
+  height: 9px;
+  margin: 4px 0 2px;
+}
+.cube-legend span {
+  display: flex;
+  justify-content: space-between;
+}
+.cube-legend b {
+  font-weight: 400;
+}
+.cube-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+.cube-time .gev-profile-actions {
+  flex-wrap: nowrap;
+}
+.cube-slider {
+  order: -1;
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 0 8px;
+}
+.cube-slider input {
+  display: block;
+  width: 100%;
+  margin: 0;
+}
+.cube-ticks {
+  position: relative;
+  display: block;
+  height: 14px;
+  margin: 0 8px;
+}
+.cube-ticks i {
+  position: absolute;
+  transform: translateX(-50%);
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 10.5px;
+  font-style: normal;
+}
+.cube-ticks i.is-on {
+  color: var(--agp-text, #e2e2e2);
+  font-weight: 700;
+}
+.cube-time output {
+  flex: none;
+  font-size: 15px;
+  font-weight: 600;
+}
+.cube-time output small {
+  display: block;
+  color: var(--agp-text-dim, #a8a8a8);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+.cube-side {
+  min-height: 0;
+  overflow: auto;
+  padding-right: 6px;
+}
+.cube-side > section {
+  padding: 0 0 12px;
+  margin: 0 0 12px;
+  border-bottom: 1px solid var(--agp-line, #474747);
+}
+.cube-side > section:last-child {
+  border-bottom: 0;
+}
+.cube-side h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cube-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cube-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cube-field output {
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.cube-field :is(select, input) {
+  width: 100%;
+}
+.cube-field select {
+  height: 26px;
+  border: 1px solid var(--agp-line, #474747);
+  border-radius: 2px;
+  background: var(--agp-field, #1f1f1f);
+  color: var(--agp-text, #e2e2e2);
+  font: inherit;
+}
+.cube-note {
+  margin: 2px 0 6px;
+  color: var(--agp-text-dim, #a8a8a8);
+}
+.cube-note.is-warn {
+  color: var(--agp-warn, #ffc46b);
+}
+.cube-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.cube-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 4px 0 0;
+  font-size: 11px;
+}
+.cube-keys i {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.cube-table {
+  overflow-x: auto;
+}
+@media (max-width: 1100px) {
+  .cube-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(340px, 55vh) auto;
+    overflow: auto;
+  }
+  .cube-side {
+    overflow: visible;
+  }
+}
+/* Datum der Zeitscheibe über der Karte (dataCube/cubeTool.js). */
+.cube-clock {
+  position: fixed;
+  z-index: 140;
+  left: calc(var(--agp-left-w, 0px) + 18px);
+  top: calc(var(--agp-top, 0px) + var(--agp-tab-h, 0px) + 44px);
+  padding: 4px 12px;
+  border-radius: 2px;
+  background: rgba(16, 20, 26, 0.8);
+  color: #fff;
+  font: 600 22px/1.3 var(--agp-font, 'Segoe UI', sans-serif);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }

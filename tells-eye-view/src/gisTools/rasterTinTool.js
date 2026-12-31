@@ -1,10 +1,8 @@
-import { crsSync, transformBox, workCrsFor } from '../data/crsRegistry.js';
 import { formatNumber, t } from '../i18n/index.js';
 import { alignGrid } from '../export/exportDialog.js';
-import { cogExtent } from '../geoprocessing/dsmDiff.js';
 import { newResultGroup } from './analysisLayer.js';
 import { clipField, takeClip } from './clipAreas.js';
-import { defaultEnvironment, environmentArea, environmentFields, environmentText, setEnvironment } from './environment.js';
+import { defaultEnvironment, environmentArea, environmentFields, environmentText, fullArea, setEnvironment } from './environment.js';
 import { BLOCK_CELLS, MAX_TOOL_CELLS, loadSourceGrid, nativeResOf, refreshToolSources, resolutionChoices, sourceAbout, sourceAnchor } from './rasterSources.js';
 import { createRunner, crsText } from './rasterTools.js';
 import { MAX_NODES } from './tin.js';
@@ -29,17 +27,6 @@ const number = (value, digits = 2) => formatNumber(value, { maximumFractionDigit
 const whole = (value) => formatNumber(value, { maximumFractionDigits: 0 });
 
 /** Das ganze Eingangsraster als Gebiet, in seinem System, wenn es eines in Metern ist. */
-async function fullArea(ctx, source) {
-  if (source.kind === 'grid') {
-    const { originX, originY, width, height, res, epsg = 2056 } = source.grid;
-    return { work: crsSync(epsg), bbox: [originX, originY - height * res, originX + width * res, originY], ring: null };
-  }
-  if (source.kind === 'asset') return { work: crsSync(2056), bbox: cogExtent(await ctx.getCog(source.asset.href)), ring: null };
-  const { cog, crs, bbox } = source.source;
-  if (!crs.geographic && crs.epsg !== 3857) return { work: crs, bbox: cogExtent(cog), ring: null };
-  const work = workCrsFor(bbox);
-  return { work, bbox: transformBox(bbox, crsSync(4326), work), ring: null };
-}
 
 export function createRasterTinTool(ctx, { createWorker = () => new Worker(new URL('./tin.worker.js', import.meta.url), { type: 'module' }), blockCells = BLOCK_CELLS } = {}) {
   let state = null;
@@ -67,7 +54,7 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
           options: state.sources.map((entry) => ({ value: entry.id, label: entry.label })),
           hint: state.loading ? t('Looking for rasters in the map view …') : !state.sources.length ? t('No height raster here: import one (Add Data, STAC search) or move the map to a special flight.') : '',
         },
-        clipField(ctx.annotations, { owner: ID, value: state.areaId, base: [{ value: 'view', label: t('Map view') }, { value: 'full', label: t('Whole input raster') }] }),
+        clipField(ctx.annotations, { owner: ID, value: state.areaId, onGone: (value) => (state.areaId = value), base: [{ value: 'view', label: t('Map view') }, { value: 'full', label: t('Whole input raster') }] }),
         methodField(state),
         ...(source && state.nativeRes
           ? [
@@ -83,7 +70,7 @@ export function createRasterTinTool(ctx, { createWorker = () => new Worker(new U
         ...pointFields(state, false),
         ...(state.method === 'thiessen' ? [] : additions.fields()),
         ...resultFields(state),
-        // Erweitert (nur im Pop-up des Werkzeugs).
+        // Erweitert (Abschnitt "Erweiterte Einstellungen").
         ...rareFields(state, false),
         transparencyField(state),
         ...environmentFields(state.env, { use: ['extent', 'epsg', 'resampling', 'snap', 'validMin', 'validMax'], sources: state.sources }),

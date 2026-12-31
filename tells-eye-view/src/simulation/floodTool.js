@@ -459,8 +459,8 @@ export function createFloodTool(ctx, { createWorker = () => new Worker(new URL('
         },
         ...resolutionField(source, area),
         { id: 'name', type: 'text', label: t('Output name (temporary layers)'), value: state.name, placeholder: t('Flood') },
-        // Erweitert (nur im Pop-up des Werkzeugs).
-        advanced({ id: 'strickler', type: 'text', lazy: true, label: t('Own roughness kSt (m^⅓/s; empty = as chosen above)'), value: state.strickler, placeholder: '25' }, ''),
+        // Erweitert (Abschnitt "Erweiterte Einstellungen").
+        advanced({ id: 'strickler', type: 'text', lazy: true, label: t('Own roughness kSt (m^⅓/s)'), value: state.strickler, placeholder: t('as chosen above') }, ''),
         advanced({ id: 'infiltration', type: 'number', label: t('Infiltration into the ground (mm/h)'), value: state.infiltration, min: 0, step: 1 }, NUMBERS.infiltration[2]),
         advanced(
           {

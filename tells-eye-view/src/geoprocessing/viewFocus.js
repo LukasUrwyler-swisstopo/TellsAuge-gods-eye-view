@@ -14,10 +14,33 @@ const DEG = 180 / Math.PI;
 const STEPS = 4;
 
 /**
+ * Das Ellipsoid auf der Höhe des Geländes in der Bildmitte. Auf Meereshöhe gerechnet wäre
+ * der Ausschnitt im Gebirge zu gross und bei schräger Kamera um Kilometer verschoben.
+ */
+export function groundEllipsoid(viewer) {
+  const { scene } = viewer ?? {};
+  const base = scene?.globe?.ellipsoid ?? Cesium.Ellipsoid.WGS84;
+  let height = 0;
+  try {
+    const middle = new Cesium.Cartesian2(scene.canvas.clientWidth / 2, scene.canvas.clientHeight / 2);
+    // Ohne Globus (3D-Kacheln als Hintergrund) sagt nur das Bild selbst, wie hoch der Boden liegt.
+    const hit = scene.globe?.show ? scene.globe.pick(viewer.camera.getPickRay(middle), scene) : scene.pickPositionSupported ? scene.pickPosition(middle) : null;
+    height = hit ? Cesium.Cartographic.fromCartesian(hit, base).height : 0;
+  } catch {
+    height = 0;
+  }
+  const { x, y, z } = base.radii;
+  // Höchstens Berghöhe: ein Fehlgriff ins Leere darf den Ausschnitt nicht verderben.
+  return height > 1 && height < 9000 ? new Cesium.Ellipsoid(x + height, y + height, z + height) : base;
+}
+
+/**
+ * @param {object} viewer
+ * @param {object} [ellipsoid] Ersatz für das Gelände, wo keines geladen ist (`groundEllipsoid`)
  * @returns {{centre: number[]|null, ring: number[]|null}} Bildmitte [lon, lat]
  *   und Umriss [x0, y0, x1, y1 …] in Grad; null, wo der Himmel im Bild ist.
  */
-export function viewFocus(viewer) {
+export function viewFocus(viewer, ellipsoid = groundEllipsoid(viewer)) {
   const { scene, camera } = viewer ?? {};
   const width = scene?.canvas?.clientWidth;
   const height = scene?.canvas?.clientHeight;
@@ -25,7 +48,7 @@ export function viewFocus(viewer) {
   const at = (x, y) => {
     try {
       const ray = camera.getPickRay(new Cesium.Cartesian2(x, y));
-      const hit = (scene.globe?.show && ray && scene.globe.pick(ray, scene)) || camera.pickEllipsoid(new Cesium.Cartesian2(x, y));
+      const hit = (scene.globe?.show && ray && scene.globe.pick(ray, scene)) || camera.pickEllipsoid(new Cesium.Cartesian2(x, y), ellipsoid);
       const carto = hit && Cesium.Cartographic.fromCartesian(hit);
       return carto ? [carto.longitude * DEG, carto.latitude * DEG] : null;
     } catch {

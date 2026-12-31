@@ -1,6 +1,7 @@
 import * as Cesium from 'cesium';
 import { formatNumber, onLocaleChange, t, translateKnown } from '../i18n/index.js';
 import { lv95Text } from '../coordinates/lv95Format.js';
+import { workCrsFor } from '../data/crsRegistry.js';
 import { pointerOwner } from '../data/inputOwnership.js';
 import { pointerOwnerName } from '../data/pointerOwnerNames.js';
 import { showResultLine, sketchPoint, startSketch } from './sketch.js';
@@ -16,6 +17,8 @@ import { showResultLine, sketchPoint, startSketch } from './sketch.js';
  *  - Höhen in LN02 (EPSG:5728) aus der angeklickten Oberfläche der 3D-Szene
  *    (Google 3D bzw. swisstopo-Gelände), zurückgerechnet aus der
  *    ellipsoidischen Höhe; die Schräglänge verbindet LV95 und LN02.
+ * Ausserhalb der Schweiz: geodätische Länge und ellipsoidische Fläche (WGS 84),
+ * dazu die ebenen Werte in der UTM-Zone.
  * Die Genauigkeit hängt von der Zoomstufe und der Oberfläche ab.
  * @module geoprocessing/measureTool
  */
@@ -54,6 +57,35 @@ export function geodesicLength(points) {
   return length;
 }
 
+/**
+ * Fläche auf dem WGS 84-Ellipsoid (m²): die Kanten als Geodäten verdichtet, dann eben in der
+ * flächentreuen Zylinderprojektion (Snyder 1987, Map Projections – A Working Manual, Gl. 3-12).
+ */
+export function ellipsoidalArea(points) {
+  const a = 6378137;
+  const e2 = 0.0066943799901413165;
+  const e = Math.sqrt(e2);
+  const q = (lat) => {
+    const s = Math.sin(lat);
+    return (1 - e2) * (s / (1 - e2 * s * s) - Math.log((1 - e * s) / (1 + e * s)) / (2 * e));
+  };
+  let sum = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const [from, to] = [points[i], points[(i + 1) % points.length]].map(({ lon, lat }) => Cesium.Cartographic.fromDegrees(lon, lat));
+    if (from.longitude === to.longitude && from.latitude === to.latitude) continue;
+    const geodesic = new Cesium.EllipsoidGeodesic(from, to, Cesium.Ellipsoid.WGS84);
+    const steps = Math.min(2000, Math.max(1, Math.ceil(geodesic.surfaceDistance / 200)));
+    let last = from;
+    for (let k = 1; k <= steps; k += 1) {
+      const next = k === steps ? to : geodesic.interpolateUsingFraction(k / steps);
+      // Über die Datumsgrenze: der kürzere Weg.
+      sum += Cesium.Math.negativePiToPi(next.longitude - last.longitude) * (q(last.latitude) + q(next.latitude));
+      last = next;
+    }
+  }
+  return (Math.abs(sum) * a * a) / 4;
+}
+
 /** Schräglänge aus LV95 und LN02 (m), null ohne Höhen. */
 export function slopeLength(points) {
   let length = 0;
@@ -88,7 +120,7 @@ export function measureRows(points, mode) {
       {
         label: t('Area'),
         hint: t('planar · CH1903+ / LV95 (EPSG:2056)'),
-        value: `${formatNumber(area, { maximumFractionDigits: 1 })} m² · ${formatNumber(area / 1e4, { maximumFractionDigits: 3 })} ha · ${formatNumber(area / 1e6, { maximumFractionDigits: 4 })} km²`,
+        value: areaValue(area),
       },
       {
         label: t('Perimeter'),
@@ -152,6 +184,39 @@ export function measureRows(points, mode) {
   return rows;
 }
 
+const areaValue = (area) => `${formatNumber(area, { maximumFractionDigits: 1 })} m² · ${formatNumber(area / 1e4, { maximumFractionDigits: 3 })} ha · ${formatNumber(area / 1e6, { maximumFractionDigits: 4 })} km²`;
+
+/** Messwerte ausserhalb der Schweiz: auf dem Ellipsoid, dazu eben in der UTM-Zone. */
+export function measureRowsAbroad(points, mode) {
+  if (points.length < (mode === 'polygon' ? 3 : 2)) return [];
+  const lons = points.map(({ lon }) => lon);
+  const lats = points.map(({ lat }) => lat);
+  const work = workCrsFor([Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)]);
+  const flat = points.map(({ lon, lat }) => {
+    const [east, north] = work.forward(lon, lat);
+    return { east, north };
+  });
+  // Über mehrere Zonen wäre die ebene Länge unbrauchbar.
+  const zone = Math.max(...lons) - Math.min(...lons) <= 6;
+  const planar = t('planar · {crs}', { crs: `${work.name ?? 'UTM'} (EPSG:${work.epsg})` });
+  const geodesic = t('geodesic · WGS 84 ellipsoid (EPSG:4326)');
+  const place = ({ lon, lat }) => `${lat.toFixed(6)}° / ${lon.toFixed(6)}°`;
+  if (mode === 'polygon')
+    return [
+      { label: t('Area'), hint: geodesic, value: areaValue(ellipsoidalArea(points)) },
+      ...(zone ? [{ label: t('Area'), hint: planar, value: areaValue(planarArea(flat)) }] : []),
+      { label: t('Perimeter'), hint: geodesic, value: metres(geodesicLength([...points, points[0]])) },
+      { label: t('Vertices'), hint: '', value: String(points.length) },
+    ];
+  return [
+    { label: t('Length'), hint: geodesic, value: metres(geodesicLength(points)) },
+    ...(zone ? [{ label: t('Length'), hint: planar, value: metres(planarLength(flat)) }] : []),
+    { label: 'A', hint: t('Latitude / longitude · WGS 84 (EPSG:4326)'), value: place(points[0]) },
+    { label: 'B', hint: t('Latitude / longitude · WGS 84 (EPSG:4326)'), value: place(points.at(-1)) },
+    { label: t('Vertices'), hint: '', value: String(points.length) },
+  ];
+}
+
 export function initMeasureTool({ viewer, publish, connect, toast = () => {} }) {
   let destroyed = false;
   let state = null;
@@ -169,11 +234,11 @@ export function initMeasureTool({ viewer, publish, connect, toast = () => {} }) 
       open: true,
       mode: state.mode,
       measuring: Boolean(sketch),
-      rows: outsideSwiss ? [] : measureRows(state.points, state.mode),
-      note: outsideSwiss
-        ? t('LV95 and LN02 are only defined in Switzerland and Liechtenstein.')
-        : sketch
-          ? t('Click the vertices; double-click or Enter finishes, Esc cancels.')
+      rows: (outsideSwiss ? measureRowsAbroad : measureRows)(state.points, state.mode),
+      note: sketch
+        ? t('Click the vertices; double-click or Enter finishes, Esc cancels.')
+        : outsideSwiss
+          ? t('Outside Switzerland LV95 and LN02 do not apply: lengths and areas are given on the WGS 84 ellipsoid and in UTM, without heights.')
           : t('Accuracy depends on the zoom level and the surface clicked (Google 3D or swisstopo terrain).'),
     });
   }

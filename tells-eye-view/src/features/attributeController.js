@@ -26,6 +26,7 @@ const tabId = (layerId) => `${TABLE_TAB}:${layerId}`;
 const HISTORY = 50;
 const BINS = 16;
 const MAX_GROUPS = 100;
+const MAX_VALUES = 20;
 
 const TEMPLATES = Object.freeze([
   ['round($area, 1)', msg('Area in m²')],
@@ -61,7 +62,7 @@ export function histogramSvg(values, { min, max }) {
       return `<rect x="${(i * step + 1).toFixed(1)}" y="${(base - height).toFixed(1)}" width="${(step - 2).toFixed(1)}" height="${height.toFixed(1)}" fill="#4e9ee6"><title>${label}</title></rect>`;
     })
     .join('');
-  const text = (x, anchor, value) => `<text x="${x}" y="115" text-anchor="${anchor}" fill="#aeb6c2" font-size="10">${number(value)}</text>`;
+  const text = (x, anchor, value) => `<text x="${x}" y="115" text-anchor="${anchor}" fill="currentColor" font-size="10">${number(value)}</text>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" role="img"><line x1="0" x2="${w}" y1="${base}" y2="${base}" stroke="#5d6673"/>${bars}${text(0, 'start', min)}${text(w, 'end', max)}</svg>`;
 }
 
@@ -110,7 +111,7 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
     return {
       id: 'layer',
       type: 'select',
-      label: t('Layer'),
+      label: t('Vector layer'),
       value: layerId(),
       options: list.map((layer) => ({ value: layer.id, label: hub.nameOf(layer) })),
       hint: !list.length
@@ -255,7 +256,7 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
     const id = layerId();
     const def = syncEdit(id);
     const form = forms.edit;
-    if (!def) return { open: true, note: t('Rename a field, change its type or delete it.'), fields: [layerField(true)], message: { kind: 'info', text: t('This layer has no fields yet: "Add Field" makes one.') } };
+    if (!def) return { open: true, note: t('Rename a field, change its type or delete it.'), fields: [layerField(true)], message: id ? { kind: 'info', text: t('This layer has no fields yet: "Add Field" makes one.') } : null };
     const { lost } = convert(id, form);
     const error = fieldNameError(form.name, hub.fieldsOf(id).filter((name) => name !== form.field));
     return {
@@ -359,7 +360,7 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
         layerField(true),
         { id: 'field', type: 'select', label: t('Field to fill'), value: form.field, options: id ? [...defsOf(id).map(fieldOption), { value: '@name', label: t('Name') }] : [] },
         { id: 'template', type: 'select', label: t('Common calculations'), value: TEMPLATES.some(([value]) => value === form.expression) ? form.expression : '', options: [{ value: '', label: t('Choose …') }, ...TEMPLATES.map(([value, label]) => ({ value, label: t(label) }))] },
-        { id: 'expression', type: 'text', label: `${form.field === '@name' ? t('Name') : form.field} =`, value: form.expression, submit: 'run', placeholder: '[A] + [B]' },
+        { id: 'expression', type: 'text', label: form.field === '@name' ? `${t('Name')} =` : def ? `${form.field} =` : t('Expression'), value: form.expression, submit: 'run', placeholder: '[A] + [B]' },
         insert('insert', t('Field or geometry value'), [
           ...(id ? hub.fieldsOf(id) : []).map((name) => ({ value: `[${name}]`, label: name, group: t('Fields') })),
           ...VALUES.map(([value, label]) => ({ value, label: `${t(label)} – ${value}`, group: t('From the geometry') })),
@@ -433,7 +434,7 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
       ],
     };
     const rows = id ? rowsOf(id, form.selected) : [];
-    if (!rows.length) return { ...view, message: { kind: 'info', text: t('The layer has no features yet.') } };
+    if (!rows.length) return { ...view, message: id ? { kind: 'info', text: t('The layer has no features yet.') } : null };
     const def = defOf(id, form.field);
     const values = rows.map(({ feature }) => fieldValue(feature, form.field));
     const filled = values.filter((value) => !isEmpty(value));
@@ -460,10 +461,11 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
       rows.forEach(({ feature }, i) => {
         const raw = fieldValue(feature, form.group);
         const key = isEmpty(raw) ? '' : cellText(defOf(id, form.group), raw);
-        byGroup.set(key, [...(byGroup.get(key) || []), values[i]]);
+        if (!byGroup.has(key)) byGroup.set(key, []);
+        byGroup.get(key).push(values[i]);
       });
       view.list = {
-        title: t('By {field}', { field: form.group === '@name' ? t('Name') : form.group }),
+        title: `${t('By {field}', { field: form.group === '@name' ? t('Name') : form.group })}${byGroup.size > MAX_GROUPS ? ` · ${t('first {shown} of {count}', { shown: MAX_GROUPS, count: formatNumber(byGroup.size) })}` : ''}`,
         empty: '',
         items: [...byGroup].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).slice(0, MAX_GROUPS).map(([key, list]) => {
           const part = numeric ? numberStats(list) : null;
@@ -477,9 +479,9 @@ export function initAttributeTables({ hub, editor, workspace, publish, connect, 
       };
     } else if (!numeric)
       view.list = {
-        title: t('Most frequent values'),
+        title: `${t('Most frequent values')}${counts.length > MAX_VALUES ? ` · ${t('first {shown} of {count}', { shown: MAX_VALUES, count: formatNumber(counts.length) })}` : ''}`,
         empty: t('(empty)'),
-        items: counts.slice(0, 20).map(([value, count]) => ({ id: cellText(def, value), title: `${nameOf(value)} · ${formatNumber(count)}`, click: 'pick-value' })),
+        items: counts.slice(0, MAX_VALUES).map(([value, count]) => ({ id: cellText(def, value), title: `${nameOf(value)} · ${formatNumber(count)}`, click: 'pick-value' })),
       };
     return view;
   }

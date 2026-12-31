@@ -17,13 +17,13 @@ export const defaultVip = () => ({ threshold: '', window: '3', degree: '1' });
 export const metres = (value, digits = 2) => `${formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits })} m`;
 const count = (value) => formatNumber(value, { maximumFractionDigits: 0 });
 
-/** Schwellenwert (häufig), Fenster und Grad der Regression (nur im Pop-up). */
+/** Schwellenwert (häufig), Fenster und Grad der Regression (erweitert). */
 export const vipFields = (vip) => [
   {
     id: 'vip:threshold',
     type: 'text',
     lazy: true,
-    label: t('Threshold of the VIP method (m; empty = automatic)'),
+    label: t('Threshold of the VIP method (m)'),
     value: vip.threshold,
     placeholder: t('automatic'),
     title: t('How much a point must differ from its neighbours to stay. Smaller = more points and more detail, larger = fewer points and a smoother surface.'),
@@ -107,11 +107,11 @@ export function pointFields(state, cloud) {
     vip: t('Very Important Points: a point stays when its height differs enough from the height estimated by local regression from its neighbours.'),
     tolerance: t('Adds points until the TIN is nowhere further than the Z tolerance from the input.'),
   };
-  const tolerance = plain(state, 'tolerance', t('Z tolerance (m; empty = automatic)'), t('Automatic: 1 % of the height range.'), t('automatic'), t('The largest height difference allowed between the result and the input. Smaller = more accurate, more points, longer calculation.'));
+  const tolerance = plain(state, 'tolerance', t('Z tolerance (m)'), t('Automatic: 1 % of the height range.'), t('automatic'), t('The largest height difference allowed between the result and the input. Smaller = more accurate, more points, longer calculation.'));
   const most = plain(state, 'maxPoints', t('Maximum number of points'), cellLayer(state) ? t('If there are more, the ones with the largest deviation stay. With cells as a layer at most {max}.', { max: count(MAX_FACES) }) : t('If there are more, the ones with the largest deviation stay (at most {max} million).', { max: number(MAX_NODES / 1e6) }), '1500000', t('Upper limit so that the result stays fast. It only takes effect when the selection would keep more points.'));
   const edge = thiessen
-    ? plain(state, 'maxEdge', t('Largest distance to the point (m; empty = automatic)'), '', t('automatic'), t('Places further from the nearest point stay empty. Advantage: gaps and the outer edge do not get a height that nobody measured.'))
-    : plain(state, 'maxEdge', t('Longest triangle edge (m; empty = automatic)'), '', t('automatic'), t('Leaves out triangles with longer edges. Advantage: gaps, lakes and the outer edge are not bridged with invented surface.'));
+    ? plain(state, 'maxEdge', t('Largest distance to the point (m)'), '', t('automatic'), t('Places further from the nearest point stay empty. Advantage: gaps and the outer edge do not get a height that nobody measured.'))
+    : plain(state, 'maxEdge', t('Longest triangle edge (m)'), '', t('automatic'), t('Leaves out triangles with longer edges. Advantage: gaps, lakes and the outer edge are not bridged with invented surface.'));
   edge.hint = cloud ? t('Larger gaps in the point cloud stay empty. Automatic: {n} times the median point distance.', { n: number(thiessen ? EDGE_FACTOR / 2 : EDGE_FACTOR) }) : t('Gaps (NoData) in the raster stay empty. Automatic: no further limit.');
   return [
     {
@@ -141,14 +141,14 @@ export const resultFields = (state) => [
   { id: 'name', type: 'text', label: t('Output name (temporary layer)'), value: state.name, placeholder: state.method === 'thiessen' ? t('Thiessen') : 'TIN' },
 ];
 
-/** Seltene Einstellungen (nur im Pop-up des Werkzeugs). */
+/** Seltene Einstellungen (Abschnitt "Erweiterte Einstellungen"). */
 export const rareFields = (state, cloud) => [
-  advanced(plain(state, 'rasterRes', cloud ? t('Cell size of the raster (m; empty = point spacing)') : t('Cell size of the height raster (m; empty = as the input)')), ''),
+  advanced(plain(state, 'rasterRes', cloud ? t('Cell size of the raster (m)') : t('Cell size of the height raster (m)'), '', cloud ? t('point spacing') : t('as the input')), ''),
   advanced(plain(state, 'zFactor', t('Z factor'), t('Heights times this factor, e.g. 0.3048 for feet. Thresholds apply to the heights of the input.'), '1'), '1'),
-  advanced(plain(state, 'spike', t('Remove outliers: difference to the neighbours over (m; empty = none)'), cloud ? t('Compared with the median height of the neighbouring points.') : t('Compared with the median height of the neighbouring cells; an outlier gets this median.'), '–', t('Removes single wrong heights (birds, reflections, matching errors) before the points are selected. Advantage: VIP and Z tolerance would otherwise treat exactly these points as important.')), ''),
-  ...(state.method === 'thiessen' ? [] : [advanced(plain(state, 'maxSlope', t('Steepest triangle (°; empty = none)'), '', '–', t('Leaves out steeper triangles, e.g. house walls and the vertical sides of trees.')), '')]),
+  advanced(plain(state, 'spike', t('Remove outliers: difference to the neighbours over (m)'), cloud ? t('Compared with the median height of the neighbouring points.') : t('Compared with the median height of the neighbouring cells; an outlier gets this median.'), t('no limit'), t('Removes single wrong heights (birds, reflections, matching errors) before the points are selected. Advantage: VIP and Z tolerance would otherwise treat exactly these points as important.')), ''),
+  ...(state.method === 'thiessen' ? [] : [advanced(plain(state, 'maxSlope', t('Steepest triangle (°)'), '', t('no limit'), t('Leaves out steeper triangles, e.g. house walls and the vertical sides of trees.')), '')]),
 ];
-export const transparencyField = ({ transparency }) => advanced({ id: 'transparency', type: 'number', label: t('Transparency of the result (%)'), value: transparency, min: 0, max: 95, step: 5 }, 0);
+export { transparencyField } from './environment.js';
 
 /** Ein gemeinsames Feld übernehmen; false, wenn es keines ist. */
 export function setTinField(state, id, value) {

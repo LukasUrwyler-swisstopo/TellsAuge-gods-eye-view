@@ -63,9 +63,9 @@ export function createEditTinTool(ctx, { createWorker = () => new Worker(new URL
       fields: [
         { id: 'tin', type: 'select', label: t('TIN to edit'), value: state.tinId, options: list.map(({ id, name }) => ({ value: id, label: name })), hint: list.length ? '' : t('No visible TIN: create one with "TIN" in the DEM raster or DEM point cloud tools.') },
         ...fields,
-        // Erweitert (nur im Pop-up des Werkzeugs).
+        // Erweitert (Abschnitt "Erweiterte Einstellungen").
         ...(any(EXTENDS) ? [advanced({ id: 'extend', type: 'check', label: t('Extend the TIN beyond its edge'), value: state.extend }, false)] : []),
-        ...(any(TYPED) ? [advanced(plain('step', t('Largest distance of the nodes along the line (m; empty = only its vertices)')), '')] : []),
+        ...(any(TYPED) ? [advanced(plain('step', t('Largest distance of the nodes along the line (m)'), '', t('only its vertices')), '')] : []),
       ],
       busy,
       progress: null,

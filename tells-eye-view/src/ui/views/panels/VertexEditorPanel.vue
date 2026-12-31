@@ -20,7 +20,7 @@ function onFocus(event, row) {
   <div class="tool-pane vertex-editor" data-tool-pane="vertex-editor">
     <p class="tool-pane-note">{{ view?.hint }}</p>
     <template v-if="view?.rows">
-      <label class="draw-export-field">
+      <label class="draw-export-field" :title="t('Coordinate system of the numbers you enter or read.')">
         <span>{{ t('Coordinate system') }}</span>
         <select :value="view.system" @change="act('setVertexSystem', $event.target.value)">
           <option v-for="option in view.systems" :key="option.value" :value="option.value">{{ option.label }}</option>

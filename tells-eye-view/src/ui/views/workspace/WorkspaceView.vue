@@ -6,12 +6,13 @@ import { useDisplayStore } from '../../stores/display.js';
 import { useWorkspaceStore } from '../../stores/workspace.js';
 import AttributeChartDocument from './AttributeChartDocument.vue';
 import AttributeTableDocument from './AttributeTableDocument.vue';
+import DataCubeDocument from './DataCubeDocument.vue';
 import MapLayoutDocument from './MapLayoutDocument.vue';
 import ProfileDocument from './ProfileDocument.vue';
 import StacMonitorView from './StacMonitorView.vue';
 import StacPhotoView from './StacPhotoView.vue';
 
-// Fläche eines aktiven Registers (Höhenprofil, STAC-Monitor, Karte, Attributtabelle) über der
+// Fläche eines aktiven Registers (Höhenprofil, STAC-Monitor, Karte, Attributtabelle, Data Cube) über der
 // Karte; "Normal" (oder Esc) zeigt wieder die Karte.
 const workspace = useWorkspaceStore();
 const { tabs, active } = storeToRefs(workspace);
@@ -37,6 +38,7 @@ const map = computed(() =>
       <AttributeTableDocument v-else-if="tab.kind === 'attribute-table'" :key="tab.id" :layer-id="tab.layerId" />
       <AttributeChartDocument v-else-if="tab.kind === 'attribute-chart'" :key="tab.id" />
       <MapLayoutDocument v-else-if="map" :map="map" />
+      <DataCubeDocument v-else-if="tab.kind === 'data-cube'" :key="tab.id" :cube-id="tab.id" />
       <StacPhotoView v-else-if="tab.kind === 'stac-photo' && tab.photo" :key="tab.photo.href" :photo="tab.photo" :title="tab.title" />
       <p v-else class="gev-workspace-empty">{{ t('This tab has no content any more.') }}</p>
     </section>

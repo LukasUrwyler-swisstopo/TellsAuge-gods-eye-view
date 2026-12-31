@@ -1,6 +1,8 @@
 import { applyEdit, rasterizeTin, tinBox, tinStats } from './tinEdit.js';
 import { createRasterSource } from './tinRaster.js';
 import { buildTin } from './tin.js';
+import { buildBrep } from './brepModel.js';
+import { edgesOfTin } from './wireModel.js';
 
 /**
  * @file Die Aufträge der TIN-Werkzeuge, im Worker (tin.worker.js) ausgeführt:
@@ -8,7 +10,8 @@ import { buildTin } from './tin.js';
  * - `raster:start`, `raster:block`, `raster:finish`: TIN aus einem Höhenraster;
  *   Beide verbessern das TIN auf Wunsch mit Punkten, Linien und Polygonen (`edits`);
  * - `edit`: ein TIN mit einer oder mehreren Eingaben (`edits`) bearbeiten, auf Wunsch mit neu gerechnetem Höhenraster;
- * - `raster`: das Höhenraster eines TIN.
+ * - `raster`: das Höhenraster eines TIN;
+ * - `wire`, `brep`: 3D-Kantenmodell bzw. 3D-BRep (ebene Flächen) aus Punkten.
  * @module gisTools/tinSession
  */
 
@@ -85,6 +88,14 @@ export function createTinSession() {
       return { tin: data, reports, stats: tinStats(data), grid: grid && rasterFor(data, grid) };
     },
     raster: ({ tin, grid }) => rasterFor(tin, grid),
+    wire({ points, options }, onProgress) {
+      const { tin, stats } = build(points, { ...options, onProgress });
+      return { model: edgesOfTin(tin), stats };
+    },
+    brep({ points, options, brep }, onProgress) {
+      const { tin } = build(points, { ...options, onProgress: (value) => onProgress(0.3 * value) });
+      return buildBrep(tin, { ...brep, strict: Boolean(options.ring), onProgress: (value) => onProgress(0.3 + 0.7 * value) });
+    },
   };
   return { run: (task, payload, onProgress = () => {}) => tasks[task](payload, onProgress) };
 }
