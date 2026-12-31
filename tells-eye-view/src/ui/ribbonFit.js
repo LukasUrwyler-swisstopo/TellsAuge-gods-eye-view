@@ -2,23 +2,28 @@
 // Fenster, wechseln die Werkzeuggruppen von rechts nach links zuerst auf
 // kleine Schaltflächen (Symbol und Name, drei je Spalte), danach auf reine
 // Symbole (der Name bleibt als Tooltip und für Screenreader); reicht auch das
-// nicht, kürzt sich die Gruppenbeschriftung. Wird das Fenster
+// nicht, stehen die Symbole dreizeilig, und erst zuletzt kürzt sich die
+// Gruppenbeschriftung: Ein Thema soll am Namen erkennbar bleiben. Wird das Fenster
 // wieder breiter, kehren sie zur grossen Form zurück. Die Darstellung steht in
-// arcgis.css (.ribbon-compact / .ribbon-icons / .ribbon-tight).
+// arcgis.css (.ribbon-compact / .ribbon-icons / .ribbon-dense / .ribbon-tight).
 
-/** Gruppen, die schrumpfen dürfen; "Viewer" und "Projektion/Modell" bleiben gross. */
+/** Gruppen, die schrumpfen dürfen; "Viewer" und "CRS/Modell" bleiben gross. */
 export const RIBBON_FIT_GROUPS = Object.freeze([
   'project-ribbon',
   'view-ribbon',
   'data-ribbon',
   'location-bar',
-  'analysis-ribbon',
-  'heights-ribbon',
-  'pointcloud-ribbon',
-  'simulation-ribbon',
   'selection-ribbon',
   'create-features-ribbon',
   'attributes-ribbon',
+  'vector-ribbon',
+  'analysis-ribbon',
+  'heights-ribbon',
+  'pointcloud-ribbon',
+  'models-ribbon',
+  'change-ribbon',
+  'simulation-ribbon',
+  'workflow-ribbon',
   'create-ribbon',
 ]);
 /** Kleine Schaltflächen je Spalte. */
@@ -38,7 +43,7 @@ const ALWAYS_SMALL = new Set(['project-ribbon']);
  */
 const KEEP_LARGE = new Set(['data-ribbon']);
 export const baseLevel = (count, id = '') => (!KEEP_LARGE.has(id) && (count > MAX_LARGE_TOOLS || ALWAYS_SMALL.has(id)) ? 2 : 0);
-export const RIBBON_SIZES = Object.freeze(['large', 'compact', 'icons', 'tight']);
+export const RIBBON_SIZES = Object.freeze(['large', 'compact', 'icons', 'dense', 'tight']);
 
 const toolCount = (el) =>
   el.id === 'location-bar'
@@ -47,7 +52,7 @@ const toolCount = (el) =>
 
 /**
  * Die Reihenfolge der Schritte für Gruppen von links nach rechts: zuerst jede
- * Gruppe von rechts her klein, dann von rechts her nur Symbole, zuletzt schmale Titel. Eine Gruppe
+ * Gruppe von rechts her klein, dann von rechts her nur Symbole, dann dreizeilig, zuletzt schmale Titel. Eine Gruppe
  * mit nur einem Werkzeug ("Teilen") überspringt "klein": das spart nichts.
  * @template T
  * @param {T[]} groups
@@ -56,16 +61,17 @@ const toolCount = (el) =>
  */
 export function ribbonFitSteps(groups, count = () => 2) {
   const rightToLeft = [...groups].reverse();
-  return [1, 2, 3].flatMap((level) =>
+  return [1, 2, 3, 4].flatMap((level) =>
     rightToLeft.filter((group) => level >= 2 || count(group) > 1).map((group) => ({ group, level })),
   );
 }
 
-/** Setzt eine Gruppe auf eine Grösse (0 gross, 1 klein, 2 nur Symbole, 3 dazu schmaler Titel). */
+/** Setzt eine Gruppe auf eine Grösse (0 gross, 1 klein, 2 nur Symbole, 3 dreizeilig, 4 dazu schmaler Titel). */
 export function applyRibbonSize(el, level) {
   el.classList.toggle('ribbon-compact', level >= 1);
   el.classList.toggle('ribbon-icons', level >= 2);
-  el.classList.toggle('ribbon-tight', level >= 3);
+  el.classList.toggle('ribbon-dense', level >= 3);
+  el.classList.toggle('ribbon-tight', level >= 4);
   if (level >= 1) {
     const rows = level === 2 ? ICON_ROWS : RIBBON_ROWS;
     el.style.setProperty('--ribbon-rows', String(rows));
@@ -110,14 +116,19 @@ export function attachRibbonFit(dock, { margin = 8, win = globalThis.window } = 
         // Visuelle Reihenfolge (CSS order), nicht die im DOM.
         list.sort((a, b) => a.offsetLeft - b.offsetLeft);
         const kept = list.filter((el) => KEEP_LARGE.has(el.id));
-        const steps = [...ribbonFitSteps(list.filter((el) => !kept.includes(el)), toolCount), ...ribbonFitSteps(kept, toolCount)];
+        const others = ribbonFitSteps(list.filter((el) => !kept.includes(el)), toolCount);
+        // Gekürzte Themennamen erst, wenn auch "Daten" nur noch Symbole zeigt.
+        const steps = [...others.filter(({ level }) => level < 4), ...ribbonFitSteps(kept, toolCount), ...others.filter(({ level }) => level === 4)];
         for (const { group, level } of steps) {
           if (level <= baseLevel(toolCount(group), group.id)) continue;
+          const before = group.offsetWidth;
           applyRibbonSize(group, level);
-          if (fits()) break;
+          // Dreizeilig ohne Gewinn (der Titel gibt die Breite vor): grössere Symbole behalten.
+          if (level === 3 && group.offsetWidth >= before) applyRibbonSize(group, 2);
+          else if (fits()) break;
         }
       }
-      // "Projektion/Modell" (eigenes Element) steht rechts neben "Projekt" und "Ansicht" (arcgis.css).
+      // "CRS/Modell" (eigenes Element) steht rechts neben "Projekt" und "Ansicht" (arcgis.css).
       const before = list.filter((el) => ['project-ribbon', 'view-ribbon'].includes(el.id)).reduce((sum, el) => sum + (el.offsetWidth || 0), 0);
       if (before) win.document?.documentElement?.style.setProperty('--agp-before-projection-w', `${before}px`);
       lastWidth = dock.offsetWidth;

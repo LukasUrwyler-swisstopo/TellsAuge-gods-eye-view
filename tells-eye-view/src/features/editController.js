@@ -93,6 +93,8 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   let shape = 'polygon';
   let snapping = true;
   let session = null;
+  /** Offene Frage "Edits speichern?": {next}, was danach folgt; sonst null. */
+  let ending = null;
   /** Skizze: Punkte [Länge, Breite] und der Punkt unter dem Zeiger. */
   let sketch = [];
   let cursor = null;
@@ -238,7 +240,10 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
   function createFeatureLayer() {
     const { geometry, name } = forms.create;
     if (!(geometry in FEATURE_CLASSES)) return;
-    if (session) finishEdit(true);
+    if (session) {
+      endEdit(createFeatureLayer);
+      return;
+    }
     if (!startEdit(hub.createLayer({ name: name.trim(), geometry }).id, { fresh: true })) return;
     forms.create = { geometry: '', name: '' };
     say('ok', t('"{name}" is ready for editing: choose "Draw" in "Create/Edit Features" to add features.', { name: hub.nameOf(layerOf()) }));
@@ -301,7 +306,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
       actions: [
         ...(list.some((feature) => /^Multi/.test(feature.geometry.type)) ? [{ id: 'explode', label: t('Split multipart'), icon: 'call_split', title: t('Every part of the selected features becomes a feature of its own') }] : []),
         { id: 'discard', label: t('Discard changes'), icon: 'restart_alt', disabled: !session.undo.length && !session.fresh },
-        { id: 'save', label: t('Finish editing'), icon: 'check', primary: true },
+        { id: 'save', label: t('Save and finish'), icon: 'check', primary: true },
       ],
     };
   }
@@ -449,11 +454,15 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
         polygons: features().some((feature) => kindOf(feature.geometry) === 'polygon'),
         count: features().length,
       },
+      // Frage beim Beenden (EditEndDialog.vue).
+      ending: ending && session ? { name: hub.nameOf(layerOf()), fresh: session.fresh } : null,
       // Layer mit Stift im Contents Pane (RowSublayers.vue).
       editable: hub.layers().filter((layer) => !layer.locked).map((layer) => layer.id),
       snapping,
       selected: hub.selectionCount(),
       selectable: selectableLayers().length > 0,
+      // Vektor- und Tabellen-Layer im Contents Pane: ohne sie sind die Attribut-Werkzeuge aus.
+      layerCount: hub.layers().length,
       vertexEditor: vertexEditor(),
       panes: { 'create-feature': createPane(), 'start-edit': editPane(), 'select-location': locationPane(), 'select-attributes': attributePane() },
     });
@@ -502,6 +511,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     const { layerId, before, wasAdopted, fresh, sourceId, undo } = session;
     if (EDIT_TOOLS.includes(tool)) setTool(null);
     session = null;
+    ending = null;
     say(null);
     if (!keep) {
       if (fresh) {
@@ -515,6 +525,37 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     }
     present();
   }
+
+  /**
+   * Von Hand beendet (Start Editing abgewählt, anderer Layer): Mit Änderungen
+   * zuerst fragen, ob sie bleiben (EditEndDialog.vue). `next` folgt nach dem Ende.
+   */
+  function endEdit(next = null) {
+    if (session?.undo.length) {
+      cancelSketch();
+      ending = { next };
+      present();
+      return;
+    }
+    finishEdit(true);
+    next?.();
+  }
+  /** Antwort auf die Frage: 'save', 'discard' oder weiter editieren. */
+  function answerEnd(choice) {
+    if (!ending) return;
+    const { next } = ending;
+    ending = null;
+    if (!session || !['save', 'discard'].includes(choice)) {
+      present();
+      return;
+    }
+    const name = hub.nameOf(layerOf());
+    finishEdit(choice === 'save');
+    if (choice === 'save') toast(t('Changes in "{name}" saved.', { name }));
+    next?.();
+  }
+  /** Einen Layer zum Editieren wählen; ein anderer in Bearbeitung wird zuerst beendet. */
+  const chooseEdit = (id) => (session && session.layerId !== id ? endEdit(id ? () => startEdit(id) : null) : startEdit(id));
 
   /** Eine Änderung ausführen und im Verlauf merken. */
   function commit(next, select = null, change = {}) {
@@ -976,6 +1017,8 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
 
   // ── Tastatur ──
   function onKey(event) {
+    // Die Frage "Edits speichern?" hat die Tastatur.
+    if (ending) return;
     if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
     const control = event.ctrlKey || event.metaKey;
     if (session && control && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())) {
@@ -1172,7 +1215,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
       if (field === 'geometry' && value in FEATURE_CLASSES) forms.create.geometry = value;
       else if (field === 'name') forms.create.name = String(value).slice(0, 120);
     } else if (field === 'layer') {
-      startEdit(value);
+      chooseEdit(value);
       return;
     } else if (field === 'layerName') hub.renameLayer(session?.layerId, value);
     else if (field === 'shape') chooseShape(value);
@@ -1340,6 +1383,7 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
     // Der bearbeitete Layer wurde entfernt oder ausgeblendet.
     if (session && !hub.get(session.layerId)) {
       session = null;
+      ending = null;
       if (EDIT_TOOLS.includes(tool)) {
         setTool(null);
         return;
@@ -1350,7 +1394,9 @@ export function initFeatureEditor({ viewer, hub, overlay, publish, connect, toas
 
   const needsSession = (run) => (...args) => (session ? run(...args) : undefined);
   const disconnect = connect({
-    startFeatureEdit: (id) => startEdit(id),
+    startFeatureEdit: chooseEdit,
+    endFeatureEdit: () => endEdit(),
+    answerFeatureEditEnd: answerEnd,
     stopFeatureEdit: (keep = true) => finishEdit(keep),
     setFeatureTool(next) {
       if (next === tool) return setTool(null);

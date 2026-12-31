@@ -11,6 +11,8 @@ import { initMap2d } from '../map2d/map2dView.js';
 import { createClipAreas } from '../gisTools/clipAreas.js';
 import { initPerimeterName } from '../gisTools/perimeterName.js';
 import { initGisTools } from '../gisTools/index.js';
+import { toolName } from '../ui/ribbonNames.js';
+import { dsmDiffForm } from '../ui/toolForms.js';
 import { createSourcePainter } from '../simulation/floodView.js';
 import { initActiveLayerSettings } from '../settings/activeLayerSettings.js';
 import { drawOrder } from '../ui/layerPanel.js';
@@ -60,6 +62,7 @@ import { initAttributeTables } from '../features/attributeController.js';
 import { FEATURE_LAYERS_ID, padBox } from '../features/featureLayersLayer.js';
 import { ANALYSIS_LAYER_ID } from '../gisTools/analysisLayer.js';
 import { zoomToExtent } from '../ui/zoomToLayer.js';
+import { viewExtent } from '../geoprocessing/assets.js';
 import { builtinDescriptor } from '../ui/layerPanel/builtinDescriptor.js';
 import { initViewHistory } from '../ui/viewHistory.js';
 import { initAssetsInView } from '../time/assetsInView.js';
@@ -359,6 +362,7 @@ export function createApplicationTools({
       map2d,
       annotations: clipAreas,
       publish: geoPublisher('dsmDiff'),
+      onResult: ({ view, ...result }) => gisTools.recipes.recordDiff({ ...result, fields: dsmDiffForm(view).fields }),
       connect: connectDisplay,
     }),
     initSwipeTool({
@@ -409,10 +413,12 @@ export function createApplicationTools({
     map2d,
     publish: (id, view) => displayStore.publishGisTool(id, view),
     publishExport: (view) => displayStore.publishGeo('exportDialog', view),
+    publishBatch: (view) => displayStore.publishGeo('batch', view),
     connect: connectDisplay,
     toast,
     // STAC-Suche: Shapefile, GeoJSON und KML wie lokale Dateien.
     importFiles: (files) => localFiles?.importFiles(files),
+    toolLabel: toolName,
     showPerimeter: (area) => perimeterPainter?.show(area),
     showFloodMarks: (marks) => floodPainter?.show(marks),
     flashBox: (box, options) => (box ? flashPainter?.show(box, options) : flashPainter?.cancel()),
@@ -615,6 +621,8 @@ export function createApplicationTools({
     connect: connectDisplay,
     // Lokale COG (.tif) und COPC (.laz) gehen an "Importierte Layer".
     route: localImportRoute({ dataManager, toast: showToast }),
+    // Grosse Shapefiles und GeoPackages: nur, was im Kartenausschnitt liegt.
+    viewBox: () => (map2d?.active ? map2d.viewExtent?.()?.wgs84 : viewExtent(viewer)?.wgs84) ?? null,
   });
   defer(() => geoFileImport?.destroy());
   // Lokale Vektordateien auch für Symbology, Selection und Edit Features.
@@ -684,6 +692,7 @@ export function createApplicationTools({
       annotations,
       files: geoFileImport,
       profiles: geoTools[1],
+      recipes: gisTools.recipes,
       fetchImpl: (...args) => globalThis.fetch(...args),
     },
     display: displayStore,

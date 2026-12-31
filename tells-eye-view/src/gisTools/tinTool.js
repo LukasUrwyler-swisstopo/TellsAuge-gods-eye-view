@@ -15,7 +15,7 @@ import { CLASS_FILTERS, frameText, refreshClouds } from './pointCloudTools.js';
 import { EDGE_FACTOR, MAX_NODES, createThinner } from './tin.js';
 
 /**
- * @file Ribbon ▸ DEM-PointCloud Tools ▸ TIN: aus den Punkten einer
+ * @file Ribbon ▸ TIN & 3D-Modelle ▸ TIN aus Punktwolke: aus den Punkten einer
  * Punktwolke (GLAMOS, Rapid Mapping, Import) ein Dreiecksnetz (Delaunay) oder
  * Thiessen-Polygone, im Kartenausschnitt, in einem Perimeter oder für die ganze
  * Punktwolke. Ergebnis: das TIN als bearbeitbarer Layer (analysisLayer.js) bzw. die
@@ -90,7 +90,7 @@ export function createTinTool(ctx, { createWorker = () => new Worker(new URL('./
   function present() {
     if (!state) {
       ctx.annotations?.release?.(ID);
-      ctx.publish(ID, { open: false, icon: 'change_history', startLabel: t('New TIN') });
+      ctx.publish(ID, { open: false, icon: 'hub', startLabel: t('New TIN') });
       return;
     }
     const cloud = cloudOf();

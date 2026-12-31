@@ -155,6 +155,7 @@ export async function captureProject(app) {
     diffs,
     results,
     profiles: app.profiles?.snapshot?.() ?? [],
+    recipes: app.recipes?.snapshot?.() ?? [],
   };
 }
 
@@ -211,6 +212,7 @@ export async function restoreProject(app, state, { onProgress = () => {} } = {})
   await attempt('settings', () => app.settings.set(state.settings ?? {}));
   await attempt('display', () => app.shell?.shareLinkManager?.applyViewHash?.(state.display, (view) => app.shell.applyStartupDefaults(view)));
   await attempt('draw order', () => app.drawOrder.restore(state.drawOrder));
+  await attempt('recipes', () => app.recipes?.restore?.(state.recipes));
   await attempt('clock', () => (state.clock?.live === false && Number.isFinite(state.clock.time) ? app.clock.seek(state.clock.time) : app.clock.goLive()));
 
   const imports = moduleOf(dataManager, IMPORTED_LAYERS_ID);

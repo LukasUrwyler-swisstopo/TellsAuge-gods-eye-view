@@ -9,7 +9,7 @@ import { heightRange, placeModel } from './splatLayer.js';
 import { EDGE_FACTOR, MAX_NODES, createThinner } from './tin.js';
 
 /**
- * @file Ribbon ▸ DEM-PointCloud Tools ▸ 3D-BRep (Boundary Representation): aus
+ * @file Ribbon ▸ TIN & 3D-Modelle ▸ 3D-BRep (Boundary Representation): aus
  * einer Punktwolke werden ebene, geschlossene Polygone, die an gemeinsamen
  * Kanten zusammenstossen (brepModel.js): Dachflächen, Wände, Böschungen. Auf
  * Wunsch schliessen Wände und eine Grundfläche die Hülle zum Körper.

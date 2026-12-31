@@ -8,7 +8,7 @@ import { tinInfo, tinRows } from './tinFields.js';
 import { EDIT_ROLES, TYPED, additionsAbout, createTinAdditions, reportText } from './tinInputs.js';
 
 /**
- * @file Ribbon ▸ Create/Edit Features ▸ Edit TIN: ein TIN aus dem Contents Pane mit Punkten,
+ * @file Ribbon ▸ TIN & 3D-Modelle ▸ Edit TIN: ein TIN aus dem Contents Pane mit Punkten,
  * Bruchkanten und Polygonen bearbeiten, wie "Edit TIN" und der TIN-Editor in
  * ArcGIS Pro (hart/weich; Replace, Erase, Clip, Tag-Werte). Linien, Punkte und Polygone sind
  * einzeln oder zusammen wählbar (tinInputs.js) und gelten als ein Schritt. Rechnung: tinEdit.js
@@ -61,7 +61,7 @@ export function createEditTinTool(ctx, { createWorker = () => new Worker(new URL
       open: true,
       note: t('Changes a TIN of the Contents Pane with points, breaklines and polygons. The height raster of the TIN follows; every step can be undone.'),
       fields: [
-        { id: 'tin', type: 'select', label: t('TIN to edit'), value: state.tinId, options: list.map(({ id, name }) => ({ value: id, label: name })), hint: list.length ? '' : t('No visible TIN: create one with "TIN" in the DEM raster or DEM point cloud tools.') },
+        { id: 'tin', type: 'select', label: t('TIN to edit'), value: state.tinId, options: list.map(({ id, name }) => ({ value: id, label: name })), hint: list.length ? '' : t('No visible TIN: create one with "TIN from raster" or "TIN from point cloud".') },
         ...fields,
         // Erweitert (Abschnitt "Erweiterte Einstellungen").
         ...(any(EXTENDS) ? [advanced({ id: 'extend', type: 'check', label: t('Extend the TIN beyond its edge'), value: state.extend }, false)] : []),

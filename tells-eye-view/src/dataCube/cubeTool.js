@@ -20,7 +20,7 @@ import { MAX_FLOW_POINTS, azimuthOf, flowArrows, flowHigh, flowPairs, flowSpan }
 import { areaText, cubeWarnings, flowFailure, flowText, imageNote, num, percent, resultStyles, spanText, volumeText, zChange, zName, zRate, zText, zUnit } from './cubeText.js';
 
 /**
- * @file Ribbon ▸ Analyse ▸ 4D Data Cube (x, y, z, t): Assets der
+ * @file Ribbon ▸ Veränderung ▸ 4D Data Cube (x, y, z, t): Assets der
  * eingeschalteten Layer im Ausschnitt wählen, auf ein gemeinsames Gitter
  * bringen und als Zeitreihe je Zelle auswerten. Ergebnisse: Layer und
  * Zeitanimation in der Karte, der Würfel selbst im Register "Data Cube – NAME"
@@ -250,7 +250,7 @@ export function createDataCubeTool(ctx, { createWorker = () => new Worker(new UR
     const { cube } = state;
     ctx.publish(ID, {
       open: true,
-      note: t('Stacks surveys of the same place to a data cube (x, y, z, t): every cell becomes a time series. Shows and measures change – height with DSM rasters, appearance with aerial images – as animation, statistics, layers and report.'),
+      note: t('Stacks surveys of the same place to a data cube (x, y, z, t): every cell becomes a time series. Shows and measures change – height with DSM rasters, appearance with aerial images – as animation, statistics, layers and report. The finished cube can be exported as NetCDF.'),
       fields: [
         ...(cube ? playbackFields(cube) : []),
         assetField(),
@@ -302,7 +302,7 @@ export function createDataCubeTool(ctx, { createWorker = () => new Worker(new UR
         ...(runner.busy ? [{ id: 'cancel', label: t('Cancel') }] : []),
         ...(cube && !runner.busy
           ? [
-              { id: 'play', label: timer ? t('Stop') : t('Play on the map'), icon: timer ? 'pause' : 'play_arrow' },
+              { id: 'play', label: timer ? t('Stop') : t('Play in the Map-Viewer'), icon: timer ? 'pause' : 'play_arrow' },
               { id: 'cube', label: t('Open the cube'), icon: 'view_in_ar' },
               { id: 'report', label: t('Show report'), icon: 'query_stats' },
             ]
@@ -322,11 +322,11 @@ export function createDataCubeTool(ctx, { createWorker = () => new Worker(new UR
   function playbackFields(cube) {
     const { epochs } = slices(cube);
     return [
-      { id: 'frame', type: 'range', label: t('Time step on the map'), value: Math.min(state.frame, epochs.length - 1), min: 0, max: epochs.length - 1, step: 1, output: epochs[Math.min(state.frame, epochs.length - 1)].label },
+      { id: 'frame', type: 'range', label: t('Time step in the Map-Viewer'), value: Math.min(state.frame, epochs.length - 1), min: 0, max: epochs.length - 1, step: 1, output: epochs[Math.min(state.frame, epochs.length - 1)].label },
       {
         id: 'show',
         type: 'segmented',
-        label: t('Show on the map'),
+        label: t('Show in the Map-Viewer'),
         value: state.show,
         options: [{ value: 'change', label: t('Change since the first') }, { value: 'value', label: zName(cube.z) }, ...(cube.images ? [{ value: 'image', label: t('Aerial image') }] : []), ...(cube.flow ? [{ value: 'flow', label: t('Flow speed') }] : [])],
       },
@@ -394,7 +394,9 @@ export function createDataCubeTool(ctx, { createWorker = () => new Worker(new UR
       return;
     }
     const { length } = slices(state.cube).epochs;
+    // Am Ende von vorne; noch keine Scheibe gezeigt: mit dem gewählten Zeitpunkt beginnen.
     if (state.frame >= length - 1) state.frame = -1;
+    else if (!state.cube.slice) state.frame -= 1;
     const step = () => {
       showSlice((state.frame + 1) % length);
       present();
@@ -723,7 +725,11 @@ export function createDataCubeTool(ctx, { createWorker = () => new Worker(new UR
         return undefined;
       } else if (id === 'assetsAll' || id === 'assetsNone') for (const asset of usable()) state.choice.set(asset.id, id === 'assetsAll');
       else if (id === 'assetsYear') onePerYear();
-      else if (id === 'play' && state.cube) play();
+      else if (id === 'play' && state.cube) {
+        // Nach der Rechnung liegt das Register des Würfels vorne: zum Map-Viewer wechseln.
+        if (!timer) tabs().activate(null);
+        play();
+      }
       else if (id === 'cube' && state.cube) openCube(state.cube);
       else if (id === 'report' || id === 'reportClose') state.reportOpen = id === 'report';
       else if (id === 'copy' && state.cube) copyCsv(state.cube);

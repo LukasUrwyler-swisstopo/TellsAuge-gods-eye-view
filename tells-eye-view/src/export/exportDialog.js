@@ -11,6 +11,7 @@ import { writeGeoTiffBands, writeGeoTiffStreamed } from './geotiff.js';
 import { boxOfGeometries, gdalItems, layerMetadata, pamText, qmdText, resolveAbout } from './layerMetadata.js';
 import { toKml } from './kml.js';
 import { shapefileFiles } from './shapefile.js';
+import { writeGeoPackage } from './geopackage.js';
 import { zipStored } from './zip.js';
 import {
   ascText,
@@ -53,6 +54,7 @@ export const RASTER_FORMATS = Object.freeze([
 ]);
 export const VECTOR_FORMATS = Object.freeze([
   { id: 'geojson', label: msg('GeoJSON') },
+  { id: 'gpkg', label: msg('GeoPackage (.gpkg)') },
   { id: 'shp', label: msg('Shapefile (ZIP)') },
   { id: 'kml', label: msg('KML (Google Earth, WGS 84)'), wgs84: true },
   { id: 'gpx', label: msg('GPX (GPS, WGS 84)'), wgs84: true },
@@ -702,6 +704,8 @@ export function initExportDialog({ publish, saver, viewArea = () => null, areas 
     switch (state.format) {
       case 'geojson':
         return [{ name: `${name}.geojson`, bytes: textBytes(geoJsonText(projected, target.epsg, digits)), type: 'application/geo+json' }, qmd];
+      case 'gpkg':
+        return [{ name: `${name}.gpkg`, bytes: writeGeoPackage([{ name: d.title || name, features: projected }], { epsg: target.epsg, name: target.name || `EPSG:${target.epsg}`, wkt: prj }), type: 'application/geopackage+sqlite3' }, qmd];
       case 'kml':
         return [{ name: `${name}.kml`, bytes: textBytes(toKml(features.map((f) => ({ ...f, color: f.color || 'primary' })), { name: d.title, created: new Date().toISOString() })), type: 'application/vnd.google-earth.kml+xml' }, qmd];
       case 'gpx':

@@ -1,7 +1,7 @@
 // STAC-Suche: gezeichneter Perimeter (nur intern, KML), zuerst nach Format gefiltert.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPerimeter, itemTouches } from './stacPerimeter.js';
+import { createPerimeter, createPerimeterPainter, itemTouches } from './stacPerimeter.js';
 import { FORMATS, formatsOf } from './stacApi.js';
 import { createStacSearchTool } from './stacSearchTool.js';
 
@@ -139,4 +139,19 @@ test('STAC-Suche im Perimeter: Format, dann Perimeter; Abbrechen und Aufheben', 
   } finally {
     tool.close();
   }
+});
+
+test('Umriss: ein gewähltes Polygon leuchtet kurz auf, der Such-Perimeter bleibt', () => {
+  let run = null;
+  let stopped = 0;
+  const painter = createPerimeterPainter({ refresh() {}, later: (next) => ((run = next), 1), stop: () => (stopped += 1) });
+  painter.show({ ring: TRIANGLE, brief: true });
+  assert.equal(painter.active(), true);
+  run();
+  assert.equal(painter.active(), false);
+  run = null;
+  painter.show({ ring: TRIANGLE });
+  assert.equal(run, null, 'ohne Ende');
+  assert.equal(painter.active(), true);
+  assert.equal(stopped, 2, 'die Uhr davor ist angehalten');
 });

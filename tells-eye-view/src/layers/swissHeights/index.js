@@ -377,6 +377,8 @@ export function createSwissHeightLayer(
     bbox: [...SWISS_EXTENT],
     bands: 1,
     dataDate: null,
+    /** Aufnahmejahre in LV95-Rechtecken (DSM-Qualität). */
+    years: (boxes) => mosaic.years(boxes),
     fetchImpl,
     about,
   });

@@ -68,7 +68,7 @@ test('jeder Schweizer Layer hat Kurzbeschrieb und Steckbrief mit Bezugssystem', 
 
 test('Werkzeuge: nur Ribbon-Werkzeuge, die es gibt; unbekannte Layer bleiben leer', () => {
   const ribbon = read('./ribbonTools.js');
-  for (const id of CONTEXT_TOOLS) assert.match(ribbon, new RegExp(`id: '${id}'`), id);
+  for (const id of CONTEXT_TOOLS) assert.match(ribbon, new RegExp(`(id: |gisTool\\()'${id}'`), id);
   for (const id of [...SWISS_LAYERS, 'flights', 'satellites', 'radio'])
     for (const tool of layerContextFacts(id).tools) assert.ok(CONTEXT_TOOLS.includes(tool), `${id}: ${tool}`);
   assert.deepEqual(layerContextFacts('ch-rm-dsm-raster').tools.includes('dsm-diff'), true);

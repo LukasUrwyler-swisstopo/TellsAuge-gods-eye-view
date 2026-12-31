@@ -28,7 +28,7 @@ import { crsSync } from '../data/crsRegistry.js';
 import { DEFAULT_DIFF_OPACITY, DSM_DIFF_LAYER_ID, formatVolume } from './dsmDiffLayer.js';
 
 /**
- * @file Werkzeug "DSM-Differenz" (Ribbon ▸ Geoverarbeitung).
+ * @file Werkzeug "DSM-Differenz" (Ribbon ▸ Veränderung).
  *
  * Im Bereich "Werkzeuge" (DsmDiffPanel.vue): DSM-1 und DSM-2 aus allen
  * DSM-Rastern der Spezialbefliegungen (alle Jahre, GLAMOS und Rapid Mapping)
@@ -52,11 +52,14 @@ export function initDsmDiffTool({
   dataManager,
   map2d = null,
   annotations = null,
-  publish,
+  publish: show,
+  onResult = () => {},
   connect,
   index = sharedSpecialFlightIndex(),
   fetchImpl: baseFetch = (...args) => globalThis.fetch(...args),
 }) {
+  let shown = null;
+  const publish = (view) => show((shown = view));
   const imports = () => dataManager.layers.get(IMPORTED_LAYERS_ID)?.module ?? null;
   // Lesen wie die Importe: lokale Dateien und signierte Adressen.
   const fetchImpl = (url, init) => (imports()?.fetch ? imports().fetch(url, init) : baseFetch(url, init));
@@ -510,6 +513,8 @@ export function initDsmDiffTool({
     const a = assetById(job.aId);
     const b = assetById(job.bId);
     if (!a || !b || a.id === b.id) return;
+    // Die Angaben dieses Laufs, für die Aufnahme eines Rezepts (workflow/recipeTool.js).
+    const given = shown;
     // Der aktuelle Ausschnitt (nicht der beim Öffnen des Dialogs).
     job.extent = viewNow() ?? job.extent;
     job.stage = 'busy';
@@ -607,6 +612,7 @@ export function initDsmDiffTool({
           },
           { name: outputName, opacity: 1 - job.transparency / 100 },
         ) ?? null;
+      if (job.resultId !== null) onResult({ view: given, id: job.resultId, name: outputName });
       await dataManager.setEnabled(DSM_DIFF_LAYER_ID, true, { origin: 'user' });
       openLayerGroup(TEMP_GROUP_KEY);
       const { stats } = result;

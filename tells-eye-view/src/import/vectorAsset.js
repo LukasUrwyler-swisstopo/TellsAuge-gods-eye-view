@@ -40,7 +40,7 @@ async function readLimited(response, maxBytes) {
 }
 
 /** Rückrechnung nach WGS 84: LV95 streng, sonst über proj4 (Definition von epsg.io). */
-async function inverseFor(epsg, fetchImpl) {
+export async function inverseFor(epsg, fetchImpl) {
   const own = builtinInverse(epsg);
   if (own) return own;
   if (!epsg) throw new Error(t('The coordinate system of the shapefile is unknown.'));
@@ -66,13 +66,18 @@ function touches([x0, y0, x1, y1], project, [west, south, east, north]) {
  *   keinen Code verrät.
  * @returns {Promise<Array<{name: string, geojson: object, total: number, clipped: boolean}>>}
  */
-export async function shapefileZipToGeoJson(bytes, { view = null, epsg = null, fetchImpl, maxObjects = MAX_IMPORT_ENTITIES, maxPositions = MAX_IMPORT_POSITIONS } = {}) {
+export async function shapefileZipToGeoJson(bytes, options = {}) {
   let entries;
   try {
     entries = await readZipEntries(bytes, { maxInflatedBytes: MAX_UNPACKED_BYTES, filter: (name) => /\.(shp|dbf|prj|cpg)$/i.test(name) });
   } catch (error) {
     throw new Error(t('The ZIP file could not be read.'), { cause: error });
   }
+  return shapefilesToGeoJson(entries, options);
+}
+
+/** Wie `shapefileZipToGeoJson`, mit schon gelesenen Dateien: Name → Inhalt. */
+export async function shapefilesToGeoJson(entries, { view = null, epsg = null, fetchImpl, maxObjects = MAX_IMPORT_ENTITIES, maxPositions = MAX_IMPORT_POSITIONS } = {}) {
   const files = new Map([...entries].map(([name, content]) => [name.toLowerCase(), content]));
   const layers = [...entries.keys()].filter((name) => /\.shp$/i.test(name));
   if (!layers.length) throw new Error(t('The ZIP file holds no shapefile.'));

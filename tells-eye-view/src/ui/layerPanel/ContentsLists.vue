@@ -104,7 +104,7 @@ function chooseEntry(entry) {
         <input type="checkbox" :checked="checked(layer)" :aria-label="`${layer.name} · ${mode.label()}`" :title="mode.label()" @change="set(layer, $event.target.checked)" />
         <button type="button" class="contents-row-name" :title="layer.name" translate="no" @click="choose(layer)">{{ layer.name }}</button>
         <small v-if="contents.tab === 'selection'" :title="t('Selected / shown')">{{ layer.selected }} / {{ layer.shown }}</small>
-        <button v-else-if="contents.tab === 'editing'" type="button" class="contents-row-act" :disabled="layer.locked" :aria-pressed="String(session === layer.id)" :title="session === layer.id ? t('Finish editing') : t('Start editing {name}', { name: layer.name })" :aria-label="session === layer.id ? t('Finish editing') : t('Start editing {name}', { name: layer.name })" @click="session === layer.id ? act('stopFeatureEdit', true) : act('startFeatureEdit', layer.id)">
+        <button v-else-if="contents.tab === 'editing'" type="button" class="contents-row-act" :disabled="layer.locked" :aria-pressed="String(session === layer.id)" :title="session === layer.id ? t('Finish editing') : t('Start editing {name}', { name: layer.name })" :aria-label="session === layer.id ? t('Finish editing') : t('Start editing {name}', { name: layer.name })" @click="session === layer.id ? act('endFeatureEdit') : act('startFeatureEdit', layer.id)">
           <span class="material-symbols-outlined" aria-hidden="true">edit_note</span>
         </button>
         <template v-else-if="contents.tab === 'labeling'">

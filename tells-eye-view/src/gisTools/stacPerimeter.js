@@ -50,13 +50,22 @@ const OUTLINE = [
   [PERIMETER_COLOR, 3.5],
 ];
 
-/** Den Umriss über Globus und 2D-Karte zeigen (features/overlay.js). */
-export function createPerimeterPainter({ refresh }) {
+/** So lange leuchtet ein gewähltes Polygon auf (ms). */
+export const HIGHLIGHT_MS = 1500;
+
+/**
+ * Den Umriss über Globus und 2D-Karte zeigen (features/overlay.js). `brief`: nur
+ * kurz, für Polygone, die selbst ein Layer sind; danach gilt ihre Symbologie.
+ */
+export function createPerimeterPainter({ refresh, later = (run, ms) => setTimeout(run, ms), stop = clearTimeout }) {
   let ring = null;
+  let timer = null;
   return {
     active: () => Boolean(ring),
     show(next) {
+      stop(timer);
       ring = next?.ring ?? null;
+      if (ring && next.brief) timer = later(() => ((ring = null), refresh()), HIGHLIGHT_MS);
       refresh();
     },
     paint(context, surface) {

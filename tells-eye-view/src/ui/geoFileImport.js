@@ -6,6 +6,7 @@ import {
   loadGeoFile,
 } from '../data/geoFileImport.js';
 import { pairCompanions } from '../data/worldFile.js';
+import { expandVectorFiles } from '../import/vectorFiles.js';
 import { formatNumber, t, tn, translateKnown } from '../i18n/index.js';
 import { flyToDataSource } from './flyToDataSource.js';
 
@@ -48,6 +49,7 @@ export function initGeoFileImport({
   publish = () => {},
   connect = () => () => {},
   route = null,
+  viewBox = null,
 }) {
   // A page without the Import control (the Utilities panel omitted, in
   // LayerPanelsView) has no file import.
@@ -265,7 +267,12 @@ export function initGeoFileImport({
     const outcomes = [];
     if (destroyed || !chosen.length) return outcomes;
     // World-File (.tfw …) und .prj gehören zum TIFF mit gleichem Namen.
-    const { files: list, companions, orphans } = pairCompanions(chosen);
+    // GeoPackage und Shapefile werden zuerst zu GeoJSON (import/vectorFiles.js).
+    const own = chosen.some((file) => /\.(gpkg|zip|shp|dbf|cpg)$/i.test(file?.name ?? ''));
+    if (own) setHint(t('Reading {name}…', { name: chosen.length > 1 ? `${chosen[0].name} …` : chosen[0].name }));
+    const expanded = own ? await expandVectorFiles(chosen, { view: viewBox?.() ?? null }) : { files: chosen, failed: [] };
+    for (const { name, error } of expanded.failed) outcomes.push({ name, ok: false, error });
+    const { files: list, companions, orphans } = pairCompanions(expanded.files);
     for (const { name } of orphans) outcomes.push({ name, ok: false, error: t('Choose this file together with its TIFF (same name).') });
     for (const file of list) {
       if (destroyed) break;

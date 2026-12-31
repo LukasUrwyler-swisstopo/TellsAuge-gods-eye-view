@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { t } from '../../i18n/index.js';
-import { contents, hubIdOf, showSymbology } from './contentsState.js';
+import { contents, hubIdOf, showSymbology, symbologyKeyOf } from './contentsState.js';
 import { layerMenu } from './layerMenu.js';
 import { SPECIAL_FLIGHT_LAYERS } from '../../layers/swissSpecialFlights/model.js';
 import { toggleGroup } from './groupState.js';
@@ -24,14 +24,7 @@ const vector = computed(() => {
 });
 
 /** Der Eintrag im Register "Symbology" zu dieser Zeile. */
-const symbologyKey = computed(() => {
-  const { layerId, subId } = target.value || {};
-  if (!layerId) return null;
-  const id = String(subId ?? '').replace(/^file:/, '');
-  const keys = subId ? [`vector:${id}`, `raster:${id}`, `import:${id}`, `result:${id}`, `sub:${layerId}|${id}`] : [`layer:${layerId}`];
-  if (layerId === 'drawings') keys.unshift('vector:drawings');
-  return keys.find((key) => display.activeLayers?.items?.some((item) => item.key === key)) ?? null;
-});
+const symbologyKey = computed(() => symbologyKeyOf(display.activeLayers?.items, target.value?.layerId, target.value?.subId));
 
 /** Werkzeuge, die dieses Höhenraster als Eingang nehmen. */
 const TOOLS = ['hillshade', 'slope-aspect', 'contours', 'zonal-stats'];
@@ -84,7 +77,7 @@ const run = {
   layerFromSelection: () => act('layerFromSelection', vector.value.id),
   onlySelectable: () => act('onlySelectable', vector.value.id),
   edit() {
-    if (display.features?.session?.layerId === vector.value.id) act('stopFeatureEdit', true);
+    if (display.features?.session?.layerId === vector.value.id) act('endFeatureEdit');
     else {
       act('startFeatureEdit', vector.value.id);
       // Eine einzelne Zeichnung (z.B. ein Perimeter) ist gleich ausgewählt.

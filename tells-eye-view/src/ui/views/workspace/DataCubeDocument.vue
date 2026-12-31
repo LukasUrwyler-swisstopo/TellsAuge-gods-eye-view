@@ -259,7 +259,7 @@ onBeforeUnmount(() => {
         <button type="button" :title="t('One band per time step (COG)')" @click="entry.exportFiles('tif')"><span class="material-symbols-outlined" aria-hidden="true">layers</span>GeoTIFF</button>
         <button type="button" :title="t('Time steps, periods, elevation bands and the selected cell, semicolon-separated')" @click="entry.exportFiles('csv', point)"><span class="material-symbols-outlined" aria-hidden="true">table</span>CSV</button>
         <button type="button" :disabled="recording || !videoType || failed" :title="t('Records the animation as seen here')" @click="record"><span class="material-symbols-outlined" aria-hidden="true">movie</span>{{ t('Video') }}</button>
-        <button type="button" @click="entry.showOnMap()"><span class="material-symbols-outlined" aria-hidden="true">map</span>{{ t('Show on the map') }}</button>
+        <button type="button" @click="entry.showOnMap()"><span class="material-symbols-outlined" aria-hidden="true">map</span>{{ t('Show in the Map-Viewer') }}</button>
       </div>
     </header>
     <p v-if="status" class="gev-profile-status" role="status">{{ status }}</p>

@@ -49,6 +49,15 @@ export function openPane(panelId) {
   if (chrome.panels[panelId]?.collapsed !== false) chrome.act('toggle', panelId);
 }
 
+/** Der Eintrag im Register "Symbology" zu einer Zeile, oder null (`items`: settings/activeLayerSettings.js). */
+export function symbologyKeyOf(items, layerId, subId = null) {
+  if (!layerId) return null;
+  const id = String(subId ?? '').replace(/^file:/, '');
+  const keys = subId ? [`vector:${id}`, `raster:${id}`, `import:${id}`, `result:${id}`, `sub:${layerId}|${id}`] : [`layer:${layerId}`];
+  if (layerId === 'drawings') keys.unshift('vector:drawings');
+  return keys.find((key) => items?.some((item) => item.key === key)) ?? null;
+}
+
 let serial = 0;
 /** Das Register "Symbology" öffnen und den Layer darin aufklappen. */
 export function showSymbology(key) {

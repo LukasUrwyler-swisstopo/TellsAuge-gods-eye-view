@@ -81,10 +81,14 @@ export function vectorItems(hub, scopes, ramps) {
       }
     }
     const several = kinds.size > 1;
+    // Wie bei der Füllung: zuerst die Art; ohne Umriss entfallen Farbe, Breite und Transparenz.
     const outline = (s, line) => [
+      { param: 'strokeDash', type: 'select', label: line ? t('Line type') : t('Outline', { context: 'symbology' }), value: s.strokeDash, options: named(DASHES).filter((option) => !line || option.value !== 'none').map((option) => (option.value === 'none' ? { ...option, label: t('No outline') } : option)) },
+      ...(!line && s.strokeDash === 'none' ? [] : strokeControls(s, line)),
+    ];
+    const strokeControls = (s, line) => [
       ...(line && classed ? [] : [{ param: 'strokeColor', type: 'color', label: line ? t('Line colour') : t('Outline colour'), value: s.strokeColor }]),
       { param: 'strokeWidth', type: 'slider', label: line ? t('Line width') : t('Outline width'), min: 0.5, max: 20, step: 0.5, value: s.strokeWidth, text: px(s.strokeWidth) },
-      { param: 'strokeDash', type: 'select', label: line ? t('Line type') : t('Outline type'), value: s.strokeDash, options: named(DASHES).filter((option) => !line || option.value !== 'none') },
       transparency('strokeOpacity', line ? t('Line transparency') : t('Outline transparency'), s.strokeOpacity),
     ];
     if (kinds.has('polygon')) {

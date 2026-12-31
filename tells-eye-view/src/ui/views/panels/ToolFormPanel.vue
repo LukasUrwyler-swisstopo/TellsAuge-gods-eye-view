@@ -85,6 +85,12 @@ function optionBlocks(options = []) {
   <div class="tool-pane" :data-tool-pane="toolId">
     <template v-if="open">
       <p v-if="view.note" class="tool-pane-note">{{ view.note }}</p>
+      <!-- Dasselbe Werkzeug für viele Eingaben (gisTools/batch.js). -->
+      <div v-if="view.batch" class="tool-pane-actions tool-pane-batch">
+        <button type="button" :disabled="view.busy" :title="t('The same calculation for several inputs or polygons, one row each')" @click="display.act('openBatch', toolId, view.fields)">
+          <span class="material-symbols-outlined" aria-hidden="true">table_view</span>{{ t('Batch processing') }}
+        </button>
+      </div>
       <div v-if="hasEnvironment" class="gis-tool-segmented tool-window-tabs" role="tablist">
         <button type="button" role="tab" :aria-selected="String(tab === 'parameter')" :class="{ active: tab === 'parameter' }" @click="tab = 'parameter'">{{ t('Parameters') }}</button>
         <button type="button" role="tab" :aria-selected="String(tab === 'environment')" :class="{ active: tab === 'environment' }" @click="tab = 'environment'">{{ t('Environments') }}</button>

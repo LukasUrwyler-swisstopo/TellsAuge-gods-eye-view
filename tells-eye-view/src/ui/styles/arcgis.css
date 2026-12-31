@@ -305,7 +305,7 @@
       pointer-events: auto;
     }
 
-    /* ── Ribbon-Gruppe "Projektion/Modell" (früher "Navigieren"): Globus-Aktionen ── */
+    /* ── Ribbon-Gruppe "CRS/Modell" (früher "Navigieren"): Globus-Aktionen ── */
     #top-center-actions {
       top: calc(var(--agp-title-h) + 8px);
       /* Rechts neben "Projekt" (Breite: ribbonFit.js); #command-dock lässt den Platz frei. */
@@ -318,7 +318,7 @@
       z-index: 121;
 
       &::after {
-        content: 'Projection/model';
+        content: 'CRS/model';
         position: absolute;
         inset: auto 0 0 0;
         text-align: center;
@@ -409,7 +409,7 @@
          ("Ort / Suche", "Import: Lokal | Online") klappen darüber auf. */
       z-index: 151;
       /* Die Fläche selbst lässt Klicks durch: In ihrer Lücke liegt die Gruppe
-         "Projektion/Modell" (#top-center-actions), eine Ebene tiefer. */
+         "CRS/Modell" (#top-center-actions), eine Ebene tiefer. */
       pointer-events: none;
 
       &::before,
@@ -473,8 +473,8 @@
         content: 'Assistant' !important;
       }
 
-      /* Reihenfolge (Vorgabe von Lukas, 2026-12-27; wie TOOL_GROUPS in
-         ribbonTools.js). Nach "Ansicht" bleibt Platz für "Projektion/Modell"
+      /* Reihenfolge (Vorgabe von Lukas, 2026-12-31; wie TOOL_GROUPS in
+         ribbonTools.js). Nach "Ansicht" bleibt Platz für "CRS/Modell"
          (#top-center-actions: Neigen, Nord, Geoid, Projektion mit Pfeil). Die
          Gruppe "Assistent" ist ausgeblendet. */
       > #view-ribbon {
@@ -494,32 +494,44 @@
         display: none !important;
         order: -6 !important;
       }
-      > #analysis-ribbon {
-        order: -5 !important;
-      }
       > #data-ribbon {
         order: -7 !important;
       }
       > #selection-ribbon {
-        order: -3 !important;
+        order: -5 !important;
       }
       > #create-features-ribbon {
-        order: -2 !important;
+        order: -4 !important;
+      }
+      > #analysis-ribbon {
+        order: -1 !important;
       }
       > #attributes-ribbon {
-        order: -1 !important;
+        order: -3 !important;
       }
       > #heights-ribbon {
         order: 1 !important;
       }
       > #pointcloud-ribbon {
+        order: 2 !important;
+      }
+      > #models-ribbon {
         order: 3 !important;
       }
-      > #simulation-ribbon {
+      > #change-ribbon {
         order: 4 !important;
       }
-      > #create-ribbon {
+      > #simulation-ribbon {
         order: 5 !important;
+      }
+      > #vector-ribbon {
+        order: -2 !important;
+      }
+      > #workflow-ribbon {
+        order: 6 !important;
+      }
+      > #create-ribbon {
+        order: 7 !important;
       }
       > #gev-voice-control {
         display: none !important;
@@ -528,7 +540,7 @@
       /* Gruppen mit Werkzeugen aus Symbol und Name (AnalysisRibbon.vue,
          GeoprocessingRibbon.vue, RasterRibbon.vue, PointCloudRibbon.vue,
          CreateRibbon.vue, DataRibbon.vue). */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon) {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #models-ribbon, #change-ribbon, #simulation-ribbon, #vector-ribbon, #workflow-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon) {
         position: relative;
         flex: 0 0 auto;
         display: flex;
@@ -538,40 +550,9 @@
         padding: 0 12px 18px;
         border-inline-end: 1px solid var(--agp-line);
       }
-      > #analysis-ribbon::after {
-        content: 'Analysis';
-      }
-      > #heights-ribbon::after {
-        content: 'DEM raster tools';
-      }
-      > #pointcloud-ribbon::after {
-        content: 'DEM point cloud tools';
-      }
-      > #simulation-ribbon::after {
-        content: 'Simulations';
-      }
-      > #selection-ribbon::after {
-        content: 'Selection';
-      }
-      > #attributes-ribbon::after {
-        content: 'Attribute table';
-      }
-      > #create-features-ribbon::after {
-        content: 'Create/Edit Features';
-      }
-      > #project-ribbon::after {
-        content: 'Project';
-      }
-      > #view-ribbon::after {
-        content: 'View';
-      }
-      > #create-ribbon::after {
-        content: 'Generate map';
-      }
-      > #data-ribbon::after {
-        content: 'Data';
-      }
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon)::after {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #models-ribbon, #change-ribbon, #simulation-ribbon, #vector-ribbon, #workflow-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon)::after {
+        /* Kurzer Name aus ribbonNames.js; die Erklärung steht im Infotext der Gruppe. */
+        content: attr(data-name);
         position: absolute;
         inset: auto 0 0 0;
         text-align: center;
@@ -650,11 +631,26 @@
         outline: 1px solid var(--agp-blue);
         outline-offset: -2px;
       }
+      /* Zahl am Knopf: neue Befliegungen, Schritte einer Aufnahme. */
+      .analysis-tool:has(> .ribbon-badge) {
+        position: relative;
+      }
+      .ribbon-badge {
+        position: absolute;
+        inset: 0 0 auto auto;
+        min-width: 13px;
+        padding: 0 3px;
+        border-radius: 7px;
+        background: #c0392b;
+        color: #fff;
+        font: 600 9px/13px var(--agp-font);
+        text-align: center;
+      }
 
       /* Adaptives Ribbon (ribbonFit.js): zu schmales Fenster → kleine
          Schaltflächen, drei je Spalte, Symbol links vom Namen (wie ArcGIS Pro).
          Die Gruppenbeschriftung steht dann im Raster und gibt die Mindestbreite. */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #models-ribbon, #change-ribbon, #simulation-ribbon, #vector-ribbon, #workflow-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact {
         display: grid;
         grid-auto-flow: column;
         grid-template-columns: repeat(var(--ribbon-cols, 1), max-content);
@@ -663,7 +659,7 @@
         gap: 1px 2px;
         padding: 2px 8px 0;
       }
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact::after {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #models-ribbon, #change-ribbon, #simulation-ribbon, #vector-ribbon, #workflow-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-compact::after {
         position: static;
         grid-row: calc(var(--ribbon-rows, 3) + 1);
         grid-column: 1 / -1;
@@ -696,7 +692,7 @@
       }
       /* Noch schmaler: nur die Symbole; der Name bleibt für Screenreader und
          steht im Tooltip (title). */
-      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #simulation-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-icons {
+      > :is(#analysis-ribbon, #heights-ribbon, #pointcloud-ribbon, #models-ribbon, #change-ribbon, #simulation-ribbon, #vector-ribbon, #workflow-ribbon, #project-ribbon, #view-ribbon, #selection-ribbon, #create-features-ribbon, #attributes-ribbon, #create-ribbon, #data-ribbon).ribbon-icons {
         padding-inline: 4px;
       }
       .ribbon-icons > .analysis-tool {
@@ -712,7 +708,7 @@
       }
 
       /* Zwei Zeilen: grössere Symbole. */
-      .ribbon-icons:not(.ribbon-tight) .analysis-tool .material-symbols-outlined {
+      .ribbon-icons:not(.ribbon-dense) .analysis-tool .material-symbols-outlined {
         font-size: 20px;
         line-height: 20px;
         height: auto;
@@ -767,6 +763,14 @@
           height: 1px;
           overflow: hidden;
           clip-path: inset(50%);
+        }
+      }
+      /* Schmaleres Fenster: der leere Rand um die grossen Knöpfe des Viewers gibt den Themen rechts Platz. */
+      &:has(> #data-ribbon.ribbon-compact) > #register-ribbon {
+        padding-inline: 4px;
+
+        > .analysis-tool {
+          padding-inline: 4px;
         }
       }
       /* Zuletzt: der Titel gibt die Breite der Gruppe nicht mehr vor. */
@@ -2178,6 +2182,14 @@
       border-radius: 50%;
       background: var(--agp-blue);
     }
+    /* Kurz, was das Thema enthält: die Namen im Ribbon sind knapp. */
+    .tool-catalog-note {
+      overflow: hidden;
+      color: var(--agp-text-dim);
+      font: 400 11.5px/1.3 var(--agp-font);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .tool-catalog-tools {
       display: flex;
       flex-direction: column;
@@ -2743,6 +2755,41 @@
       margin: 0;
       overflow-wrap: anywhere;
     }
+    /* Einträge eines Layers: Ergebnisse, Zeichnungen, Importe. */
+    #layer-context .layer-context-entry {
+      border: 1px solid var(--agp-line);
+      border-radius: 3px;
+    }
+    #layer-context .layer-context-entry > summary {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 26px;
+      padding: 2px 6px;
+      cursor: pointer;
+      list-style: none;
+    }
+    #layer-context .layer-context-entry > summary::-webkit-details-marker {
+      display: none;
+    }
+    #layer-context .layer-context-entry > summary:hover {
+      background: var(--agp-hover);
+    }
+    #layer-context .layer-context-entry-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    #layer-context .layer-context-entry small {
+      color: var(--agp-text-dim);
+    }
+    #layer-context .layer-context-entry[open] > summary .layer-context-chevron {
+      transform: rotate(180deg);
+    }
+    #layer-context .layer-context-entry > :not(summary) {
+      margin: 4px 6px 6px;
+    }
     #layer-context :is(.layer-context-meta, .layer-context-source) {
       margin: 0;
       font-size: 11px;
@@ -3218,40 +3265,13 @@
   :root[data-ui-theme='arcgis']:lang(de)
     body:not(.cockpit-mode, .mobile-shell, .ui-clean-view, .recording-mode) {
     #top-center-actions::after {
-      content: 'Projektion/Modell';
+      content: 'CRS/Modell';
     }
     #command-dock > #location-bar::after {
       content: 'Suche' !important;
     }
     #command-dock > #gev-voice-control::after {
       content: 'Assistent' !important;
-    }
-    #command-dock > #analysis-ribbon::after {
-      content: 'Analyse';
-    }
-    #command-dock > #project-ribbon::after {
-      content: 'Projekt';
-    }
-    #command-dock > #view-ribbon::after {
-      content: 'Ansicht';
-    }
-    #command-dock > #attributes-ribbon::after {
-      content: 'Attributtabelle';
-    }
-    #command-dock > #heights-ribbon::after {
-      content: 'DEM-Raster Tools';
-    }
-    #command-dock > #pointcloud-ribbon::after {
-      content: 'DEM-PointCloud Tools';
-    }
-    #command-dock > #simulation-ribbon::after {
-      content: 'Simulationen';
-    }
-    #command-dock > #create-ribbon::after {
-      content: 'Karte generieren';
-    }
-    #command-dock > #data-ribbon::after {
-      content: 'Daten';
     }
     #data-toggles::before {
       content: 'Darstellungsreihenfolge';

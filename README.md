@@ -16,12 +16,14 @@ wählen, Layer einschalten, durch die Jahre gehen, rechnen, exportieren.
 | **Daten finden** | [STAC-Suche](#stac-suche) über 29 ausgewählte Anbieter und die öffentlichen Kataloge des STAC Index, zusammen über 8000 Collections¹. Das Nächste steht zuerst. DEM, DGM, DOM oder Höhenmodell liefern dieselben Treffer, ebenso Orthofoto, DOP oder Luftbild |
 | **Höhen der ganzen Schweiz** | swissALTI3D (Gelände) und swissSURFACE3D (Oberfläche) als landesweite Raster mit 0.5 m Auflösung, direkt in allen Raster-Werkzeugen |
 | **17 Jahre Spezialbefliegungen** | Gletscher (GLAMOS) und Naturereignisse (Rapid Mapping) seit 2009: Orthofotos, Oberflächenmodelle und Punktwolken auf einer Zeitachse |
-| **Veränderung messen** | DSM-Differenz, Höhenprofil über alle Jahre, Zeitreihe an einem Punkt mit Trend, Zonenstatistik mit Volumen |
+| **Veränderung messen** | [Co-Registrierung, Volumen mit ±, Änderungsflächen, M3C2, Massenbilanz](#veränderung-auswerten), DSM-Differenz, Höhenprofil über alle Jahre, Zeitreihe an einem Punkt mit Trend, Zonenstatistik |
+| **Abläufe wiederholen** | [Rezept](#rezept-und-neue-befliegungen): Rechenschritte aufnehmen und mit der nächsten Befliegung wiederholen; Hinweis, wenn es im eigenen Gebiet neue Aufnahmen gibt |
 | **Naturgefahren simulieren** | [Hochwasser](#hochwasser) mit aktuellen Messwerten von BAFU und MeteoSchweiz; [Bergsturz](#bergsturz) mit 3D-Animation von Sturzmasse, Blöcken und Staub. In der Schweiz und [weltweit](#simulieren-ausserhalb-der-schweiz) |
 | **TIN erstellen und bearbeiten** | [TIN](#tin) aus Höhenraster (VIP, Z-Toleranz) oder Punktwolke, Symbology mit Punkten, Höhenlinien, Kanten und Oberfläche, [Edit TIN](#edit-tin) |
 | **Punktwolken auswerten** | COPC im Browser: rastern, [TIN](#tin) (Delaunay, Thiessen), Dichte und Klassen, Querprofil, virtuelle Punktwolke. [In 3D zeigen](#punktwolken-in-3d-splatting-kantenmodell-brep) als Splatting, Kantenmodell oder BRep |
 | **Arbeiten wie im Desktop-GIS** | Contents Pane, Attributtabelle, Selektion nach Lage und Attribut, Editieren mit Fangen, Symbolisierung, 2D-Karte in LV95 und weiteren Projektionen |
-| **Ergebnisse weitergeben** | Berichte als PDF, Karten mit LV95-Netz, Export als COG, GeoTIFF, Shapefile, GeoJSON, DXF, LAS und weitere, mit Metadaten für QGIS |
+| **Genauigkeit prüfen** | [DSM-Qualität](#dsm-qualität): RMSE, NMAD, 95-%-Wert, Lageversatz und Kontrollpunkte als QC-Bericht |
+| **Ergebnisse weitergeben** | [Ereignisdossier](#ereignisdossier) und Berichte als PDF, Karten mit LV95-Netz, Export als COG, GeoTIFF, Shapefile, GeoPackage, GeoJSON, DXF, LAS und weitere, mit Metadaten für QGIS |
 
 <sub>¹ Zählung vom 29.12.2026: 106 von 133 Katalogen antworteten, mit 8236 Collections. Davon sind
 616 Höhendaten von 32 Anbietern und 1026 Orthophotos und Luftbilder von 23 Anbietern. Die Kataloge
@@ -69,7 +71,9 @@ Layer je Produkt, eine Zeitachse über alle Befliegungen und LV95 / LN02 als Bez
 - [Werkzeuge](#werkzeuge)
   - [STAC-Suche](#stac-suche)
   - [Hochwasser](#hochwasser) und [Bergsturz](#bergsturz), auch [weltweit](#simulieren-ausserhalb-der-schweiz)
-  - [4D Data Cube xyzt](#4d-data-cube-xyzt): Zeitreihen aus DSM-Rastern und Luftbildern
+  - [DSM-Qualität](#dsm-qualität)
+  - [Veränderung auswerten](#veränderung-auswerten), [Ereignisdossier](#ereignisdossier), [Rezept und neue Befliegungen](#rezept-und-neue-befliegungen)
+  - [4D Data Cube](#4d-data-cube): Zeitreihen aus DSM-Rastern und Luftbildern
   - [Höhenprofil](#höhenprofil), [DSM-Differenz](#dsm-differenz), [TIN](#tin), [Edit TIN](#edit-tin)
   - [Punktwolken in 3D: Splatting, Kantenmodell, BRep](#punktwolken-in-3d-splatting-kantenmodell-brep)
   - [Aufbau der Werkzeuge](#aufbau-der-werkzeuge), [Perimeter und Ergebnisse](#perimeter-und-ergebnisse)
@@ -148,7 +152,7 @@ Automatik ersetzt sie nicht mehr, auch nicht nach dem Herauszoomen und zurück i
 Die Werkzeuge stehen im Ribbon (Layout ArcGIS Pro) und im Bereich **Werkzeuge**. Ein neues
 Werkzeug schliesst das vorherige.
 
-| Ribbon-Gruppe | Werkzeug | Was es macht |
+| Ribbon-Thema | Werkzeug | Was es macht |
 |---|---|---|
 | Projekt | **Projekt speichern unter** | Layer, Einstellungen, Kamera, Zeichnungen und temporäre Ergebnisse in eine Datei (`.tellsauge`) speichern, ohne API-Keys |
 | | **Projekt öffnen** | Eine solche Datei öffnen und den gespeicherten Stand wieder darstellen |
@@ -156,38 +160,55 @@ Werkzeug schliesst das vorherige.
 | | **Projekt schliessen** | Tell’s Auge beenden; fragt vorher, ob das Projekt gespeichert werden soll |
 | Ansicht | **Bookmarks** | Die aktuelle Ansicht als Bookmark speichern, auf eigene Bookmarks zoomen (Dropdown) |
 | | **Ort / Koordinaten** | Einen Ort nach Namen suchen, zu vorgegebenen Orten springen (ganze Schweiz, Regionen, Städte, Gletscher) oder Koordinaten in WGS 84, LV95 oder LV03 eingeben und hinfliegen |
-| Projektion/Modell, Viewer | | Globus oder 2D-Karte (LV95 und andere), weitere Map-Viewer, Basemap |
-| Daten | **Importieren** | Eigene Dateien laden, auch per Drag & Drop: GeoTIFF und COG, TIFF mit World-File (`.tfw`, dazu `.prj`), COPC, GeoJSON, KML, KMZ, GPX; dazu Online-Daten |
+| CRS/Modell, Viewer | | Globus oder 2D-Karte (LV95 und andere), weitere Map-Viewer, Basemap |
+| Daten | **Importieren** | Eigene Dateien laden, auch per Drag & Drop: GeoTIFF und COG, TIFF mit World-File (`.tfw`, dazu `.prj`), COPC, GeoJSON, GeoPackage, Shapefile (`.zip` oder lose Dateien), KML, KMZ, GPX; dazu Online-Daten |
 | | **Exportieren** | Die Layer des Contents Pane exportieren: Koordinatensystem, Höhensystem (LN02, ellipsoidisch), Ausdehnung, Format, nur selektierte Features; STAC-Dateien auch unverändert oder als GDAL/PDAL-Skript für den Ausschnitt |
 | | **STAC-GLAMOS/RM** | Register «STAC - Item/Asset»: die Collection der Spezialbefliegungen kontrollieren: filtern, prüfen, herunterladen, hinzoomen |
 | | **STAC-Suche** | STAC-Kataloge weltweit durchsuchen und Assets direkt als Layer laden, siehe [STAC-Suche](#stac-suche) |
+| Selection | | Features von Hand, **nach Attribut** oder **nach Lage** auswählen (schneiden, berühren, innerhalb, enthalten, Abstand; Begriffe nach OGC Simple Features / DE-9IM, mit einstellbarer Toleranz) |
+| Create/Edit Features | | Eigene Layer anlegen, zeichnen und bearbeiten, mit Fangen an Stützpunkten und Kanten |
+| Attribute | | Attribute ansehen, Felder bearbeiten und berechnen, Statistik als Grafik. Aktiv, sobald ein Vektorlayer im Contents Pane steht |
+| Vector | **Puffer** | Umkreis um Punkte, Linien und Polygone, einzeln oder verschmolzen; negativ verkleinert Polygone |
+| | **Zuschneiden** | Einen Layer mit Polygonen zuschneiden, innen oder aussen |
+| | **Verschneiden** | Zwei Polygon-Layer kombinieren (Schnitt, Vereinigung, nur in einem der beiden), mit den Attributen beider |
+| | **Auflösen** | Polygone mit gleichem Attributwert zusammenfassen |
 | Analyse | **Data-Info** | Einen Datensatz anklicken: Quelle, Stand, Befliegung, Links zum STAC-Item |
 | | **Info-XYZ** | Einen Punkt anklicken: Koordinaten (LV95, WGS 84) und Höhe (LN02) |
 | | **Messen** | Strecke oder Fläche, jeder Wert mit seinem Bezugssystem (siehe [Methoden](#bezugssysteme-und-methoden)) |
 | | **Swipe** | Links und rechts einer verschiebbaren Linie vergleichen, auf dem Globus und in 2D: je Seite alle eingeschalteten Layer frei kombinierbar, dazu eine einzelne Aufnahme |
-| | **4D Data Cube xyzt** | Aufnahmen mehrerer Jahre als Würfel aus Lage, Wert und Zeit: Animation, Änderung, Trend, Volumen, Bericht ([mehr](#4d-data-cube-xyzt)) |
-| Selection | | Features von Hand, **nach Attribut** oder **nach Lage** auswählen (schneiden, berühren, innerhalb, enthalten, Abstand; Begriffe nach OGC Simple Features / DE-9IM, mit einstellbarer Toleranz) |
-| Create/Edit Features | | Eigene Layer anlegen, zeichnen und bearbeiten, mit Fangen an Stützpunkten und Kanten |
-| | **Edit TIN** | TIN mit Punkten, Bruchkanten und Polygonen ändern (hart/weich, Replace, Erase, Clip), mit Rückgängig |
-| Attributtabelle | | Attribute ansehen, Felder bearbeiten und berechnen, Statistik als Grafik |
-| DEM-Raster Tools | **Hillshade** | Reliefschattierung mit wählbarem Sonnenstand, auch multidirektional |
+| DEM | **Hillshade** | Reliefschattierung mit wählbarem Sonnenstand, auch multidirektional |
 | | **Neigung & Exposition** | Neigung in Grad oder Prozent, Exposition in Grad |
-| | **DSM-Differenz** | DSM-1 minus DSM-2 (DoD) als temporärer Layer: zwei Befliegungen, swissALTI3D, swissSURFACE3D oder eigene Raster |
-| | **Höhenprofil** | Gelände und die DSM aller Jahre entlang einer Linie, mit Kennzahlen, PDF und CSV |
 | | **Höhenlinien** | Aus einem Höhenraster im Ausschnitt oder in einem Polygon |
-| | **Punkt-Höhen-Zeitreihe** | Höhe eines Punkts in allen Befliegungen, mit Trend (Sen) und Signifikanz |
+| | **Höhenprofil** | Gelände und die DSM aller Jahre entlang einer Linie, mit Kennzahlen, PDF und CSV |
 | | **Zonenstatistik** | Höhen, Fläche und Volumen in einem Polygon, auch gegen ein Referenz-DSM; Bericht als Pop-up und PDF mit Kennzahlen (NMAD, Perzentile), Histogramm, Anteilen je Höhenklasse, Karte und Methode |
-| | **TIN** | TIN aus einem DSM- oder DTM-Raster: wichtige Punkte nach VIP und/oder Z-Toleranz |
-| DEM-PointCloud Tools | **Punktwolke rastern** | DSM, tiefster oder mittlerer Punkt oder Punktdichte je Zelle |
-| | **TIN** | Dreiecksnetz (Delaunay) oder Thiessen-Polygone mit Schwellenwerten, auf Wunsch mit VIP-Auswahl: TIN, Höhenraster und Flächen als Layer |
+| | **Rasterrechner** | Eigene Formel mit bis zu vier Rastern, z. B. `if(abs(A - B) > 1, A - B, nodata)` |
+| | **Sichtbarkeit** | Was man von einem oder mehreren Punkten aus sieht, mit Erdkrümmung und Refraktion |
+| | **Fliesswege & Einzugsgebiet** | Gerinne mit Ordnung nach Strahler; Einzugsgebiet zu einem gewählten Punkt |
+| | **DSM-Qualität** | Prüft ein DSM gegen swissSURFACE3D, amtliche Fixpunkte und eigene GNSS-Punkte, mit QC-Bericht ([mehr](#dsm-qualität)) |
+| PointCloud | **Punktwolke rastern** | DSM, tiefster oder mittlerer Punkt oder Punktdichte je Zelle |
+| | **Bodenfilter (DTM)** | Gelände (DTM) aus einer Punktwolke ohne Klassen, dazu die Höhe von Bäumen und Gebäuden (nDSM) |
+| | **Virtuelle Punktwolke** | Alle Punktwolken im Ausschnitt als VPC für QGIS und PDAL |
+| | **Statistik, Querprofil** | Dichte, Höhen und Klassen in einem Polygon; Schnitt entlang einer Linie |
+| TIN · 3D | **TIN aus Raster** | TIN aus einem DSM- oder DTM-Raster: wichtige Punkte nach VIP und/oder Z-Toleranz |
+| | **TIN aus Punktwolke** | Dreiecksnetz (Delaunay) oder Thiessen-Polygone mit Schwellenwerten, auf Wunsch mit VIP-Auswahl: TIN, Höhenraster und Flächen als Layer |
+| | **Edit TIN** | TIN mit Punkten, Bruchkanten und Polygonen ändern (hart/weich, Replace, Erase, Clip), mit Rückgängig |
 | | **3D-Splatting** | Jeder Punkt als kleine, ausgerichtete Scheibe: die Punktwolke als geschlossene Oberfläche, ohne Dreiecksnetz |
 | | **3D-Kantenmodell** | Die Kanten eines Objekts als Linien im Raum, verdeckte Kanten sichtbar |
 | | **3D-BRep** | Ebene, geschlossene Polygone mit gemeinsamen Kanten und Ecken, auf Wunsch als geschlossener Körper mit Volumen |
-| | **Statistik, Querprofil** | Dichte, Höhen und Klassen in einem Polygon; Schnitt entlang einer Linie |
-| | **Virtuelle Punktwolke** | Alle Punktwolken im Ausschnitt als VPC für QGIS und PDAL |
-| Simulationen | **Hochwasser** | Wasser aus Quellen oder Regen über einem Höhenmodell: Tiefe, Geschwindigkeit, Intensität, Ankunftszeit |
+| Change | **Co-Registrierung** | Ein Höhenmodell in Lage und Höhe auf ein zweites ausrichten, bevor man sie vergleicht |
+| | **DSM-Differenz** | DSM-1 minus DSM-2 (DoD) als temporärer Layer: zwei Befliegungen, swissALTI3D, swissSURFACE3D oder eigene Raster |
+| | **Volumen mit Unsicherheit** | Volumenänderung in einem Polygon mit 95-%-Bereich |
+| | **Änderungsflächen** | Findet und umrandet, was sich verändert hat, mit Fläche und Volumen je Polygon |
+| | **Punktwolken vergleichen (M3C2)** | Zwei Punktwolken direkt vergleichen, senkrecht zur Oberfläche; für steile Wände und Überhänge |
+| | **Gletscher-Massenbilanz** | Gletscher: Höhen- und Massenänderung je Höhenstufe, in m Wasseräquivalent |
+| | **Punkt-Höhen-Zeitreihe** | Höhe eines Punkts in allen Befliegungen, mit Trend (Sen) und Signifikanz |
+| | **4D Data Cube** | Aufnahmen mehrerer Jahre als Würfel aus Lage, Wert und Zeit: Animation, Änderung, Trend, Volumen, Bericht, Export als NetCDF ([mehr](#4d-data-cube)) |
+| Sim | **Hochwasser** | Wasser aus Quellen oder Regen über einem Höhenmodell: Tiefe, Geschwindigkeit, Intensität, Ankunftszeit |
 | | **Bergsturz** | Fels- oder Gletscherabbruch: Reichweite, Mächtigkeit, Geschwindigkeit, Ablagerung, 3D-Animation |
-| Karte generieren | **Karte erstellen** | Druckbare Karte (A4/A3) mit LV95-Koordinatennetz, als PDF |
+| Workflow | **Rezept** | Rechenschritte aufnehmen und mit anderen Eingängen wiederholen |
+| | **Neue Befliegungen** | Gebiete beobachten; meldet neue Aufnahmen von swisstopo |
+| Layout | **Karte erstellen** | Druckbare Karte (A4/A3) mit LV95-Koordinatennetz, als PDF |
+| | **Ereignisdossier** | Ein Klick: Bilder vorher und nachher, Höhenänderung, Profil und Volumen als PDF |
 
 Im Pane «Werkzeuge» stehen je Werkzeug die häufigsten Einstellungen. Das Symbol links neben
 dem Namen öffnet das Werkzeug als Fenster mit **allen** Einstellungen: Register «Parameter» und,
@@ -204,6 +225,15 @@ Definitionsabfrage, Symbolisierung, «Export Data» (öffnet *Daten › Exportie
 sich nur ausschalten, nicht entfernen. Die **Layer-Eigenschaften** sind in Register geordnet:
 Allgemein, Quelle, Ausdehnung (WGS 84 und LV95), Koordinatensystem (Lage und Höhe mit EPSG) und
 je nach Layer weitere wie Felder und Metadaten.
+
+**Kontext.** Das Register rechts erklärt jeden eingeschalteten Layer: was er zeigt, seine Einträge
+(Ergebnisse, Zeichnungen, Importe) mit Eingabe, Methode und Bezugssystem, den aktuellen Stand mit
+Legende und die passenden Werkzeuge. Von dort geht es direkt zu «Auf Layer zoomen»,
+«Symbolisierung» und «Eigenschaften».
+
+**Editieren beenden.** Ein zweiter Klick auf *Start Editing* beendet die Sitzung. Wurde etwas geändert,
+fragt die App «Edits speichern?»: *Speichern* behält die Änderungen, *Verwerfen* stellt den Layer
+so her, wie er beim Start war. Esc führt zurück zum Editieren.
 
 **Panes.** Die Breite lässt sich am Rand ziehen; geschlossene Register am rechten Rand lassen
 sich verschieben.
@@ -321,6 +351,25 @@ Einstellung, erscheint ihre Erklärung. Dazu gilt überall:
 - Fortschritt, Meldung und Knöpfe bleiben unten sichtbar. Fehlt noch etwas, steht dort der nächste Schritt.
 - **Abbrechen** beendet eine Rechnung, ohne das Formular zu schliessen.
 
+### Stapelverarbeitung (Batch)
+
+Der Knopf **Stapelverarbeitung (Batch)** oben im Werkzeug öffnet eine Tabelle mit einer Zeile je
+Berechnung. Es gibt ihn bei den Werkzeugen, die ohne weitere Klicks in die Karte rechnen (Vector, DEM ohne
+Höhenprofil, PointCloud ohne Querprofil und VPC, TIN · 3D ohne Edit TIN, Change ohne Zeitreihe und Data Cube).
+
+- **Zeilen anlegen:** Das Listensymbol im Spaltenkopf öffnet eine Auswahl; je angekreuztem Wert entsteht
+  eine Zeile. Auf Wunsch wird jeder neue Wert mit allen Zeilen kombiniert, z. B. 3 Raster × 5 Polygone.
+  Der Pfeil daneben schreibt den Wert der ersten Zeile in alle übrigen. Höchstens 100 Zeilen.
+- **Für alle Zeilen** gelten die «Umgebungen» (Rechensystem, Resampling, Fangraster, gültige Werte, je nach
+  Werkzeug) und die weiteren Einstellungen unter der Tabelle, dazu ein Text vor jedem Ergebnisnamen.
+- **Rechnen:** Die Zeilen laufen nacheinander, mit demselben Code wie ein einzelner Lauf. Ein Fehler betrifft
+  nur seine Zeile. Geänderte und fehlgeschlagene Zeilen rechnen beim nächsten Start neu, fertige nicht.
+- **Kennzahlen als CSV** schreibt die Kennzahlen aller Zeilen in eine Tabelle, bei der Zonenstatistik
+  z. B. Fläche, Mittel und Volumen je Polygon.
+
+Polygone müssen vorher gezeichnet sein; «Listen neu lesen» holt später gezeichnete dazu. Der Stapel gilt,
+bis das Fenster geschlossen wird, und steht nicht in der Projektdatei.
+
 ### Perimeter und Ergebnisse
 
 - **Zuschneiden:** Jedes Werkzeug, das Raster oder Punktwolken flächig auswertet, bietet die
@@ -328,12 +377,85 @@ Einstellung, erscheint ihre Erklärung. Dazu gilt überall:
   ausgegeben werden nur Daten innerhalb des Polygons.
 - **Gezeichnete Perimeter sind Layer:** Die App fragt nach einem Namen und legt den Perimeter unter
   *Temporäre Layer › Zeichnungen* ab. Dort lässt er sich umbenennen, bearbeiten, exportieren und
-  in jedem anderen Werkzeug wieder verwenden.
+  in jedem anderen Werkzeug wieder verwenden. Beim Wählen leuchtet er kurz auf; danach gilt seine
+  Symbolisierung, auch «Kein Umriss» (nur Fläche).
 - **Ergebnisse** stehen je Rechnung in einer eigenen Gruppe **Analyse-*Name*** und lassen sich wie
   jeder Layer symbolisieren und exportieren. Sie bleiben für die Sitzung oder, mit
   *Projekt speichern unter*, in der Projektdatei.
 
-### 4D Data Cube xyzt
+### DSM-Qualität
+
+Prüft, wie genau ein Oberflächenmodell ist (Ribbon ▸ DEM). Das DSM bleibt unverändert; einen
+gefundenen Versatz behebt die Co-Registrierung.
+
+1. **DSM zu prüfen** und **Referenz** wählen. Vorgabe: die neuste Befliegung gegen swissSURFACE3D.
+2. **Kontrollflächen** wählen:
+   - *Automatisch (offenes Gelände):* alle Zellen, in denen swissSURFACE3D und swissALTI3D höchstens
+     0.2 m auseinanderliegen, bis 40° Neigung. Zellen weiter als 5 × NMAD vom Median gelten als
+     verändertes Gelände oder grobe Fehler und werden getrennt ausgewiesen. Gut für einen Überblick.
+   - *Eigene Polygone:* beliebig viele Flächen auf unverändertem Boden, jede mit eigenen Kennzahlen.
+     Hier zählen auch Ausreisser. Für eine Abnahme die richtige Wahl.
+3. **Kontrollpunkte:** Die amtlichen Fixpunkte (LFP1, LFP2, HFP1, HFP2) lädt das Werkzeug selbst.
+   Eigene **GNSS-Punkte** kommen aus einer Textdatei mit Name, Ost, Nord und Höhe (LV95 oder WGS 84,
+   Höhe in **LN02**); Trennzeichen und Spalten werden erkannt.
+4. Auf Wunsch eine **Toleranz** eingeben. Der Bericht sagt dann «erfüllt» oder «nicht erfüllt»: 95 % der
+   Abweichungen müssen darunter liegen, in jeder Kontrollfläche und an den Kontrollpunkten.
+
+Der Bericht (Fenster, PDF, CSV) enthält Median, Mittel, RMSE, Standardabweichung, NMAD, 68.3-%- und
+95-%-Wert (Höhle & Höhle 2009), Lageversatz und Kippung (Nuth & Kääb 2011, nur gemessen), Genauigkeit nach
+Hangneigung, Abdeckung, Aufnahmedatum des DSM und Jahr der Referenzkacheln. Kontrollpunkte und
+Höhendifferenz lassen sich als Layer ablegen.
+
+- **Ungeeignete Punkte** werden markiert und zählen nicht: Bolzen in Mauern, Pfeiler und Türme, Boden
+  steiler als 20° oder unebener als 0.15 m.
+- **Grosse Gebiete** werden mit gleichmässig verteilten Feldern in Originalauflösung geprüft. Gröbere
+  Zellen würden das Rauschen wegmitteln und das DSM zu gut aussehen lassen.
+- **Grenzen:** swissSURFACE3D ist selbst nur auf rund ±0.1 m (Höhe) und ±0.2 m (Lage) genau (1 σ), und seit
+  seiner Aufnahme kann sich der Boden verändert haben. Für eine statistisch belastbare Punktprüfung
+  verlangt der ASPRS-Standard mindestens 30 geeignete Punkte; im Gebirge gibt es oft weniger Fixpunkte.
+
+### Veränderung auswerten
+
+Empfohlene Reihenfolge: **Co-Registrierung** → **DSM-Differenz** oder **Änderungsflächen** →
+**Volumen mit Unsicherheit** oder **Gletscher-Massenbilanz**. Jedes Werkzeug kann das Ausrichten auch selbst übernehmen
+(«Zuerst co-registrieren»). Alle liefern einen Bericht mit Methode und Quellen als PDF.
+
+- **Stabiles Gelände:** Daraus misst das Werkzeug Versatz und Genauigkeit. «Automatisch» nimmt, was sich
+  nicht verändert hat; sicherer ist ein Polygon auf Fels oder einer Strasse.
+- **Zellgrösse:** Grosse Gebiete rechnen mit gröberen Zellen; das Ergebnis nennt die Grösse. Ein kleineres
+  Polygon ergibt feinere Zellen.
+- **Grenzen:** Ein Oberflächenmodell zeigt auch Bäume, Schnee und Fahrzeuge. Verlust und Zuwachs am
+  selben Ort heben sich auf.
+
+| Werkzeug | Methode |
+|---|---|
+| Co-Registrierung | Nuth & Kääb (2011), auf stabilem Gelände, mit Ausreisserfilter |
+| Volumen mit Unsicherheit | Nachweisgrenze (Wheaton et al. 2010), räumlich korrelierte Fehler (Rolstad et al. 2009; Hugonnet et al. 2022) |
+| Änderungsflächen | Zellen über der Nachweisgrenze, über Kanten verbunden und umrandet |
+| M3C2 | Lague, Brodu & Leroux (2013) |
+| Massenbilanz | Dichte 850 ± 60 kg/m³ (Huss 2013); unter 5 Jahren ist diese Annahme unsicher |
+| Bodenfilter | SMRF (Pingel, Clarke & McBride 2013) |
+| Fliesswege | Senken füllen (Priority-Flood, Barnes et al. 2014), D8, Ordnung nach Strahler |
+
+### Ereignisdossier
+
+Zwei Höhenmodelle und ein Polygon um das Ereignis wählen, **Dossier erstellen**. Es enthält
+Zusammenfassung, Luftbild vorher und nachher, Höhenänderung, Längsprofil, Volumen mit ±-Bereich und
+die grössten Änderungsflächen. Bilder und Profillinie wählt das Werkzeug selbst; beides lässt sich ändern.
+Ohne Luftbild in der Nähe entsteht das Dossier ohne dieses Bild.
+
+### Rezept und neue Befliegungen
+
+- **Aufnehmen:** «Neue Aufnahme», dann mit den Werkzeugen rechnen wie gewohnt. Jede fertige Rechnung wird ein
+  Schritt; Ergebnisse, die ein späterer Schritt braucht, sind verknüpft.
+- **Wiederholen:** Nur die Eingänge neu wählen. Gibt es im selben Gebiet eine neuere Befliegung, ist sie
+  vorgeschlagen (2024 − 2023 wird 2025 − 2024). Ein Text vor jedem Namen hält die Läufe auseinander.
+- **Neue Befliegungen:** Ein Gebiet beobachten. Nach dem Start, höchstens alle 12 Stunden, prüft Tell’s Auge
+  GLAMOS, Rapid Mapping, swissALTI3D, swissSURFACE3D und SWISSIMAGE. Neues steht als Zahl am Symbol.
+- Rezepte stehen im Browser und in der Projektdatei, beobachtete Gebiete nur im Browser. Angefragt wird
+  allein der STAC-Dienst von swisstopo, mit dem Rechteck des Gebiets.
+
+### 4D Data Cube
 
 Stapelt Aufnahmen desselben Orts auf ein gemeinsames Zellraster. Jede Zelle wird zur Zeitreihe:
 Lage (x, y), Wert (z) und Zeit (t).
@@ -350,7 +472,7 @@ Lage (x, y), Wert (z) und Zeit (t).
   Moränen) in der nächsten Aufnahme wieder und gibt die waagrechte Geschwindigkeit in m/Jahr mit
   Richtung aus: für Gletscher, Blockgletscher oder Rutschungen, aus Luftbildern (auch schwarzweiss)
   oder aus Höhenmodellen. Wo Schnee oder Schmelze das Muster verändert hat, bleibt die Stelle leer.
-- **In der Karte:** Zeitscheiben mit Datum abspielen; Ergebnisse als Layer, z. B. Änderung, Trend,
+- **Im Map-Viewer:** Zeitscheiben mit Datum abspielen («Im Map-Viewer abspielen» wechselt zur Karte); Ergebnisse als Layer, z. B. Änderung, Trend,
   Signifikanz, Zeitpunkt der stärksten Änderung, Fliessgeschwindigkeit und Fliessrichtung (Pfeile).
 - **Register «Data Cube – NAME»:** die Oberfläche, die sich im Lauf der Zeit verändert, oder der
   Raum-Zeit-Würfel. Ein Klick auf eine Zelle zeigt Zeitreihe, Trend und Schnitt durch alle Jahre.
@@ -407,7 +529,7 @@ in UTM.
 
 ### TIN
 
-**Aus einem Höhenraster** (DEM-Raster Tools). Nicht jede Zelle wird ein Punkt des Netzes, sondern
+**Aus einem Höhenraster** («TIN aus Raster»). Nicht jede Zelle wird ein Punkt des Netzes, sondern
 nur die wichtigen; beide Verfahren lassen sich kombinieren:
 
 - **VIP** (Very Important Points): Eine lokale Regression schätzt die Höhe jeder Zelle aus ihren
@@ -418,7 +540,7 @@ nur die wichtigen; beide Verfahren lassen sich kombinieren:
 - **Grenzen:** Vorgabe höchstens 1 500 000 Punkte, möglich sind 4 Mio. Das Ergebnis nennt die
   erreichte Abweichung (RMSE und Maximum) gegenüber dem Raster.
 
-**Aus einer Punktwolke** (DEM-PointCloud Tools) entsteht ein Dreiecksnetz (**Delaunay**) oder ein
+**Aus einer Punktwolke** («TIN aus Punktwolke») entsteht ein Dreiecksnetz (**Delaunay**) oder ein
 Netz aus **Thiessen-Polygonen** (Voronoi). VIP lässt sich auch hier zuschalten. Schwellenwerte für Kantenlänge, Neigung, Ausreisser und
 Höhentoleranz halten falsche Dreiecke fern, z. B. über Lücken oder am Rand. Ausgegeben werden ein
 Höhenraster und, bis 200 000 Flächen, die Dreiecke bzw. Zellen als Layer, exportierbar auch als
@@ -470,7 +592,7 @@ TIN selbst, bei Wasserflächen auch als tiefste Höhe am Umriss.
 
 ### Punktwolken in 3D: Splatting, Kantenmodell, BRep
 
-Drei Werkzeuge der DEM-PointCloud Tools zeigen eine Punktwolke als 3D-Objekt auf dem Globus. Gerechnet
+Drei Werkzeuge des Themas «TIN & 3D-Modelle» zeigen eine Punktwolke als 3D-Objekt auf dem Globus. Gerechnet
 wird im Ausschnitt, für die ganze Punktwolke oder streng innerhalb eines Polygons. Farben und
 Darstellung lassen sich nachher unter *Symbology* ändern. Die 2D-Karte zeigt die Ansicht von oben.
 
@@ -600,9 +722,10 @@ Node.js muss **nicht** installiert sein; der Launcher bringt es selbst mit.
 git clone https://github.com/LukasUrwyler-swisstopo/TellsAuge-gods-eye-view.git TellsAuge
 ```
 
-Danach einmal **`bat\Verknuepfung-erneuern.bat`** doppelklicken: Das legt im Projektordner die
-Verknüpfung **`Tell's Auge`** mit dem App-Icon an. (Sie speichert absolute Pfade und ist
-darum nicht im Repo. Nach dem Umbenennen oder Verschieben des Ordners nochmals ausführen.)
+Danach `bat\TellsAuge.bat` doppelklicken. Der erste Start legt im Projektordner die Verknüpfung
+**`Tell's Auge`** mit dem App-Icon an, die sich auch auf den Desktop kopieren lässt. (Sie speichert
+absolute Pfade und ist darum nicht im Repo. Nach dem Verschieben des Ordners entsteht sie beim
+nächsten Start neu; von Hand: `bat\Verknuepfung-erneuern.bat`.)
 
 ### Starten und beenden
 
@@ -694,7 +817,7 @@ kombinieren, z. B. `bat\TellsAuge.bat --update --fresh`.
 
 ```
 TellsAuge/
-├─ Tell's Auge               Verknüpfung (legt bat/Verknuepfung-erneuern.bat an)
+├─ Tell's Auge               Verknüpfung (legt der erste Start an)
 ├─ README.md                 diese Datei
 ├─ bat/
 │  ├─ TellsAuge.bat          Startskript (ruft main/main.py)

@@ -96,7 +96,7 @@ function flowOverlay(flow) {
 }
 
 /** Ein Bild eines Zeitpunkts als data:-Adresse, höchstens `MAP_SIDE` gross. */
-function photoOverlay(images, k, note) {
+export function photoOverlay(images, k, note) {
   const { grid, frames } = images;
   const full = globalThis.document?.createElement?.('canvas');
   const pen = full?.getContext?.('2d');
@@ -347,7 +347,8 @@ function chartToPdf({ flow, need, paragraph }, { caption, note, chart }) {
   page.text(chart.x.label, (left + right) / 2, bottom + 23, { size: 8, color: DIM, align: 'center' });
   for (const line of chart.lines) {
     const color = line.color.map(Math.round);
-    for (const run of runsOf(line.points))
+    // Strichbreite 0: nur die Punkte zeichnen.
+    for (const run of line.width === 0 ? [] : runsOf(line.points))
       for (let i = 1; i < run.length; i += 1) {
         const [a, b] = [run[i - 1], run[i]];
         const [x1, y1, x2, y2] = [x(a.x), y(a.y), x(b.x), y(b.y)];

@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFeatureHub, DRAWINGS_ID } from './featureHub.js';
+import { initFeatureEditor } from './editController.js';
 import { byAttribute, byLocation } from './selection.js';
 import { classesOf, cleanStyle, resolveStyle } from './style.js';
 import { styleFromControl, vectorItems } from './symbologyItems.js';
@@ -65,6 +66,51 @@ test('Hub: Zeichnungen des Whiteboards sind Features', () => {
   assert.deepEqual(hub.featuresOf(DRAWINGS_ID).map((f) => [f.id, f.geometry.type]), [['m1', 'Point']]);
 });
 
+/** Editor ohne Szene: Aktionen und veröffentlichte Ansicht. */
+function editor(hub) {
+  const out = { view: null, actions: null };
+  const surface = { setZoomOnDoubleClick() {} };
+  const overlay = { refresh() {}, surface: () => surface, addPainter: () => () => {}, onChange: () => () => {}, onSurface: () => () => {} };
+  initFeatureEditor({ viewer: { container: null, scene: {} }, hub, overlay, documentRef: { addEventListener() {}, body: null }, publish: (view) => (out.view = view), connect: (actions) => ((out.actions = actions), () => {}) });
+  return out;
+}
+
+test('Start Editing abwählen: ohne Änderung sofort zu, sonst speichern oder verwerfen', () => {
+  const hub = createFeatureHub();
+  const layer = hub.createLayer({ name: 'Test', features: [feature('a', square(7, 46))] });
+  const other = hub.createLayer({ name: 'Zwei', features: [feature('b', square(8, 46))] });
+  const edit = editor(hub);
+  const change = () => {
+    hub.select([[layer.id, 'a']]);
+    edit.actions.deleteFeatures();
+  };
+  edit.actions.startFeatureEdit(layer.id);
+  edit.actions.endFeatureEdit();
+  assert.equal(edit.view.session, null);
+  assert.equal(edit.view.ending, null, 'nichts geändert: keine Frage');
+  // Weiter editieren, dann verwerfen: der alte Stand ist zurück.
+  edit.actions.startFeatureEdit(layer.id);
+  change();
+  assert.equal(hub.featuresOf(layer.id).length, 0);
+  edit.actions.endFeatureEdit();
+  assert.deepEqual(edit.view.ending, { name: 'Test', fresh: false });
+  edit.actions.answerFeatureEditEnd('cancel');
+  assert.equal(edit.view.ending, null);
+  assert.equal(edit.view.session.layerId, layer.id);
+  edit.actions.endFeatureEdit();
+  edit.actions.answerFeatureEditEnd('discard');
+  assert.equal(edit.view.session, null);
+  assert.equal(hub.featuresOf(layer.id).length, 1);
+  // Zu einem anderen Layer: zuerst die Frage, dann der Wechsel.
+  edit.actions.startFeatureEdit(layer.id);
+  change();
+  edit.actions.startFeatureEdit(other.id);
+  assert.equal(edit.view.session.layerId, layer.id);
+  edit.actions.answerFeatureEditEnd('save');
+  assert.equal(edit.view.session.layerId, other.id);
+  assert.equal(hub.featuresOf(layer.id).length, 0);
+});
+
 test('Stil: ungültige Werte fallen weg, abgestufte Klassen decken alle Werte', () => {
   assert.deepEqual(cleanStyle({ strokeWidth: 99, fillColor: 'red', fremd: 1, label: 'true' }), { strokeWidth: 20, label: true });
   assert.deepEqual(styleFromControl('opacity', 25), { opacity: 0.75 });
@@ -102,6 +148,19 @@ test('Symbology beschreibt je Geometrie die passenden Regler', () => {
   hub.select([[layer.id, 'b']]);
   const only = params(new Map([[layer.id, 'selection']]));
   assert.ok(only.includes('pointColor') && !only.includes('fillColor') && !only.includes('mode'));
+});
+
+test('Symbology: "Kein Umriss" blendet Farbe, Breite und Transparenz des Umrisses aus', () => {
+  const hub = createFeatureHub();
+  const layer = hub.createLayer({ features: [feature('a', square(7, 46))] });
+  const controls = () => vectorItems(hub, new Map(), [])[0].controls;
+  const dash = controls().find((control) => control.param === 'strokeDash');
+  assert.ok(dash.options.some((option) => option.value === 'none'));
+  assert.ok(controls().some((control) => control.param === 'strokeWidth'));
+  hub.setStyle(layer.id, { strokeDash: 'none' });
+  const params = controls().map((control) => control.param);
+  assert.ok(params.includes('strokeDash') && params.includes('fillColor'));
+  for (const param of ['strokeColor', 'strokeWidth', 'strokeOpacity']) assert.ok(!params.includes(param), param);
 });
 
 test('Ansichts-Verlauf: zurück, vorwärts, ein neuer Halt kappt den Rest', () => {

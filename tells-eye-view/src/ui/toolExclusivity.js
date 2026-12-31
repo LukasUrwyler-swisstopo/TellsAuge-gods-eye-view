@@ -9,6 +9,8 @@
  * @module ui/toolExclusivity
  */
 
+import { GIS_TOOL_IDS } from '../gisTools/toolIds.js';
+
 export const STAC_MONITOR_TOOL = 'stac-monitor';
 
 /** @type {ReadonlyArray<{id: string, active: Function, close: Function}>} */
@@ -49,7 +51,7 @@ export const EXCLUSIVE_TOOLS = Object.freeze([
   { id: 'map-layout', active: (d) => Boolean(d.mapLayout?.dialog?.open), close: (d) => d.act('closeMapLayout') },
   { id: 'export', active: (d) => Boolean(d.assetExport?.open), close: (d) => d.act('closeAssetExport') },
   // Raster- und Punktwolken-Funktionen, STAC-Suche (gisTools/), Simulationen (simulation/).
-  ...['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'pc-splat', 'pc-wire', 'pc-brep', 'pc-tin', 'raster-tin', 'edit-tin', 'vpc', 'flood-sim', 'rockslide-sim', 'data-cube'].map((id) => ({
+  ...GIS_TOOL_IDS.map((id) => ({
     id,
     active: (d) => Boolean(d.gisTools?.[id]?.open),
     close: (d) => d.act('closeGisTool', id),

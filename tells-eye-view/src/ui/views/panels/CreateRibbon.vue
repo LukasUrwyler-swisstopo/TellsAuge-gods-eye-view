@@ -1,6 +1,6 @@
 <script setup>
-import { t } from '../../../i18n/index.js';
 import { toolTip, useRibbonTools } from '../../ribbonTools.js';
+import { groupName, groupNote } from '../../ribbonNames.js';
 
 // Ribbon-Gruppe "Create/Edit Features" (Layout ArcGIS Pro), rechts neben
 // "Selection": "Create new Feature", "Start Editing" und die Werkzeuge zum
@@ -10,7 +10,7 @@ const { createFeatures: tools } = useRibbonTools();
 </script>
 
 <template>
-  <div id="create-features-ribbon" role="toolbar" :aria-label="t('Create/Edit Features')">
+  <div id="create-features-ribbon" role="toolbar" :data-name="groupName('createFeatures')" :aria-label="groupName('createFeatures')" :title="groupNote('createFeatures')">
     <button
       v-for="tool in tools"
       :key="tool.id"

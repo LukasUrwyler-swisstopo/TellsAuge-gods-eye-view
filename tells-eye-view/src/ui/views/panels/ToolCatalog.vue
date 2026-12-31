@@ -3,6 +3,8 @@ import { storeToRefs } from 'pinia';
 import { computed, h, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
 import { t } from '../../../i18n/index.js';
 import UiButton from '../../kit/UiButton.vue';
+import { GIS_TOOL_IDS } from '../../../gisTools/toolIds.js';
+import { groupName, groupNote } from '../../ribbonNames.js';
 import { TOOL_GROUPS, useRibbonTools } from '../../ribbonTools.js';
 import { useDisplayStore } from '../../stores/display.js';
 import { showToolOnTop } from '../../toolPaneScroll.js';
@@ -31,20 +33,6 @@ const pane = useToolPaneStore();
 const { expanded, focus, openGroups, windowId } = storeToRefs(pane);
 const display = useDisplayStore();
 
-const LABELS = {
-  project: () => t('Project'),
-  view: () => t('View'),
-  analysis: () => t('Analysis', { context: 'tool group' }),
-  heights: () => t('DEM raster tools'),
-  pointcloud: () => t('DEM point cloud tools'),
-  simulation: () => t('Simulations'),
-  selection: () => t('Selection', { context: 'tool group' }),
-  createFeatures: () => t('Create/Edit Features'),
-  attributes: () => t('Attribute table'),
-  create: () => t('Generate map'),
-  data: () => t('Data', { context: 'tool group' }),
-};
-
 // Einstellungen je Werkzeug; `persistent`: auch ausgeschaltet mit Inhalt.
 const PANELS = {
   'coordinate-entry': { component: CoordinateEntryDialog, persistent: false },
@@ -56,7 +44,7 @@ const PANELS = {
   'map-layout': { component: MapLayoutDialog, persistent: true },
   // Nach RustGIS (gisTools/): ein Formular-Panel für alle, je mit seiner Id.
   ...Object.fromEntries(
-    ['stac-search', 'contours', 'hillshade', 'slope-aspect', 'zonal-stats', 'point-series', 'pc-dsm', 'pc-stats', 'pc-section', 'pc-splat', 'pc-wire', 'pc-brep', 'pc-tin', 'raster-tin', 'edit-tin', 'vpc', 'flood-sim', 'rockslide-sim', 'data-cube'].map((id) => [
+    GIS_TOOL_IDS.map((id) => [
       id,
       { component: { name: `ToolForm-${id}`, render: () => h(ToolFormPanel, { toolId: id, embedded: true }) }, persistent: true },
     ]),
@@ -111,7 +99,8 @@ const PANELS = {
 const groups = computed(() =>
   TOOL_GROUPS.map((key) => ({
     key,
-    label: LABELS[key](),
+    label: groupName(key),
+    note: groupNote(key),
     // Importieren steht mit seiner Dateiliste in GeoImport.
     buttons: (tools[key]?.value ?? []).filter((tool) => tool.id !== 'import'),
   })),
@@ -199,6 +188,7 @@ watch(focus, async (next) => {
         >
           <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
           <span>{{ group.label }}</span>
+          <small class="tool-catalog-note">{{ group.note }}</small>
         </button>
       </h3>
       <!-- Nur versteckt, nicht entfernt: Zeichnen und Import behalten ihren Zustand. -->

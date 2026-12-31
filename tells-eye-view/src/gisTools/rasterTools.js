@@ -344,7 +344,7 @@ export function createContoursTool(ctx) {
 const lineLength = (coords) => coords.reduce((sum, p, i) => (i ? sum + Math.hypot(p[0] - coords[i - 1][0], p[1] - coords[i - 1][1]) : 0), 0);
 
 /** Herkunft eines Rasters für den Layer "DSM-DIFF" (Data-Info, GeoTIFF-Metadaten). */
-function diffRecord(source) {
+export function diffRecord(source) {
   if (source.asset) return { ...source.asset, srs: '' };
   // GeoTIFF-Metadaten sind ASCII; signierte Adressen der Importe bleiben draussen.
   const ascii = source.label.normalize('NFKD').replace(/[^\x20-\x7e]+/g, '').replace(/ {2,}/g, ' ').trim();

@@ -185,6 +185,7 @@ export function dsmDiffForm(tool) {
   const assets = tool.assets.map((asset) => ({ value: asset.id, label: asset.label }));
   return {
     open: true,
+    batch: true,
     busy,
     progress: tool.progress,
     note: t('Height change between two states: DSM-1 minus DSM-2, cell by cell. Positive = DSM-1 is higher, negative = lower. Offered are your own height rasters (any coordinate system) and the DSM-Rasters of all special flights in the map view.'),

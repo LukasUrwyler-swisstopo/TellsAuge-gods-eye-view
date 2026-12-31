@@ -9,7 +9,7 @@ import { WIRE_COLORS, WIRE_STYLE, mergeWireStyle } from './wireLayer.js';
 import { BORDER, sharpEdges } from './wireModel.js';
 
 /**
- * @file Ribbon ▸ DEM-PointCloud Tools ▸ 3D-Kantenmodell (Drahtmodell): die Punkte
+ * @file Ribbon ▸ TIN & 3D-Modelle ▸ 3D-Kantenmodell (Drahtmodell): die Punkte
  * einer Punktwolke werden trianguliert (tin.js), gezeigt werden nur die Kanten,
  * als Linien in 3D (wireScene.js). Auf Wunsch vereinfacht eine Z-Toleranz die
  * ebenen Teile und bleiben nur Kanten mit einem Knick stehen (Grate, Dachkanten,

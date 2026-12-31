@@ -5,12 +5,14 @@ import { viewExtent } from '../geoprocessing/assets.js';
 import { sharedSpecialFlightIndex } from '../layers/swissSpecialFlights/flightIndex.js';
 import { openLayerGroup } from '../ui/layerPanel/groupState.js';
 import { ANALYSIS_LAYER_ID } from './analysisLayer.js';
+import { FEATURE_LAYERS_ID } from '../features/featureLayersLayer.js';
 import { DSM_DIFF_LAYER_ID } from '../geoprocessing/dsmDiffLayer.js';
 import { PERIMETER_COLOR } from './stacPerimeter.js';
 import { createCogCache, onImportsChange } from './rasterSources.js';
 import { createContoursTool, createPointSeriesTool, createZonalTool } from './rasterTools.js';
 import { createPointCloudDsmTool, createPointCloudStatsTool } from './pointCloudTools.js';
 import { createPointCloudSectionTool } from './pointCloudSection.js';
+import { BATCH_TOOLS, createBatch } from './batch.js';
 import { createStacSearchTool } from './stacSearchTool.js';
 import { createTerrainTool } from './terrainTools.js';
 import { createSplatTool } from './splatTool.js';
@@ -23,6 +25,16 @@ import { createVpcTool } from './vpcTool.js';
 import { createFloodTool } from '../simulation/floodTool.js';
 import { createSlideTool } from '../simulation/slideTool.js';
 import { createDataCubeTool } from '../dataCube/cubeTool.js';
+import { createChangeAreasTool, createCoregisterTool, createMassBalanceTool, createVolumeErrorTool } from '../change/changeTools.js';
+import { createQualityTool } from '../change/qualityTool.js';
+import { createEventTool } from '../change/eventTool.js';
+import { createM3c2Tool } from '../change/m3c2Tool.js';
+import { createBufferTool, createClipTool, createDissolveTool, createOverlayTool } from '../features/vectorTools.js';
+import { createRecipes } from '../workflow/recipeTool.js';
+import { createWatchTool } from '../workflow/watchTool.js';
+import { createGroundTool } from './groundTool.js';
+import { createFlowTool, createRasterCalcTool, createViewshedTool } from './surfaceTools.js';
+import { GIS_TOOL_IDS } from './toolIds.js';
 import { IMPORTED_LAYERS_ID } from '../import/importedLayers.js';
 import { initExportDialog, requestExport } from '../export/exportDialog.js';
 import { createFileSaver } from '../export/fileSaver.js';
@@ -48,27 +60,7 @@ import { startSketch } from '../geoprocessing/sketch.js';
 /** Nach einer Kartenbewegung so lange warten, bis die Listen neu gelesen werden. */
 const MOVE_MS = 400;
 
-export const GIS_TOOL_IDS = Object.freeze([
-  'stac-search',
-  'contours',
-  'hillshade',
-  'slope-aspect',
-  'zonal-stats',
-  'point-series',
-  'pc-dsm',
-  'pc-stats',
-  'pc-section',
-  'pc-splat',
-  'pc-wire',
-  'pc-brep',
-  'pc-tin',
-  'raster-tin',
-  'edit-tin',
-  'vpc',
-  'flood-sim',
-  'rockslide-sim',
-  'data-cube',
-]);
+export { GIS_TOOL_IDS };
 
 /**
  * @param {object} options
@@ -88,8 +80,10 @@ export function initGisTools({
   map2d = null,
   publish,
   publishExport = () => {},
+  publishBatch = () => {},
   startDrawing = () => {},
   importFiles = null,
+  toolLabel = (id) => id,
   flashBox = null,
   flashPoint = null,
   showPerimeter = null,
@@ -116,7 +110,8 @@ export function initGisTools({
     index,
     fetchImpl,
     toast,
-    publish,
+    // Knopf "Stapelverarbeitung" in den Werkzeugen, die ihn unterstützen.
+    publish: (id, view) => publish(id, view?.open && BATCH_TOOLS.includes(id) ? { ...view, batch: true } : view),
     getCog: createCogCache(fetchImpl),
     /** Der Layer "Importierte Layer" (Quellen der Werkzeuge), oder null. */
     get imports() {
@@ -124,6 +119,8 @@ export function initGisTools({
     },
     /** Ein Ergebnis exportieren: immer über das Pop-up "Export-Eigenschaften". */
     requestExport,
+    /** Name eines Werkzeugs, wie ihn das Ribbon zeigt. */
+    toolLabel,
     /** Vektordateien wie über Daten ▸ Import laden (ui/geoFileImport.js). */
     importFiles,
     /** Ein Rechteck in der Karte kurz aufleuchten lassen (features/flashPainter.js). */
@@ -187,6 +184,14 @@ export function initGisTools({
       openLayerGroup('group:Temporary layers');
       return id;
     },
+    /** Berechnete Features als neuen Vektor-Layer ablegen (features/featureHub.js). */
+    addFeatureLayer({ name, geometry, features, style = {}, fields = [] }) {
+      if (!featureHub) return null;
+      const layer = featureHub.createLayer({ name, geometry, style, fields, features: features.map((feature) => ({ id: featureHub.newFeatureId(), ...feature })) });
+      if (dataManager?.layers?.has(FEATURE_LAYERS_ID)) void dataManager.setEnabled(FEATURE_LAYERS_ID, true, { origin: 'user' }).catch((error) => console.warn('[GIS] layer not enabled:', error));
+      openLayerGroup('group:Temporary layers');
+      return layer.id;
+    },
     /** Zu einem Rechteck [W, S, O, N] (Grad) zoomen. */
     flyToBbox([west, south, east, north]) {
       rememberAssetExtent([west, south, east, north]);
@@ -202,27 +207,47 @@ export function initGisTools({
   // Zoom auf Layer im Contents Pane fliegt wie die Werkzeuge (ui/zoomToLayer.js).
   setExtentZoom((box) => ctx.flyToBbox(box));
   setFlatMapState(() => Boolean(map2d?.active));
-  const tools = [
-    createStacSearchTool(ctx),
-    createContoursTool(ctx),
-    createTerrainTool(ctx, 'hillshade'),
-    createTerrainTool(ctx, 'slope-aspect'),
-    createZonalTool(ctx),
-    createPointSeriesTool(ctx),
-    createPointCloudDsmTool(ctx),
-    createPointCloudStatsTool(ctx),
-    createPointCloudSectionTool(ctx),
-    createSplatTool(ctx),
-    createWireTool(ctx),
-    createBrepTool(ctx),
-    createTinTool(ctx),
-    createRasterTinTool(ctx),
-    createEditTinTool(ctx),
-    createVpcTool(ctx),
-    createFloodTool(ctx),
-    createSlideTool(ctx),
-    createDataCubeTool(ctx),
-  ];
+  /** Werkzeug-Id → Erzeuger; die Stapelverarbeitung baut damit je Zeile eine eigene Instanz. */
+  const factories = {
+    'stac-search': createStacSearchTool,
+    contours: createContoursTool,
+    hillshade: (own) => createTerrainTool(own, 'hillshade'),
+    'slope-aspect': (own) => createTerrainTool(own, 'slope-aspect'),
+    'zonal-stats': createZonalTool,
+    'point-series': createPointSeriesTool,
+    'pc-dsm': createPointCloudDsmTool,
+    'pc-stats': createPointCloudStatsTool,
+    'pc-section': createPointCloudSectionTool,
+    'pc-splat': createSplatTool,
+    'pc-wire': createWireTool,
+    'pc-brep': createBrepTool,
+    'pc-tin': createTinTool,
+    'raster-tin': createRasterTinTool,
+    'edit-tin': createEditTinTool,
+    vpc: createVpcTool,
+    'flood-sim': createFloodTool,
+    'rockslide-sim': createSlideTool,
+    'data-cube': createDataCubeTool,
+    'raster-calc': createRasterCalcTool,
+    viewshed: createViewshedTool,
+    flow: createFlowTool,
+    'pc-ground': createGroundTool,
+    'dsm-quality': createQualityTool,
+    coregister: createCoregisterTool,
+    'volume-error': createVolumeErrorTool,
+    'change-areas': createChangeAreasTool,
+    m3c2: createM3c2Tool,
+    'mass-balance': createMassBalanceTool,
+    'event-report': createEventTool,
+    buffer: createBufferTool,
+    clip: createClipTool,
+    overlay: createOverlayTool,
+    dissolve: createDissolveTool,
+  };
+  // Rezepte lesen bei den sichtbaren Werkzeugen mit und wiederholen mit eigenen Instanzen.
+  const recipes = createRecipes(ctx, { factories });
+  const tools = GIS_TOOL_IDS.map((id) => (id === 'recipe' ? recipes.tool : id === 'flight-watch' ? createWatchTool(ctx) : factories[id](recipes.contextFor(id))));
+  const batch = createBatch({ ctx, factories, publish: publishBatch });
   const byId = new Map(tools.map((tool) => [tool.id, tool]));
   const exportDialog = initExportDialog({
     publish: publishExport,
@@ -239,7 +264,11 @@ export function initGisTools({
     openGisTool: (id) => byId.get(id)?.open(),
     closeGisTool: (id) => byId.get(id)?.close(),
     gisToolField: (id, field, value) => byId.get(id)?.field(field, value),
-    gisToolAction: (id, action, payload) => byId.get(id)?.action(action, payload),
+    gisToolAction: (id, action, payload) => recipes.around(id, action, () => byId.get(id)?.action(action, payload)),
+    openBatch: (id, fields) => batch.open(id, fields),
+    batchCell: (row, id, value) => batch.cell(row, id, value),
+    batchShared: (id, value) => batch.shared(id, value),
+    batchAction: (id, payload) => batch.action(id, payload),
     exportField: (id, value) => exportDialog.field(id, value),
     exportAction: (id) => exportDialog.action(id),
   });
@@ -248,6 +277,16 @@ export function initGisTools({
     annotations?.onChange?.(() => {
       for (const tool of tools) if (tool.isOpen) tool.present?.();
     }) || (() => {});
+  // Geänderte Vektor-Layer: Werkzeuge, die sie zur Wahl stellen.
+  let stale = false;
+  const offHub = featureHub?.subscribe?.(() => {
+    if (stale) return;
+    stale = true;
+    queueMicrotask(() => {
+      stale = false;
+      for (const tool of tools) if (tool.isOpen && tool.usesLayers) tool.present();
+    });
+  });
   for (const tool of tools) tool.present();
   // Karte bewegt: die Listen offener Werkzeuge folgen der neuen Bildmitte.
   let moved = null;
@@ -270,6 +309,7 @@ export function initGisTools({
 
   return {
     tools: byId,
+    recipes,
     /** Die Asset-Liste eines offenen Werkzeugs für den aktuellen Ausschnitt neu lesen. */
     refresh: (id) => byId.get(id)?.refresh?.(),
     /** 2D-Karte: Klick für die Hochwassersimulation (Quelle setzen) bzw. die Punkt-Zeitreihe. */
@@ -288,11 +328,13 @@ export function initGisTools({
     destroy() {
       disconnect?.();
       offBoard();
+      offHub?.();
       clearTimeout(moved);
       offCamera?.();
       off2d?.();
       offImports();
       for (const module of mosaics) module.setViewSource(null);
+      batch.close();
       exportDialog.destroy();
       for (const tool of tools) {
         if (tool.isOpen) tool.close();

@@ -525,6 +525,12 @@ export function createDsmDiffLayer({ host = resolveImageryHost } = {}) {
           id: entry.id,
           name: entry.name,
           title: summaryOf(entry),
+          // Register "Kontext": womit gerechnet.
+          facts: [
+            { label: 'DSM-1', value: entry.a.label || entry.a.date },
+            { label: 'DSM-2', value: entry.b.label || entry.b.date },
+            { label: t('Cell size'), value: `${formatNumber(entry.grid.res)} m` },
+          ],
           visible: entry.visible,
           visibleLabel: t('Show {name} on the map', { name: entry.name }),
           removeLabel: t('Delete {name}', { name: entry.name }),

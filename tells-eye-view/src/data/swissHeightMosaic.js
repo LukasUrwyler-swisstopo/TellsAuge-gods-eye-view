@@ -355,6 +355,15 @@ export function createHeightMosaic(product, { fetchImpl = (...args) => globalThi
     loadWindow,
     /** Das Item (Kachel, Jahr, Datei) an einem LV95-Punkt, oder null. */
     itemAtPoint: (east, north) => itemAt(Math.floor(east / KM), Math.floor(north / KM)),
+    /** Jahre der Kacheln in LV95-Rechtecken, aufsteigend: [[Jahr, Anzahl Kacheln]]. */
+    async years(boxes) {
+      const tiles = new Set();
+      for (const [west, south, east, north] of boxes) for (let e = Math.floor(west / KM); e * KM < east; e += 1) for (let n = Math.floor(south / KM); n * KM < north; n += 1) tiles.add(`${e}|${n}`);
+      const items = await Promise.all([...tiles].map((key) => itemAt(...key.split('|').map(Number))));
+      const years = new Map();
+      for (const item of items) if (item) years.set(item.year, (years.get(item.year) ?? 0) + 1);
+      return [...years].sort((a, b) => a[0] - b[0]);
+    },
     /** Höhe der Originalzelle (0.5 m) an einem LV95-Punkt; NaN ohne Daten. */
     async heightAt(east, north) {
       const { pixel, failed } = await loadWindow(0, [east, north, east, north]);

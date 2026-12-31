@@ -262,6 +262,26 @@ def install_fingerprint() -> str:
     return f"node={NODE_VERSION};lock={sha256_of(lock)}"
 
 
+def ensure_shortcut() -> None:
+    """
+    Verknüpfung "Tell's Auge" beim ersten Start und nach dem Verschieben des Ordners
+    anlegen. Sie speichert absolute Pfade und liegt darum nicht im Repo. Der gemerkte Ort
+    sorgt dafür, dass eine absichtlich gelöschte Verknüpfung weg bleibt.
+    """
+    marker = RUNTIME_DIR / "shortcut-place.txt"
+    project = str(REPO_DIR.parent)
+    try:
+        if marker.exists() and marker.read_text(encoding="utf-8") == project:
+            return
+        script = REPO_DIR / "scripts" / "build-tell-logo.py"
+        subprocess.run([sys.executable, str(script), "--shortcut"], check=True, capture_output=True, timeout=90)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(project, encoding="utf-8")
+        log.info("Verknüpfung \"Tell's Auge\" im Projektordner angelegt")
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("Verknüpfung nicht angelegt (%s) – bat\\Verknuepfung-erneuern.bat holt es nach.", exc)
+
+
 def ensure_dependencies(force: bool) -> None:
     fingerprint = install_fingerprint()
     stamp = INSTALL_STAMP.read_text(encoding="utf-8").strip() if INSTALL_STAMP.is_file() else ""
@@ -510,6 +530,7 @@ def main() -> int:
         ensure_repo(args.update)
         ensure_node()
         ensure_dependencies(force=args.reinstall)
+        ensure_shortcut()
         if args.doctor:
             run([str(node_exe()), "scripts/setup-doctor.mjs"], cwd=REPO_DIR, env=child_env())
             return 0

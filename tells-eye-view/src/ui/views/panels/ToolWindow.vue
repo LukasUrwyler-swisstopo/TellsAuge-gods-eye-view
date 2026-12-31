@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { t } from '../../../i18n/index.js';
 import { useDisplayStore } from '../../stores/display.js';
+import { useWindowDrag } from '../../windowDrag.js';
 
 // Pop-up eines Werkzeugs (Symbol links neben dem Namen im Bereich
 // "Werkzeuge"): dieselben Einstellungen wie im Pane, mit mehr Platz
@@ -19,31 +20,7 @@ const display = useDisplayStore();
 const sketching = computed(() => display.gisTools?.[props.tool.id]?.sketching ?? null);
 
 const root = ref(null);
-const place = ref(null);
-const style = computed(() => (place.value ? { left: `${place.value.x}px`, top: `${place.value.y}px`, transform: 'none' } : {}));
-let drag = null;
-function onDown(event) {
-  if (event.button !== 0 || event.target.closest('button')) return;
-  const box = root.value.getBoundingClientRect();
-  drag = { dx: event.clientX - box.left, dy: event.clientY - box.top };
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp, { once: true });
-  event.preventDefault();
-}
-function onMove(event) {
-  // Die Titelzeile bleibt immer erreichbar.
-  place.value = {
-    x: Math.min(window.innerWidth - 80, Math.max(80 - root.value.offsetWidth, event.clientX - drag.dx)),
-    y: Math.min(window.innerHeight - 40, Math.max(0, event.clientY - drag.dy)),
-  };
-}
-function onUp() {
-  window.removeEventListener('pointermove', onMove);
-}
-onBeforeUnmount(() => {
-  onUp();
-  window.removeEventListener('pointerup', onUp);
-});
+const { style, onDown } = useWindowDrag(root);
 </script>
 
 <template>

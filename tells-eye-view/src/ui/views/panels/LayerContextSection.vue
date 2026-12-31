@@ -3,20 +3,27 @@ import { storeToRefs } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { t } from '../../../i18n/index.js';
 import { useArcgisTheme } from '../../arcgisTheme.js';
+import { useDisplayStore } from '../../stores/display.js';
 import { useLayerPanesStore } from '../../stores/layerPanes.js';
 import { useRibbonTools } from '../../ribbonTools.js';
 import { basemapSources, layerSources } from '../../../probe/layerSources.js';
 import { LIVE_CONTEXT_TEXT, basemapContextFacts, contextIcon, layerContextFacts } from '../../layerContextFacts.js';
+import { hubIdOf, showSymbology, symbologyKeyOf } from '../../layerPanel/contentsState.js';
 
 // Register "Kontext" (Layout ArcGIS Pro): je eingeschaltetem Layer ein
 // aufklappbarer Abschnitt, in der Reihenfolge des Contents Pane, zuerst die
-// Basemap. Inhalt: Kurzbeschrieb, aktueller Stand (dieselben Zeilen wie im
-// Contents Pane, ui/layerPanel.js), Legende, Steckbrief
-// (ui/layerContextFacts.js), passende Werkzeuge (dieselben Aktionen wie im
-// Ribbon), weitere Kontexte und die Quelle (probe/layerSources.js).
+// Basemap. Zuerst, was die Karte jetzt zeigt und was man damit tun kann:
+// Kurzbeschrieb, Aktionen (zoomen, Symbolisierung, Eigenschaften), Einträge des
+// Layers (Ergebnisse, Zeichnungen, Importe), aktueller Stand mit Legende
+// (dieselben Zeilen wie im Contents Pane, ui/layerPanel.js), passende
+// Werkzeuge (dieselben Aktionen wie im Ribbon). Danach das Allgemeine:
+// Steckbrief (ui/layerContextFacts.js) und Quelle (probe/layerSources.js).
 const { view } = storeToRefs(useLayerPanesStore());
 const arcgis = useArcgisTheme();
 const ribbon = useRibbonTools();
+const display = useDisplayStore();
+/** So viele Einträge zeigt ein Layer; alle stehen im Contents Pane. */
+const MAX_ENTRIES = 10;
 
 // Auf-/zugeklappt: die Wahl des Nutzers je Abschnitt bleibt im Browser. Ohne
 // Wahl ist nur der zuletzt eingeschaltete Layer offen, damit mehrere Layer
@@ -87,6 +94,34 @@ function currentSettings(controls) {
   return rows;
 }
 
+/** Aktionen eines Layers oder eines seiner Einträge, wie im Menü des Contents Pane. */
+function actionsOf(layerId, subId, zoomable) {
+  const list = [];
+  const calls = view.value?.actions ?? {};
+  if (zoomable) list.push({ id: 'zoom', icon: 'zoom_in_map', label: t('Zoom to layer'), run: () => (subId ? calls.sublayer?.(layerId, subId, 'zoom') : calls.zoom?.(layerId)) });
+  const key = symbologyKeyOf(display.activeLayers?.items, layerId, subId);
+  if (key) list.push({ id: 'symbology', icon: 'palette', label: t('Symbology'), run: () => showSymbology(key) });
+  const hub = hubIdOf(layerId, subId);
+  const hubId = display.contents?.layers?.some((layer) => layer.id === hub) ? hub : null;
+  list.push({ id: 'properties', icon: 'info', label: t('Properties'), run: () => display.act('openLayerProperties', { layerId, subId, hubId, tab: 'general' }) });
+  return list;
+}
+
+/** Die Einträge eines Layers mit ihren eigenen Angaben (Ergebnisse, Zeichnungen, Importe). */
+const entriesOf = (layer) =>
+  (layer.controls?.sublayers || []).slice(0, MAX_ENTRIES).map((sub) => ({
+    id: sub.id,
+    name: sub.name,
+    color: sub.color ?? null,
+    hidden: !sub.visible,
+    info: sub.info || (sub.title !== sub.name ? sub.title : '') || '',
+    facts: sub.facts || [],
+    actions: actionsOf(layer.id, sub.id, sub.zoomable),
+  }));
+
+/** Umbruch langer Kennungen (STAC, Pfade) nur nach Punkt, Schrägstrich oder Unterstrich. */
+const pieces = (text) => String(text).split(/(?<=[./_])(?=\S{3})/);
+
 const basemap = computed(() => {
   const state = view.value?.basemap;
   const active = state?.options?.find((option) => option.selected);
@@ -115,9 +150,14 @@ const layers = computed(() =>
       count: layer.count && !layer.count.empty ? layer.count.text : '',
       // Spezialbefliegungen: Anzahl Befliegungen des Jahres (ui/layerPanel.js).
       flights: layer.flightCount
-        ? t('{count} in {year}', { count: layer.flightCount.count, year: String(layer.flightCount.year) })
+        ? t('{count} in {year} (all of Switzerland)', { count: layer.flightCount.count, year: String(layer.flightCount.year) })
         : '',
       legend: layer.controls?.legend || [],
+      // Erklärung der Legende, z. B. wie die Höhenfarben gestreckt sind.
+      legendNote: [...new Set((layer.controls?.legend || []).map((entry) => entry.blurb).filter(Boolean))].slice(0, 1).join(''),
+      actions: actionsOf(layer.id, null, Boolean(layer.zoomLabel)),
+      entries: entriesOf(layer),
+      more: Math.max(0, (layer.controls?.sublayers?.length ?? 0) - MAX_ENTRIES),
       info: layer.controls?.info?.text || '',
       settings: currentSettings(layer.controls),
       about: facts.about ? t(facts.about) : '',
@@ -163,7 +203,7 @@ function setAll(open) {
         <p v-if="basemap.meta" class="layer-context-meta">{{ basemap.meta }}</p>
         <p v-if="basemap.dark" class="layer-context-meta">{{ t('Dark Canvas is on: the basemap is shown in dark greyscale.') }}</p>
         <dl v-if="basemap.facts.length" class="layer-context-facts">
-          <template v-for="fact in basemap.facts" :key="fact.label"><dt>{{ fact.label }}</dt><dd :translate="fact.code ? 'no' : undefined">{{ fact.value }}</dd></template>
+          <template v-for="fact in basemap.facts" :key="fact.label"><dt>{{ fact.label }}</dt><dd :translate="fact.code ? 'no' : undefined"><template v-for="(piece, i) in pieces(fact.value)" :key="i"><wbr v-if="i" />{{ piece }}</template></dd></template>
         </dl>
         <p v-if="basemap.source" class="layer-context-source">{{ t('Source') }}: {{ basemap.source }}</p>
         <ul v-if="basemap.links.length" class="layer-context-links">
@@ -187,27 +227,49 @@ function setAll(open) {
         <p v-if="layer.about" class="layer-context-about">{{ layer.about }}</p>
         <p v-if="layer.order" class="layer-context-meta">{{ layer.order }}</p>
 
+        <div v-if="layer.actions.length" class="layer-context-tools layer-context-actions">
+          <button v-for="action in layer.actions" :key="action.id" type="button" class="layer-context-tool" @click="action.run()">
+            <span class="material-symbols-outlined" aria-hidden="true">{{ action.icon }}</span>{{ action.label }}
+          </button>
+        </div>
+
+        <template v-if="layer.entries.length">
+          <h5 class="layer-context-subhead">{{ t('In this layer') }}</h5>
+          <details v-for="(entry, index) in layer.entries" :key="entry.id" class="layer-context-entry" :open="index === 0">
+            <summary>
+              <span v-if="entry.color" class="layer-context-swatch" :style="{ background: entry.color }"></span>
+              <span class="layer-context-entry-name">{{ entry.name }}</span>
+              <small v-if="entry.hidden">{{ t('hidden') }}</small>
+              <span class="material-symbols-outlined layer-context-chevron" aria-hidden="true">expand_more</span>
+            </summary>
+            <p v-if="entry.info" class="layer-context-meta">{{ entry.info }}</p>
+            <dl v-if="entry.facts.length" class="layer-context-facts">
+              <template v-for="fact in entry.facts" :key="fact.label"><dt>{{ fact.label }}</dt><dd><template v-for="(piece, i) in pieces(fact.value)" :key="i"><wbr v-if="i" />{{ piece }}</template></dd></template>
+            </dl>
+            <div class="layer-context-tools">
+              <button v-for="action in entry.actions" :key="action.id" type="button" class="layer-context-tool" @click="action.run()">
+                <span class="material-symbols-outlined" aria-hidden="true">{{ action.icon }}</span>{{ action.label }}
+              </button>
+            </div>
+          </details>
+          <p v-if="layer.more" class="layer-context-meta">{{ t('{count} more in the Contents pane', { count: layer.more }) }}</p>
+        </template>
+
         <h5 class="layer-context-subhead">{{ t('Current state') }}</h5>
         <dl class="layer-context-facts">
           <template v-if="layer.meta"><dt>{{ t('State') }}</dt><dd>{{ layer.meta }}</dd></template>
           <template v-if="layer.flights"><dt>{{ t('Survey flights') }}</dt><dd>{{ layer.flights }}</dd></template>
-          <template v-else-if="layer.count"><dt>{{ t('Shown') }}</dt><dd>{{ layer.count }}</dd></template>
+          <template v-else-if="layer.count && !layer.entries.length"><dt>{{ t('Shown') }}</dt><dd>{{ layer.count }}</dd></template>
           <template v-for="row in layer.settings" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></template>
         </dl>
         <p v-if="layer.info" class="layer-context-meta">{{ layer.info }}</p>
         <ul v-if="layer.legend.length" class="layer-context-legend">
           <li v-for="(entry, index) in layer.legend" :key="index"><span class="layer-context-swatch" :style="{ background: entry.color }"></span>{{ entry.text }}</li>
         </ul>
-
-        <template v-if="layer.facts.length">
-          <h5 class="layer-context-subhead">{{ t('Fact sheet') }}</h5>
-          <dl class="layer-context-facts">
-            <template v-for="fact in layer.facts" :key="fact.label"><dt>{{ fact.label }}</dt><dd :translate="fact.code ? 'no' : undefined">{{ fact.value }}</dd></template>
-          </dl>
-        </template>
+        <p v-if="layer.legendNote" class="layer-context-meta">{{ layer.legendNote }}</p>
 
         <template v-if="layer.tools.length || layer.live">
-          <h5 class="layer-context-subhead">{{ t('Tools and more context') }}</h5>
+          <h5 class="layer-context-subhead">{{ t('Tools that fit') }}</h5>
           <div v-if="layer.tools.length" class="layer-context-tools">
             <button v-for="tool in layer.tools" :key="tool.id" type="button" class="layer-context-tool" :class="{ active: tool.pressed }" :aria-pressed="String(Boolean(tool.pressed))" :title="tool.title" @click="tool.run()">
               <span class="material-symbols-outlined" aria-hidden="true">{{ tool.icon }}</span>{{ tool.label }}
@@ -216,7 +278,14 @@ function setAll(open) {
           <p v-if="layer.live" class="layer-context-meta layer-context-live">{{ layer.live }}</p>
         </template>
 
-        <h5 class="layer-context-subhead">{{ t('Source') }}</h5>
+        <template v-if="layer.facts.length">
+          <h5 class="layer-context-subhead">{{ t('Fact sheet') }}</h5>
+          <dl class="layer-context-facts">
+            <template v-for="fact in layer.facts" :key="fact.label"><dt>{{ fact.label }}</dt><dd :translate="fact.code ? 'no' : undefined"><template v-for="(piece, i) in pieces(fact.value)" :key="i"><wbr v-if="i" />{{ piece }}</template></dd></template>
+          </dl>
+        </template>
+
+        <h5 v-if="layer.source || layer.links.length" class="layer-context-subhead">{{ t('Source') }}</h5>
         <details v-if="layer.longSource" class="layer-context-more">
           <summary>{{ layer.source.slice(0, 120) }}…</summary>
           <p class="layer-context-source">{{ layer.source }}</p>

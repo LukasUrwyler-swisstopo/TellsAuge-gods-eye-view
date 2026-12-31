@@ -17,7 +17,7 @@ const layerId = (sub) => String(sub.id).replace(/^file:/, '');
 const isEditable = (sub) => Boolean(display.features?.editable?.includes(layerId(sub)));
 const isEdited = (sub) => display.features?.session?.layerId === layerId(sub);
 const editLabel = (sub) => (isEdited(sub) ? t('Finish editing') : t('Start editing {name}', { name: sub.name }));
-const toggleEdit = (sub) => (isEdited(sub) ? display.act('stopFeatureEdit', true) : display.act('startFeatureEdit', layerId(sub)));
+const toggleEdit = (sub) => (isEdited(sub) ? display.act('endFeatureEdit') : display.act('startFeatureEdit', layerId(sub)));
 const props = defineProps({
   sublayers: { type: Array, required: true },
   onAction: { type: Function, default: () => {} },

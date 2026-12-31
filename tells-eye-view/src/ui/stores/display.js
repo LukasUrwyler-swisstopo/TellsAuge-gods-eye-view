@@ -77,6 +77,8 @@ export const useDisplayStore = defineStore('gev-display', () => {
   const mapProjection = shallowRef(null);
   /** Pop-up "Export-Eigenschaften" (export/exportDialog.js), oder null. */
   const exportDialog = shallowRef(null);
+  /** Pop-up "Stapelverarbeitung" (gisTools/batch.js), oder null. */
+  const batch = shallowRef(null);
   /** Register "Symbology": Darstellung der aktiven Layer (settings/activeLayerSettings.js). */
   const activeLayers = shallowRef(null);
   /** Ribbon ▸ Selection und Edit Features (features/editController.js). */
@@ -106,7 +108,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
   }
   /** @param {string} slot @param {object|null} next */
   function publishGeo(slot, next) {
-    const target = { dsmDiff, profileTool, measure, assetExport, swipe, assetPick, clipSketch, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, features, viewHistory, attributes, contents, basemapGallery, project, projectionPrompt, perimeterName }[slot];
+    const target = { dsmDiff, profileTool, measure, assetExport, swipe, assetPick, clipSketch, stacMonitor, mapViewers, onlineImport, appSettings, mapProjection, exportDialog, activeLayers, features, viewHistory, attributes, contents, basemapGallery, project, projectionPrompt, perimeterName, batch }[slot];
     if (target) target.value = next && markRaw(next);
   }
 
@@ -229,6 +231,7 @@ export const useDisplayStore = defineStore('gev-display', () => {
     gisTools,
     publishGisTool,
     exportDialog,
+    batch,
     activeLayers,
     features,
     viewHistory,

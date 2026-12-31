@@ -1,6 +1,8 @@
 import { storeToRefs } from 'pinia';
 import { computed } from 'vue';
 import { t } from '../i18n/index.js';
+import { GIS_TOOL_IDS } from '../gisTools/toolIds.js';
+import { toolName } from './ribbonNames.js';
 import { useDisplayStore } from './stores/display.js';
 import { useGlobeActionsStore } from './stores/globeActions.js';
 import { useWorkspaceStore } from './stores/workspace.js';
@@ -28,29 +30,8 @@ export const PANE_TOOLS = Object.freeze(
     'profile',
     'dsm-diff',
     'map-layout',
-    // Nach RustGIS (gisTools/): STAC-Suche, Raster-Darstellung, Gelände,
-    // Veränderung & Statistik, Punktwolken.
-    'stac-search',
-    'contours',
-    'hillshade',
-    'slope-aspect',
-    'zonal-stats',
-    'point-series',
-    'pc-dsm',
-    'pc-stats',
-    'pc-section',
-    'pc-splat',
-    'pc-wire',
-    'pc-brep',
-    'pc-tin',
-    'raster-tin',
-    'edit-tin',
-    'vpc',
-    // Simulationen (simulation/).
-    'flood-sim',
-    'rockslide-sim',
-    // Raster + Zeit (dataCube/).
-    'data-cube',
+    // gisTools/, change/, simulation/, dataCube/, workflow/
+    ...GIS_TOOL_IDS,
     // Selection und Edit Features (features/editController.js).
     'create-feature',
     'start-edit',
@@ -77,12 +58,16 @@ export const toolTip = ({ label, title }) => (title && title !== label ? `${labe
 export const STAY_IN_CONTENTS = Object.freeze(new Set(['stac-monitor', 'coordinate-entry']));
 
 /**
- * Reihenfolge der Gruppen wie im Ribbon (Vorgabe von Lukas, 2026-12-27):
- * Projekt, Ansicht, (Projektion/Modell, Viewer), Daten mit den
- * STAC-Werkzeugen, Analyse, Selection, Create/Edit Features, Attributtabelle,
- * DEM-Raster Tools, DEM-PointCloud Tools, Simulationen, Karte generieren.
+ * Reihenfolge der Gruppen wie im Ribbon (Vorgaben von Lukas, 2026-12-31): Projekt,
+ * Ansicht, (CRS/Modell, Viewer), Daten, Selection, Create/Edit Features, direkt daneben
+ * die Attributtabelle, dann Vector, Analyse, DEM, PointCloud, TIN · 3D, Change,
+ * Sim, Workflow, Layout. Namen und Erklärungen: ribbonNames.js.
+ *
+ * Innerhalb einer Gruppe stehen verwandte Werkzeuge nebeneinander. Kleine
+ * Gruppen füllen sich spaltenweise mit zwei Zeilen (ribbonFit.js): Je zwei
+ * aufeinanderfolgende Werkzeuge stehen untereinander und bilden ein Paar.
  */
-export const TOOL_GROUPS = Object.freeze(['project', 'view', 'data', 'analysis', 'selection', 'createFeatures', 'attributes', 'heights', 'pointcloud', 'simulation', 'create']);
+export const TOOL_GROUPS = Object.freeze(['project', 'view', 'data', 'selection', 'createFeatures', 'attributes', 'vector', 'analysis', 'heights', 'pointcloud', 'models', 'change', 'simulation', 'workflow', 'create']);
 
 /**
  * Die Werkzeuge je Ribbon-Gruppe, als Vue-`computed` (Beschriftung in der
@@ -118,9 +103,12 @@ export function useRibbonTools() {
     label,
     title,
     pressed: gisOpen(id),
+    // Zahl am Knopf: neue Befliegungen, Schritte der laufenden Aufnahme.
+    badge: gisTools.value?.[id]?.badge || null,
     run: () => toggle(id, gisOpen(id), 'openGisTool', 'closeGisTool', id),
   });
 
+  // Analyse: abfragen (Datensatz, Punkt), messen und vergleichen.
   const analysis = computed(() => [
     {
       id: 'data-info',
@@ -155,7 +143,6 @@ export function useRibbonTools() {
       pressed: Boolean(swipe.value?.open),
       run: () => toggle('swipe', swipe.value?.open, 'openSwipe', 'closeSwipe'),
     },
-    gisTool('data-cube', 'view_in_ar', '4D Data Cube xyzt', t('Surveys of several years as a data cube (x, y, z, time): animation, change, trend and volume from DSM rasters and aerial images, with report')),
   ]);
 
   const profileTool$ = () => ({
@@ -175,36 +162,73 @@ export function useRibbonTools() {
       run: () => toggle('dsm-diff', dsmDiff.value?.open, 'openDsmDiff', 'closeDsmDiff'),
   });
 
-  // DEM-Raster Tools: alles, was ein Höhenraster auswertet.
-  // Reihenfolge (Vorgabe von Lukas): Hillshade, Neigung & Exposition, DSM-Differenz,
-  // dann Höhenprofil, Höhenlinien, TIN, Punkt-Höhen-Zeitreihe, Zonenstatistik.
+  // DEM: ein Höhenraster darstellen (Hillshade, Neigung) und auswerten
+  // (Höhenlinien, Höhenprofil, Zonenstatistik, Rasterrechner, Sichtbarkeit, Fliesswege), zuletzt die Qualitätskontrolle.
   const heights = computed(() => [
     gisTool('hillshade', 'landscape', t('Hillshade'), t('Shaded relief of a height raster (sun azimuth and altitude, multidirectional)')),
     gisTool('slope-aspect', 'elevation', t('Slope & aspect'), t('Slope in degrees or percent, or aspect, from a height raster')),
-    dsmDiffTool$(),
-    profileTool$(),
     gisTool('contours', 'waves', t('Contour lines'), t('Contour lines from a height raster in the map view or a drawn area')),
-    gisTool('raster-tin', 'change_history', 'TIN', t('Triangulation of a DSM or DTM raster (Delaunay or Thiessen): all cells, important points (VIP) or Z tolerance; editable TIN and height raster')),
-    gisTool('point-series', 'trending_down', t('Point height time series'), t('Height at a point in all flights, with trend (Sen) and significance – e.g. a sinking glacier')),
+    profileTool$(),
     gisTool('zonal-stats', 'query_stats', t('Zonal statistics'), t('Heights, area and volume of a raster inside a drawn area')),
+    gisTool('raster-calc', 'functions', toolName('raster-calc'), t('New raster from a formula with up to four rasters, e.g. A − B or if(A > 2500, A, nodata)')),
+    gisTool('viewshed', 'visibility', toolName('viewshed'), t('What is visible from one or more points, with eye height, distance and earth curvature')),
+    gisTool('flow', 'water_drop', toolName('flow'), t('Where water flows on the surface: streams with their order and the catchment of a point')),
+    gisTool('dsm-quality', 'verified', toolName('dsm-quality'), t('Accuracy of a DSM against swissSURFACE3D, control points and own GNSS points, with report; the DSM stays unchanged')),
   ]);
 
-  // DEM-PointCloud Tools: rastern, TIN, 3D-Splatting, 3D-Kantenmodell, 3D-BRep, Statistik, Querprofil, virtuelle Punktwolke (VPC).
+  // PointCloud: neue Daten daraus machen (rastern, Boden filtern, virtuelle Punktwolke),
+  // dann auswerten entlang einer Linie oder in einem Polygon (Querprofil, Statistik).
   const pointcloud = computed(() => [
     gisTool('pc-dsm', 'blur_on', t('Rasterize point cloud'), t('DSM, lowest/mean point or point density per cell from a COPC point cloud')),
-    gisTool('pc-tin', 'change_history', 'TIN', t('Triangulation of a point cloud (Delaunay or Thiessen): all points, important points (VIP) or Z tolerance; editable TIN and height raster')),
+    gisTool('pc-ground', 'forest', toolName('pc-ground'), t('Terrain model without trees and buildings from a point cloud without classes (SMRF), with object heights')),
+    gisTool('vpc', 'stacks', t('Virtual point cloud'), t('All point clouds of the map view as one virtual point cloud (VPC) for QGIS and PDAL')),
+    gisTool('pc-section', 'ssid_chart', t('Cross-section'), t('Section through a point cloud along a line: terrain, vegetation and buildings from the side, coloured by class or height')),
+    gisTool('pc-stats', 'scatter_plot', t('Point cloud statistics'), t('Points, density, heights and classes of a point cloud inside a drawn area')),
+  ]);
+
+  // TIN · 3D: Oberflächen und Körper aus Rastern und Punktwolken. Die drei
+  // TIN-Werkzeuge stehen beisammen (erstellen, erstellen, bearbeiten), dann die
+  // 3D-Objekte aus Punktwolken.
+  const models = computed(() => [
+    gisTool('raster-tin', 'change_history', t('TIN from raster'), t('Triangulation of a DSM or DTM raster (Delaunay or Thiessen): all cells, important points (VIP) or Z tolerance; editable TIN and height raster')),
+    gisTool('pc-tin', 'hub', t('TIN from point cloud'), t('Triangulation of a point cloud (Delaunay or Thiessen): all points, important points (VIP) or Z tolerance; editable TIN and height raster')),
+    gisTool('edit-tin', 'tune', t('Edit TIN'), t('Change a TIN with points, breaklines (hard or soft) and polygons: water surface, erase, clip')),
     gisTool('pc-splat', 'grain', t('3D splatting'), t('Every point as a small, flat, oriented disc: a closed, textured surface in 3D without triangulation')),
     gisTool('pc-wire', 'deployed_code', t('3D edge model'), t('Wireframe of a point cloud: only the edges, as lines in 3D; hidden edges stay visible')),
     gisTool('pc-brep', 'diamond', t('3D BRep'), t('Object made of planar, closed polygons with common edges (boundary representation): areas, volume of the closed shell, export as CityJSON')),
-    gisTool('pc-stats', 'scatter_plot', t('Point cloud statistics'), t('Points, density, heights and classes of a point cloud inside a drawn area')),
-    gisTool('pc-section', 'ssid_chart', t('Cross-section'), t('Section through a point cloud along a line: terrain, vegetation and buildings from the side, coloured by class or height')),
-    gisTool('vpc', 'stacks', t('Virtual point cloud'), t('All point clouds of the map view as one virtual point cloud (VPC) for QGIS and PDAL')),
+  ]);
+
+  // Change: was sich zwischen Aufnahmen ändert, in der Folge der Arbeit: aufeinander legen und
+  // subtrahieren, Volumen und Flächen, Punktwolken und Gletscher, zuletzt die Zeitreihen.
+  const change = computed(() => [
+    gisTool('coregister', 'recenter', toolName('coregister'), t('Moves one height model exactly onto another (Nuth & Kääb), before they are compared')),
+    dsmDiffTool$(),
+    gisTool('volume-error', 'balance', toolName('volume-error'), t('Volume change in a polygon with ± range, measured on the stable terrain around it')),
+    gisTool('change-areas', 'conversion_path', toolName('change-areas'), t('Outlines the places that changed as polygons, each with area and volume')),
+    gisTool('m3c2', 'compare_arrows', toolName('m3c2'), t('Distance between two point clouds along the surface normal (M3C2): also for cliffs and overhangs')),
+    gisTool('mass-balance', 'ac_unit', toolName('mass-balance'), t('Geodetic glacier mass balance per elevation band in metres of water equivalent (GLAMOS, Huss 2013)')),
+    gisTool('point-series', 'trending_down', t('Point height time series'), t('Height at a point in all flights, with trend (Sen) and significance – e.g. a sinking glacier')),
+    gisTool('data-cube', 'view_in_ar', '4D Data Cube', t('Height and image over time (x, y, z, t): surveys of several years as animation, change, trend and volume, with report and export as NetCDF')),
   ]);
 
   // Simulationen: weitere Werkzeuge kommen hier dazu.
   const simulation = computed(() => [
     gisTool('flood-sim', 'flood', t('Flood'), t('Water from a source or from rain spreads over a height model: depth, velocity, intensity and arrival time')),
     gisTool('rockslide-sim', 'landslide', t('Rock avalanche'), t('Rock avalanche or glacier collapse on a height model: reach, thickness, velocity and deposit, with a 3D animation of mass, boulders and dust')),
+  ]);
+
+  // Vector: neue Layer aus vorhandenen rechnen.
+  const vector = computed(() => [
+    gisTool('buffer', 'adjust', toolName('buffer'), t('Area at a fixed distance around points, lines or polygons')),
+    gisTool('clip', 'crop', toolName('clip'), t('Keeps of a layer only what lies inside (or outside) the polygons of another one')),
+    gisTool('overlay', 'join_full', toolName('overlay'), t('Intersects or unites two polygon layers; the pieces carry the attributes of both')),
+    gisTool('dissolve', 'texture', toolName('dissolve'), t('Joins touching polygons, all or those with the same value in a field')),
+  ]);
+
+  // Workflow: Arbeit wiederholen und auf Neues hinweisen.
+  const workflow = computed(() => [
+    gisTool('recipe', 'playlist_play', toolName('recipe'), t('Record calculation steps and repeat them with other inputs, e.g. the next flight')),
+    gisTool('flight-watch', 'notifications', toolName('flight-watch'), t('Watch areas: a message appears when there is a new survey')),
   ]);
 
   // Selection und Edit Features: Kartenwerkzeuge schalten um, Befehle wirken sofort.
@@ -225,18 +249,20 @@ export function useRibbonTools() {
     },
   });
   const command = (id, action, icon, label, title, disabled) => ({ id, icon, label, title, disabled, pressed: false, run: () => display.act(action) });
-  const paneTool = (id, icon, label, title) => ({ id, icon, label, title, pressed: false, run: () => revealToolPane(id) });
+  const paneTool = (id, icon, label, title, disabled = false) => ({ id, icon, label, title, disabled, pressed: false, run: () => revealToolPane(id) });
 
+  // Auswählen (von Hand, alle | nach Attribut, nach Lage), dann die Auswahl
+  // ändern (umkehren, aufheben) und auf sie zoomen.
   const selection = computed(() => {
     const none = !features.value?.selected;
     const empty = !features.value?.selectable;
     return [
       mapTool('select-features', 'select', 'highlight_alt', t('Select Feature'), t('Drag a rectangle over the features or click one; Shift adds to the selection, Ctrl removes'), { disabled: empty }),
-      command('deselect-features', 'deselectFeatures', 'deselect', t('Deselect'), t('Clear the selection in all layers'), none),
-      paneTool('select-location', 'join_inner', t('Select by location'), t('Select features by their position relative to other features (intersect, touch, within, contain, distance)')),
-      paneTool('select-attributes', 'filter_alt', t('Select by attribute'), t('Select features by the value of an attribute, their area or length')),
       command('select-all-features', 'selectAllFeatures', 'select_all', t('Select all'), t('Select all features of the visible vector layers (while editing: of the edited layer)'), empty),
+      paneTool('select-attributes', 'filter_alt', t('Select by attribute'), t('Select features by the value of an attribute, their area or length')),
+      paneTool('select-location', 'join_inner', t('Select by location'), t('Select features by their position relative to other features (intersect, touch, within, contain, distance)')),
       command('invert-selection', 'invertFeatureSelection', 'swap_horiz', t('Switch selection'), t('Selected features become unselected and the others selected'), empty),
+      command('deselect-features', 'deselectFeatures', 'deselect', t('Deselect'), t('Clear the selection in all layers'), none),
       command('zoom-to-selection', 'zoomToSelectedFeatures', 'zoom_in_map', t('Zoom to selection'), t('Zoom to the selected features'), none),
     ];
   });
@@ -254,14 +280,12 @@ export function useRibbonTools() {
         id: 'start-edit',
         icon: 'edit_note',
         label: t('Start Editing'),
-        title: session ? t('Editing "{name}": click to finish', { name: session.name }) : t('Make an existing layer of the Contents pane editable'),
+        title: session ? t('Editing "{name}": click to finish; you can save or discard the changes', { name: session.name }) : t('Make an existing layer of the Contents pane editable'),
         pressed: Boolean(session),
-        run: () => (session ? display.act('stopFeatureEdit', true) : activateTool('start-edit', () => revealToolPane('start-edit'), context)),
+        run: () => (session ? display.act('endFeatureEdit') : activateTool('start-edit', () => revealToolPane('start-edit'), context)),
       },
       // Eine Gruppe "Create/Edit Features": danach die Werkzeuge zum Editieren.
       ...edit.value,
-      // TINs aus dem Contents Pane (Vorgabe von Lukas, 2026-12-30).
-      gisTool('edit-tin', 'tune', t('Edit TIN'), t('Change a TIN with points, breaklines (hard or soft) and polygons: water surface, erase, clip')),
     ];
   });
 
@@ -283,12 +307,12 @@ export function useRibbonTools() {
     ];
   });
 
+  // Zurück und vor | zuletzt gezeigtes Asset, ganze Schweiz | Ort suchen, eigene Bookmarks.
   const view = computed(() => [
     command('view-previous', 'previousView', 'arrow_back', t('Previous view'), t('Back to the place the map showed before'), !viewHistory.value?.canBack),
     command('view-next', 'nextView', 'arrow_forward', t('Next view'), t('Forward again after "Previous view"'), !viewHistory.value?.canForward),
     command('view-last-asset', 'zoomToLastAsset', 'history', t('Last asset'), t('Back to the asset or layer last zoomed to'), !viewHistory.value?.hasAsset),
     command('view-switzerland', 'zoomToSwitzerland', 'flag', t('Zoom to Switzerland'), t('Show the whole of Switzerland'), false),
-    { ...command('view-places', 'togglePlaces', 'bookmark', t('Bookmarks'), t('Create bookmarks of the current view and zoom to them'), false), pressed: Boolean(viewHistory.value?.placesOpen) },
     // Ein Werkzeug für Ortssuche und Koordinaten (Vorgabe von Lukas, 2026-12-27).
     {
       id: 'coordinate-entry',
@@ -298,8 +322,12 @@ export function useRibbonTools() {
       pressed: Boolean(coordinateEntry.value?.open),
       run: () => toggle('coordinate-entry', coordinateEntry.value?.open, 'toggleCoordinateEntry'),
     },
+    { ...command('view-places', 'togglePlaces', 'bookmark', t('Bookmarks'), t('Create bookmarks of the current view and zoom to them'), false), pressed: Boolean(viewHistory.value?.placesOpen) },
   ]);
 
+  // Zeichnen und Form ändern, dann ganze Features (verschieben, duplizieren), teilen
+  // und verbinden, wegnehmen (Loch, löschen), rückgängig. Mit "Create new Feature" und
+  // "Start Editing" davor steht jedes Paar in einer Spalte.
   const edit = computed(() => {
     const session = features.value?.session ?? null;
     const none = !session?.selected;
@@ -319,29 +347,34 @@ export function useRibbonTools() {
           revealToolPane('vertex-editor');
         },
       },
-      mapTool('move-features', 'move', 'open_with', t('Move'), first(t('Drag the selected features to another position')), { disabled: !session?.count }),
       mapTool('reshape-feature', 'reshape', 'gesture', t('Reshape'), first(t('Draw a line over the edge: it replaces that part of the outline or line')), { disabled: !session?.shapeable }),
-      mapTool('cut-hole', 'hole', 'donut_large', t('Cut Hole'), first(t('Draw a hole into a polygon')), { disabled: !session?.polygons }),
+      mapTool('move-features', 'move', 'open_with', t('Move'), first(t('Drag the selected features to another position')), { disabled: !session?.count }),
+      command('duplicate-features', 'duplicateFeatures', 'content_copy', t('Duplicate'), first(t('Copy the selected features')), none),
       mapTool('split-feature', 'split', 'content_cut', t('Split'), first(t('Draw a line across a polygon or line: it is split there')), { disabled: !session?.shapeable }),
       command('merge-features', 'mergeFeatures', 'merge', t('Merge'), first(t('Join the selected features of the same kind into one')), !session?.mergeable),
-      command('duplicate-features', 'duplicateFeatures', 'content_copy', t('Duplicate'), first(t('Copy the selected features')), none),
+      mapTool('cut-hole', 'hole', 'donut_large', t('Cut Hole'), first(t('Draw a hole into a polygon')), { disabled: !session?.polygons }),
       command('delete-features', 'deleteFeatures', 'delete', t('Delete'), first(t('Delete the selected features (Delete key)')), none),
       command('undo-edit', 'undoFeatureEdit', 'undo', t('Undo'), first(t('Undo the last change (Ctrl+Z)')), !session?.canUndo),
       command('redo-edit', 'redoFeatureEdit', 'redo', t('Redo'), first(t('Redo the change (Ctrl+Y)')), !session?.canRedo),
     ];
   });
 
-  // Attributtabelle: Tabelle öffnen, dann die Felder in der Reihenfolge der Arbeit.
-  const attributes = computed(() => [
-    paneTool('attribute-table', 'table_view', t('Open Attribute Table'), t('Choose a layer: its table opens as a tab next to the map viewer')),
-    paneTool('add-field', 'playlist_add', t('Add Field'), t('Add a column: text, short / long integer, float, double, numeric, date or yes / no')),
-    paneTool('edit-field', 'edit_attributes', t('Edit Field'), t('Rename a field, change its type or delete it')),
-    paneTool('calculate-field', 'calculate', t('Calculate Field'), t('Fill a field with a calculation, e.g. area, length, coordinates or from other fields')),
-    paneTool('field-statistics', 'bar_chart', t('Statistics'), t('Sum, mean, minimum, maximum and distribution of a field, also by groups')),
-    command('visualize-statistics', 'openAttributeChart', 'insert_chart', t('Visualize Statistics'), t('Chart of the chosen fields: histogram, bars, box plot or scatter plot'), false),
-  ]);
+  // Attributtabelle: Tabelle öffnen, dann die Felder in der Reihenfolge der Arbeit. Ohne
+  // Vektor- oder Tabellen-Layer im Contents Pane ausgegraut (Vorgabe von Lukas, 2026-12-31).
+  const attributes = computed(() => {
+    const none = !features.value?.layerCount;
+    const first = (title) => (none ? t('First add a vector layer or a table: "Add Data" or "Create new Feature"') : title);
+    return [
+      paneTool('attribute-table', 'table_view', t('Open Attribute Table'), first(t('Choose a layer: its table opens as a tab next to the map viewer')), none),
+      paneTool('add-field', 'playlist_add', t('Add Field'), first(t('Add a column: text, short / long integer, float, double, numeric, date or yes / no')), none),
+      paneTool('edit-field', 'edit_attributes', t('Edit Field'), first(t('Rename a field, change its type or delete it')), none),
+      paneTool('calculate-field', 'calculate', t('Calculate Field'), first(t('Fill a field with a calculation, e.g. area, length, coordinates or from other fields')), none),
+      paneTool('field-statistics', 'bar_chart', t('Statistics'), first(t('Sum, mean, minimum, maximum and distribution of a field, also by groups')), none),
+      command('visualize-statistics', 'openAttributeChart', 'insert_chart', t('Visualize Statistics'), first(t('Chart of the chosen fields: histogram, bars, box plot or scatter plot')), none),
+    ];
+  });
 
-  // Karte generieren.
+  // Layout: Karte und Dossier.
   const create = computed(() => [
     {
       id: 'map-layout',
@@ -351,6 +384,7 @@ export function useRibbonTools() {
       pressed: Boolean(mapLayout.value?.dialog?.open),
       run: () => toggle('map-layout', mapLayout.value?.dialog?.open, 'openMapLayout', 'closeMapLayout'),
     },
+    gisTool('event-report', 'summarize', toolName('event-report'), t('Finished report on a landslide or flood: images before and after, height change, profile and volumes, as PDF')),
   ]);
 
   // Daten (rechts neben "Viewer"), in dieser Reihenfolge (Vorgabe von Lukas, 2026-12-28).
@@ -360,7 +394,7 @@ export function useRibbonTools() {
       icon: 'note_add',
       label: t('Add Data'),
       title: t(
-        'Import GeoJSON, KML, KMZ, GPX, GeoTIFF (COG or plain, also with a world file) or COPC (.laz) — from this computer or online. Local files stay on this device.',
+        'Import GeoJSON, GeoPackage, Shapefile, KML, KMZ, GPX, GeoTIFF (COG or plain, also with a world file) or COPC (.laz) — from this computer or online. Local files stay on this device.',
       ),
       pressed: false,
       // Derselbe Dateidialog wie im Bereich "Werkzeuge" (GeoImport.vue).
@@ -392,5 +426,5 @@ export function useRibbonTools() {
     },
   ]);
 
-  return { project: projectTools, view, analysis, heights, pointcloud, simulation, selection, createFeatures, attributes, create, data };
+  return { project: projectTools, view, vector, workflow, analysis, heights, pointcloud, models, change, simulation, selection, createFeatures, attributes, create, data };
 }

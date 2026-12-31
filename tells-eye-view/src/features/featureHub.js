@@ -628,6 +628,22 @@ export function createFeatureHub() {
       return out;
     },
 
+    /** Sichtbare Punkte aller Layer (Sichtbarkeit, Einzugsgebiet), WGS 84; Gezeichnetes zuletzt. */
+    pointMarks(limit = 500) {
+      const out = [];
+      for (const layer of [...layers.values()].filter((entry) => entry !== drawings).concat(drawings)) {
+        if (!layer.visible || layer.kind === 'result') continue;
+        shownOf(layer).forEach((feature, i) => {
+          if (feature.hidden || kindOf(feature.geometry) !== 'point') return;
+          const parts = feature.geometry.type === 'Point' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+          parts.forEach((coordinates, part) => {
+            if (out.length < limit) out.push({ id: `${layer.id}|${feature.id}|${part}`, layerId: layer.id, layerName: hub.nameOf(layer), name: `${feature.name || `${t('Point')} ${i + 1}`}${part ? ` (${part + 1})` : ''}`, coordinates });
+          });
+        });
+      }
+      return out;
+    },
+
     /** Beschreibung für das Pop-up "Export-Eigenschaften" (export/exportDialog.js). */
     exportDescriptor(id, featureIds = null) {
       const layer = layers.get(id);

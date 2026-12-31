@@ -11,6 +11,26 @@ import { msg, t } from '../i18n/index.js';
 
 /** Erklärung je Einstellung: "Werkzeug|Feld" oder "Familie|Feld" vor "Feld". */
 export const FIELD_HELP = Object.freeze({
+  'raster-calc|unit': msg('Shown in the legend and written into the export, e.g. m or %. It changes no values.'),
+  'raster-calc|colors': msg('Colours of the result. For changes, the red and blue range has its middle at 0.'),
+  'viewshed|radius': msg('Only this far around the points is calculated. A larger distance takes longer.'),
+  'flow|accumulation': msg('Raster with the area that drains through each cell, for own thresholds or maps.'),
+  'pc-ground|cell': msg('Cell size of the terrain model. "Automatic" follows the point density.'),
+  'change-areas|smooth': msg('Removes speckle: a cell only counts when most of its neighbours changed as well.'),
+  'm3c2|cloudB': msg('The later point cloud. Positive distances mean that the surface lies further outside (gain) in it.'),
+  'm3c2|vertical': msg('Gives height differences like a DSM difference. Perpendicular is right for steep faces and overhangs.'),
+  'mass-balance|densityError': msg('Enters the ± of the mass balance. Huss (2013) recommends 60 kg/m³.'),
+  'mass-balance|outliers': msg('Errors of the surface model (e.g. in shade or on fresh snow) would otherwise distort the mean of a band.'),
+  'mass-balance|bias': msg('The median difference outside the glacier is no melting but an offset between the two models.'),
+  'event-report|author': msg('Printed in the head of the dossier. Leave empty to omit it.'),
+  inputLayer: msg('Vector layer from the Contents Pane. If objects are selected, only these are used.'),
+  'clip|layerA': msg('Layer whose objects are cut. If objects are selected, only these are used.'),
+  'clip|layerB': msg('Polygons that cut like a cookie cutter; their attributes are not taken over.'),
+  'clip|keep': msg('Inside: what lies in the polygons. Outside: everything but that.'),
+  'overlay|layerA': msg('First layer. Its attributes keep their names.'),
+  'overlay|layerB': msg('Second layer. Attributes with the same name get the ending _2.'),
+  'overlay|operation': msg('Which parts remain: only the common ones, all of them, or those without the second layer.'),
+  'dissolve|split': msg('Otherwise all parts with the same value form one multipart feature.'),
   'dsm-diff|aId': msg('First height model. The second one is subtracted from it, so usually the newer state.'),
   'dsm-diff|bId': msg('Second height model, usually the older state.'),
   'measure|mode': msg('Line: distance along the vertices. Polygon: area and perimeter.'),
@@ -96,7 +116,7 @@ export const FIELD_HELP = Object.freeze({
   'data-cube|from': msg('Older surveys are left out.'),
   'data-cube|to': msg('Newer surveys are left out.'),
   'data-cube|resolution': msg('Edge length of a cell. Automatic: the finest size that is calculated quickly for this area; it is shown. Finer than the input brings nothing.'),
-  'data-cube|frame': msg('Shows this time step in the map.'),
+  'data-cube|frame': msg('Shows this time step in the Map-Viewer.'),
   show: msg('Content of the time slice in the map: the change since the first time step, the value itself or the aerial image. Flow speed: always for the period between two surveys.'),
   'data-cube|speed': msg('How fast the time steps follow each other.'),
   imports: msg('Adds your own height rasters at this point to the time series.'),
@@ -249,8 +269,8 @@ export function helpOf(toolId, { id, title }) {
 const SECTIONS = Object.freeze({ playback: msg('Playback'), input: msg('Input'), settings: msg('Settings'), extra: '', display: msg('Display'), result: msg('Result'), advanced: msg('Advanced settings') });
 const ORDER = Object.keys(SECTIONS);
 /** Eingang zuerst, dann Gebiet und Klassen: in jedem Werkzeug gleich. */
-const INPUTS = ['assets', 'allAssets', 'aId', 'bId', 'source', 'cloud', 'tin', 'line', 'release', 'area', 'maskId', 'clip', 'perimeter', 'classes', 'sources'];
-const RESULTS = ['layer', 'raster', 'diffMap', 'diffLayer', 'name', 'transparency'];
+const INPUTS = ['assets', 'allAssets', 'input', 'aId', 'bId', 'diffId', 'A', 'B', 'C', 'D', 'inputLayer', 'layerA', 'layerB', 'source', 'first', 'second', 'cloud', 'cloudB', 'observers', 'outlets', 'tin', 'line', 'release', 'area', 'maskId', 'clip', 'perimeter', 'classes', 'sources'];
+const RESULTS = ['pointLayer', 'layer', 'raster', 'diffMap', 'diffLayer', 'name', 'transparency'];
 /** Werkzeuge mit eigener, durchgehender Reihenfolge (Suche, Dateiliste). */
 const PLAIN = new Set(['stac-search', 'vpc']);
 

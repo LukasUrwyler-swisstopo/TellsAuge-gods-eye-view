@@ -12,7 +12,7 @@ import { additionsAbout, createTinAdditions } from './tinInputs.js';
 import { TIN_DEFAULTS, defaultVip, methodField, pointFields, publishTin, rareFields, resultFields, setTinField, tinFailure, tinMethodText, tinReport, tinSettings, transparencyField } from './tinFields.js';
 
 /**
- * @file Ribbon ▸ DEM-Raster Tools ▸ TIN: ein TIN aus einem Höhenraster (DSM/DTM), wie
+ * @file Ribbon ▸ TIN & 3D-Modelle ▸ TIN aus Raster: ein TIN aus einem Höhenraster (DSM/DTM), wie
  * "Raster To TIN" in ArcGIS Pro, oder Thiessen-Polygone. Knoten sind alle Zellen oder eine
  * Auswahl: VIP-Verfahren (lokale Regression mit Schwellenwert, vip.js) oder Z-Toleranz
  * (tinRaster.js). Diese Einstellungen teilt es mit dem TIN aus einer Punktwolke

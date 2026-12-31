@@ -121,7 +121,10 @@ export function createClipAreas({ base, board, newId, askName = async (suggestio
       };
       sketchFor(owner, mode, (points) => void take(points), onEnd);
     },
-    /** Den Umriss des gewählten Polygons zeigen (null: keiner gewählt). */
+    /**
+     * Das gewählte Polygon kurz hervorheben (null: keines gewählt). Dauerhaft läge die
+     * Hervorhebung über dem Layer, und seine Symbologie wäre nicht zu sehen.
+     */
     show(owner, id) {
       const area = id ? drawnAreas(all(), undefined, (lon, lat) => [lon, lat]).find((entry) => entry.id === id) : null;
       // Auch umgeformte Polygone neu umranden.
@@ -129,7 +132,7 @@ export function createClipAreas({ base, board, newId, askName = async (suggestio
       if (area && shown?.owner === owner && shown.id === id && shown.ring === ring) return;
       if (area) {
         shown = { owner, id, ring };
-        showPerimeter({ ring: area.ring });
+        showPerimeter({ ring: area.ring, brief: true });
       } else if (shown?.owner === owner) {
         shown = null;
         showPerimeter(null);

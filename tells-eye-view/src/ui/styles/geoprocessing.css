@@ -1249,6 +1249,206 @@ option.is-strong {
 .tool-window-tabs {
   margin: 4px 0 8px;
 }
+
+/* Stapelverarbeitung (BatchDialog.vue): Tabelle mit einer Zeile je Lauf. */
+.batch-window {
+  width: min(1080px, calc(100vw - 24px));
+}
+.batch-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.batch-table-wrap {
+  flex: 0 1 auto;
+  min-height: 110px;
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--agp-line, #555);
+  border-radius: 3px;
+}
+.batch-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 12px/1.3 var(--agp-font, inherit);
+}
+.batch-table :is(th, td) {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--agp-line, #444);
+  text-align: left;
+  vertical-align: middle;
+}
+.batch-table thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--agp-raised, #353535);
+  font-weight: 600;
+  vertical-align: bottom;
+}
+.batch-table tbody th {
+  color: var(--agp-text-dim, #aaa);
+  font-weight: 400;
+  text-align: right;
+}
+.batch-table .is-wide {
+  min-width: 170px;
+}
+.batch-table td > :is(select, input:not([type='checkbox'], [type='color'])) {
+  width: 100%;
+  min-width: 78px;
+  max-width: 260px;
+  height: 24px;
+  padding: 1px 4px;
+  border: 1px solid var(--agp-line, #555);
+  border-radius: 2px;
+  background: var(--agp-input, var(--agp-pane, #2b2b2b));
+  color: inherit;
+  font: inherit;
+}
+.batch-table tr.is-busy td {
+  background: var(--agp-hover, rgba(47, 150, 224, 0.12));
+}
+.batch-head-tools,
+.batch-row-tools {
+  white-space: nowrap;
+}
+.batch-head-tools {
+  display: block;
+  height: 22px;
+  margin-left: -4px;
+}
+.batch-body > .tool-pane-actions button,
+.batch-pick > .tool-pane-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 1px solid var(--agp-line, #555);
+  border-radius: 3px;
+  background: var(--agp-raised, #353535);
+  color: var(--agp-text, #e6e6e6);
+  font: 12px var(--agp-font, inherit);
+  cursor: pointer;
+}
+.batch-body .tool-pane-actions button:not(:disabled):hover {
+  border-color: var(--agp-blue, #2f96e0);
+}
+.batch-pick > .tool-pane-actions button.is-primary {
+  border-color: var(--agp-blue, #2f96e0);
+  background: var(--agp-blue-fill, #1c4f77);
+}
+.batch-body .tool-pane-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.batch-window .check-choice-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.batch-table .tool-pane-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--agp-text-dim, #bbb);
+  cursor: pointer;
+}
+.batch-table .tool-pane-icon:not(:disabled):is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--agp-hover, #444);
+  color: var(--agp-text, #eee);
+}
+.batch-table .tool-pane-icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.batch-window .material-symbols-outlined {
+  font-size: 16px;
+}
+.batch-status {
+  min-width: 130px;
+  max-width: 240px;
+}
+.batch-state {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.batch-table .is-ok .batch-state {
+  color: #3c9a4f;
+}
+.batch-table .is-error :is(.batch-state, .batch-status small),
+.batch-status small.is-warn {
+  color: #d9702b;
+}
+.batch-status small {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--agp-text-dim, #aaa);
+}
+/* Lange Meldungen: zwei Zeilen, der ganze Text im Infotext. */
+.batch-status small.batch-message {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.batch-pick {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px 8px;
+  border: 1px solid var(--agp-blue, #2f96e0);
+  border-radius: 3px;
+}
+.batch-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 170px;
+  overflow: auto;
+}
+.batch-combine {
+  margin: 6px 0 0;
+}
+.batch-shared {
+  border: 1px solid var(--agp-line, #555);
+  border-radius: 3px;
+}
+.batch-shared > summary {
+  padding: 5px 8px;
+  background: var(--agp-raised, #353535);
+  font-weight: 600;
+  cursor: pointer;
+}
+.batch-shared > summary small {
+  color: var(--agp-text-dim, #aaa);
+  font-weight: 400;
+}
+.batch-shared > .tool-pane {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  align-items: start;
+  gap: 4px 16px;
+  padding: 6px 8px 8px;
+}
+.batch-foot {
+  align-items: center;
+}
+.batch-count {
+  margin-right: auto;
+  color: var(--agp-text-dim, #aaa);
+  font-size: 12px;
+}
 #projection-prompt .draw-export-foot {
   flex-wrap: wrap;
 }
@@ -1836,6 +2036,8 @@ option.is-strong {
 }
 /* Pop-up "Export-Eigenschaften" (ExportPropertiesDialog.vue) im Rahmen des Zeichnungsexports. */
 .export-properties {
+  /* Auch über einem Bericht, aus dem heraus exportiert wird. */
+  z-index: 412;
   width: min(380px, calc(100vw - 24px));
 }
 .export-properties-subtitle {

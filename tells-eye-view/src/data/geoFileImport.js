@@ -24,7 +24,7 @@ const MAX_IMPORT_NAME_LENGTH = 120;
  * auch mit World-File und .prj) und COPC (.laz) liest nicht
  * dieser Lader, sondern "Importierte Layer" (import/onlineImport.js).
  */
-export const GEO_FILE_ACCEPT = '.geojson,.json,.kml,.kmz,.gpx,.tif,.tiff,.tfw,.tifw,.tiffw,.wld,.prj,.laz';
+export const GEO_FILE_ACCEPT = '.geojson,.json,.gpkg,.zip,.shp,.dbf,.shx,.cpg,.kml,.kmz,.gpx,.tif,.tiff,.tfw,.tifw,.tiffw,.wld,.prj,.laz';
 
 const GEOJSON_TYPES = new Set([
   'FeatureCollection',

@@ -152,7 +152,7 @@ export async function cloudSources(ctx, { onImports = () => {} } = {}) {
   try {
     await ctx.index.ensure?.();
     const assets = await assetsCovering(ctx.index.entries(), ctx.area(), ['pointcloud'], { fetchImpl: ctx.fetchImpl });
-    flights = assets.map((asset) => ({ id: asset.id, label: assetYearLabel(asset), href: asset.href, dataDate: sourceAbout({ kind: 'asset', asset }).dataDate, about: sourceAbout({ kind: 'asset', asset }), frame: LV95_FRAME }));
+    flights = assets.map((asset) => ({ asset, id: asset.id, label: assetYearLabel(asset), href: asset.href, dataDate: sourceAbout({ kind: 'asset', asset }).dataDate, about: sourceAbout({ kind: 'asset', asset }), frame: LV95_FRAME }));
   } catch (error) {
     console.warn('[GIS] point cloud list failed:', error);
   }

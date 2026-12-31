@@ -18,7 +18,7 @@ import { assetYearLabel, assetsCovering, viewExtent } from './assets.js';
 import { setEntitySide, setSwipeSides, splitDirectionOf, swipeSideOf } from './swipeSides.js';
 
 /**
- * @file Werkzeug "Swipe" (Ribbon ▸ Analyse): links und rechts einer
+ * @file Werkzeug "Swipe" (Ribbon ▸ Data Analyse): links und rechts einer
  * verschiebbaren Linie vergleichen, wie "Swipe" in ArcGIS Pro.
  *
  * Je Seite lassen sich alle eingeschalteten Layer beliebig kombinieren

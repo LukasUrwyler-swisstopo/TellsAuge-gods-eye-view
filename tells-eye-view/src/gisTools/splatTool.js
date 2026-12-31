@@ -9,7 +9,7 @@ import { SPLAT_STYLE, colorSourceText, heightRange, mergeSplatStyle, placeModel 
 import { DISPLAY_FIELDS, displayPatch } from './sceneStyle.js';
 
 /**
- * @file Ribbon ▸ DEM-PointCloud Tools ▸ 3D-Splatting: jeder Punkt einer
+ * @file Ribbon ▸ TIN & 3D-Modelle ▸ 3D-Splatting: jeder Punkt einer
  * Punktwolke wird eine kleine, flache Scheibe mit Ausdehnung und Ausrichtung
  * (splatModel.js). Millionen davon überlappen sich, und das Auge sieht eine
  * geschlossene, texturierte Oberfläche, ohne dass Punkte vermascht sind. Das

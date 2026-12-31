@@ -14,6 +14,7 @@ function setup(assets, run) {
   const views = [];
   const results = new Map();
   const tabs = [];
+  const shown = [];
   const module = {
     getResults: () => [...results.values()],
     getResultById: (id) => results.get(id) ?? null,
@@ -39,8 +40,8 @@ function setup(assets, run) {
     getCog: async () => ({ pixelSize: 1, levels: [{ pixelSize: 1 }] }),
     requestExport() {}, flyToBbox() {}, toast() {},
   };
-  const tool = createDataCubeTool(ctx, { createWorker: () => ({}), workspace: { open: (tab) => tabs.push(tab), activate() {} }, list: async () => assets, run });
-  return { tool, ctx, results, tabs, view: () => views.at(-1), field: (id) => views.at(-1).fields.find((entry) => entry.id === id), change: () => listener({ type: 'visibility' }) };
+  const tool = createDataCubeTool(ctx, { createWorker: () => ({}), workspace: { open: (tab) => tabs.push(tab), activate: (id) => shown.push(id) }, list: async () => assets, run });
+  return { tool, ctx, results, tabs, shown, view: () => views.at(-1), field: (id) => views.at(-1).fields.find((entry) => entry.id === id), change: () => listener({ type: 'visibility' }) };
 }
 const checked = (field) => field.options.filter((option) => option.checked).map((option) => option.value);
 
@@ -139,7 +140,7 @@ test('ein Lauf im Werkzeug: Layer, Register, Zeitscheibe, Bericht; ohne Register
     set: { common: true, threshold: null, sigma: 0.3, correlation: 200, alpha: 0.05, alignMode: 'none', merge: 'date' },
   };
   let input = null;
-  const { tool, results, tabs, view, field } = setup(assets, async (_, options) => ((input = options), made));
+  const { tool, results, tabs, shown, view, field } = setup(assets, async (_, options) => ((input = options), made));
   tool.open();
   await wait();
   await tool.action('compute');
@@ -148,6 +149,12 @@ test('ein Lauf im Werkzeug: Layer, Register, Zeitscheibe, Bericht; ohne Register
   assert.equal(tabs[0].kind, 'data-cube');
   assert.ok(cubes.has(tabs[0].id));
   assert.equal(results.size, 1);
+  // Das erste Abspielen beginnt mit dem ersten Zeitpunkt, nicht mit dem zweiten.
+  tool.action('play');
+  tool.action('play');
+  assert.equal(field('frame').value, 0);
+  // Abspielen holt den Map-Viewer nach vorne, Anhalten wechselt nichts.
+  assert.deepEqual(shown, [null]);
   tool.field('frame', 2);
   const slice = [...results.values()].at(-1);
   assert.equal(slice.measure, 'cube');

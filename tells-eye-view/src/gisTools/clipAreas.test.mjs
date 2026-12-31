@@ -41,6 +41,7 @@ test('Clipping: Polygone des Contents Pane und "zeichnen" (hervorgehoben) zur Wa
   // Gewählt: Umriss in der Karte; beim Schliessen wieder weg.
   assert.equal(clipField(areas, { owner: 'contours', value: 'l|1', base: view }).value, 'l|1');
   assert.equal(calls.shown.ring.length, 4);
+  assert.equal(calls.shown.brief, true, 'nur kurz: danach gilt die Symbologie des Layers');
   areas.release('contours');
   assert.equal(calls.shown, null);
   // Gelöschtes Polygon: zurück auf die Grundoption.

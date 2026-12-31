@@ -1085,6 +1085,13 @@ export function createAnalysisLayer({ host = resolveImageryHost } = {}) {
           shortName: short,
           onRenameShort: (name) => updateResult(entry.id, { name: join(name) }),
           title: entry.source || entry.info,
+          // Register "Kontext": womit und wie gerechnet.
+          facts: [
+            { label: t('Input'), value: entry.source },
+            { label: t('Method'), value: entry.method },
+            { label: t('Date of the data'), value: entry.dataDate },
+            { label: t('Reference system'), value: `${(entry.fn?.crs ?? crsOfEntry(entry)).name} (EPSG:${(entry.fn?.crs ?? crsOfEntry(entry)).epsg})` },
+          ].filter(({ value }) => value),
           visible: entry.visible,
           visibleLabel: t('Show {name} on the map', { name: entry.name }),
           removeLabel: t('Delete {name}', { name: entry.name }),

@@ -22,10 +22,10 @@ export const percent = (share, digits = 1) => (Number.isFinite(share) ? `${num(1
 /** Fliessgeschwindigkeit in m/Jahr. */
 export const flowText = (value, error = null) => `${num(value, 1)}${error === null ? '' : ` ± ${num(error, 1)}`} m/${t('year')}`;
 /** Volumen mit Unsicherheit, ab 1 Mio. m³ in Mio. m³. */
-export function volumeText(m3, error = null) {
+export function volumeText(m3, error = null, { plain = false } = {}) {
   const large = Math.abs(m3) >= 1e6;
   const [k, digits, unit] = large ? [1e6, 2, t('million m³')] : [1, 0, 'm³'];
-  return `${signed(m3 / k, digits)}${error === null ? '' : ` ± ${num(error / k, digits)}`} ${unit}`;
+  return `${plain ? num(Math.abs(m3) / k, digits) : signed(m3 / k, digits)}${error === null ? '' : ` ± ${num(error / k, digits)}`} ${unit}`;
 }
 /** Zeitraum zweier Zeitpunkte. */
 export const spanText = (cube, { from, to }) => `${cube.epochs[from].label} – ${cube.epochs[to].label}`;

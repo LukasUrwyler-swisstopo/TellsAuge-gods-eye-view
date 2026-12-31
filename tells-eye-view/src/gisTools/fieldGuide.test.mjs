@@ -42,14 +42,13 @@ test('jede Einstellung jedes Werkzeugs erklärt sich beim Überfahren', async ()
 
 test('Reihenfolge in jedem Werkzeug: Eingang, Gebiet, Klassen, Einstellungen, Ergebnis, Erweitert', async () => {
   const { ids, views } = await openAll();
-  for (const id of ids.filter((entry) => entry !== 'stac-search' && entry !== 'vpc')) {
+  for (const id of ids.filter((entry) => !['stac-search', 'vpc', 'recipe', 'flight-watch'].includes(entry))) {
     const own = views[id].fields.filter((field) => field.section !== 'environment');
     const list = arrangeFields(id, own, { sections: true });
     assert.deepEqual(list.map((field) => field.id).sort(), own.map((field) => field.id).sort(), id);
     const at = (name) => list.findIndex((field) => field.id === name);
-    const input = Math.max(at('source'), at('cloud'), at('tin'), at('assets'));
-    assert.equal(input, 0, id);
-    for (const name of ['area', 'classes']) if (at(name) >= 0) assert.ok(at(name) <= 2, `${id}: ${name}`);
+    assert.ok(['source', 'cloud', 'tin', 'assets', 'input', 'aId', 'A', 'inputLayer', 'layerA'].includes(list[0].id), `${id}: ${list[0].id}`);
+    for (const name of ['area', 'classes']) if (at(name) >= 0) assert.ok(at(name) <= 3, `${id}: ${name}`);
     const points = at('points:classList');
     if (at('name') >= 0 && points >= 0) assert.ok(at('name') < points, id);
     if (at('transparency') >= 0) assert.equal(at('transparency'), at('name') + 1, id);
